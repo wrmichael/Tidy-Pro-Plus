@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Tidy Pro Plus for Heltec V3, V4 and XIAO ESP32S3</title>
-<meta name="description" content="Install Tidy Pro Plus (TidyOS Pro with a pick-what-you-install flasher), a 900 MHz field computer for AMI and RF site work, on a Heltec WiFi LoRa 32 V4 from your browser. Dual boot with The Shelf.">
+<title>Tidy Pro Plus for ESP32-P4 7&Prime;, Heltec V3, V4 and XIAO ESP32S3</title>
+<meta name="description" content="Install Tidy Pro Plus (TidyOS Pro with a pick-what-you-install flasher), a 900 MHz field computer for AMI and RF site work, on the Waveshare ESP32-P4 7-inch touch board (TidyOS Pro 3.6.26 + The Shelf 1.22.0, dual boot) or a Heltec WiFi LoRa 32 V4 from your browser.">
 <link rel="icon" href="docs/favicon-32.png">
 <script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
 <style>
@@ -138,7 +138,7 @@ details.classic{margin-top:14px}details.classic summary{cursor:pointer;color:var
     <div>
       <h1>Tidy<span class="pro">PRO+</span></h1>
       <p class="ver-pill" id="verPill" hidden></p>
-      <p class="lead"><b>Tidy Pro Plus</b> is TidyOS Pro with a flasher where you tick exactly what goes on the board and see the free space as you go. A pocket field computer on a Heltec V3 or V4, or a Seeed XIAO ESP32S3 + Wio-SX1262 kit (with a VGA monitor): a 902–928 MHz spectrum sweep, AMI meter traffic counter, GPS site survey and an RF exposure estimate, plus the TidyOS desktop in any browser. It can share the board with The Shelf (dual boot).</p>
+      <p class="lead"><b>Tidy Pro Plus</b> is TidyOS Pro with a flasher where you tick exactly what goes on the board and see the free space as you go. <b>ESP32-P4 7&Prime; touch is first below</b> (TidyOS Pro 3.6.26 + The Shelf 1.22.0 with Windows-share/SMB). Also a pocket field computer on a Heltec V3 or V4, or a Seeed XIAO ESP32S3 + Wio-SX1262 kit (with a VGA monitor): a 902–928 MHz spectrum sweep, AMI meter traffic counter, GPS site survey and an RF exposure estimate, plus the TidyOS desktop in any browser. It can share the board with The Shelf (dual boot).</p>
       <p style="margin-top:18px"><a class="btn alt" href="#usbfiles">&#127925; Copy music &amp; files to the board</a></p>
     </div>
   </header>
@@ -160,12 +160,12 @@ details.classic{margin-top:14px}details.classic summary{cursor:pointer;color:var
   <div class="card pick">
     <div class="pk-top">
       <div class="seg" role="radiogroup" aria-label="Board">
-        <label><input type="radio" name="board" value="v4" checked> Heltec V4</label>
+        <label><input type="radio" name="board" value="p4" checked> ESP32-P4 7&Prime; touch</label>
+        <label><input type="radio" name="board" value="v4"> Heltec V4</label>
         <label><input type="radio" name="board" value="v4-r8"> V4-R8 (8 MB PSRAM)</label>
         <label><input type="radio" name="board" value="v4-mmc"> V4 MMC (4-bit SD)</label>
         <label><input type="radio" name="board" value="v3"> Heltec V3</label>
         <label><input type="radio" name="board" value="xiao"> XIAO ESP32S3</label>
-        <label><input type="radio" name="board" value="p4"> ESP32-P4 7&Prime; touch</label>
       </div>
       <div class="presets">Quick picks:
         <button class="chip" data-preset="dual">Dual boot</button>
@@ -174,8 +174,8 @@ details.classic{margin-top:14px}details.classic summary{cursor:pointer;color:var
       </div>
     </div>
 
-    <div id="p4Pick" hidden>
-      <h3 class="pk-h" style="margin-top:14px">Waveshare ESP32-P4-WIFI6-Touch-LCD-7B</h3>
+    <div id="p4Pick">
+      <h3 class="pk-h" style="margin-top:14px">ESP32-P4 &middot; Waveshare ESP32-P4-WIFI6-Touch-LCD-7B &middot; TidyOS Pro 3.6.26 + The Shelf 1.22.0</h3>
       <p>The 7&Prime; touch-screen board has its own ready-made images (a different chip, so the pick-what-you-install list above doesn't apply). Plug it into the USB-C port marked <b>UART</b>, pick what to install, and click <b>Install</b>. Chrome or Edge on a computer.</p>
       <div class="card" style="margin-top:12px">
         <label class="row p4r"><input type="radio" name="p4what" value="dual" checked><span class="nm">Dual boot: TidyOS Pro + The Shelf<small>The boot menu comes up on the 7&Prime; screen: <b>tap one</b> (or wait 5 s for the last one used). 14.7 MB to send. 17.9 MB left for files, plus the microSD slot.</small></span></label>
@@ -276,12 +276,12 @@ details.classic{margin-top:14px}details.classic summary{cursor:pointer;color:var
   </div>
   <details class="classic"><summary>One-click classic install buttons (no choices: every app on)</summary>
     <div class="grid" style="margin-top:12px">
+      <div class="card"><h3>ESP32-P4 7&Prime; touch &middot; 3.6.26 / Shelf 1.22.0</h3><esp-web-install-button manifest="manifest-pro-p4-dual.json"><button slot="activate">Install dual boot (P4)</button></esp-web-install-button>
+        <p style="margin-top:10px"><esp-web-install-button manifest="manifest-pro-p4-install.json"><button slot="activate" class="btn alt">TidyOS Pro only (P4)</button></esp-web-install-button></p></div>
       <div class="card"><h3>Heltec V4 &middot; dual boot</h3><esp-web-install-button manifest="manifest-pro-v4-dual.json"><button slot="activate">Install dual boot</button></esp-web-install-button><small>About 7.5 MB.</small></div>
       <div class="card"><h3>Heltec V4 &middot; TidyOS Pro only</h3><esp-web-install-button manifest="manifest-pro-v4.json"><button slot="activate">Install TidyOS Pro</button></esp-web-install-button><small>About 3.3 MB.</small></div>
       <div class="card"><h3>Heltec V3 &middot; TidyOS Pro</h3><esp-web-install-button manifest="manifest-pro-v3-install.json"><button slot="activate">Install on a V3</button></esp-web-install-button><p class="muted" style="margin-top:10px">8 MB board: TidyOS Pro only, about 4.4 MB for files.</p></div>
       <div class="card"><h3>XIAO ESP32S3 &middot; TidyOS Pro + VGA</h3><esp-web-install-button manifest="manifest-pro-xiao-install.json"><button slot="activate">Install on a XIAO</button></esp-web-install-button><p class="muted" style="margin-top:10px">Seeed XIAO ESP32S3 + Wio-SX1262 kit: TidyOS Pro with a VGA monitor, about 3.9 MB for files.</p></div>
-      <div class="card"><h3>ESP32-P4 7&Prime; touch</h3><esp-web-install-button manifest="manifest-pro-p4-dual.json"><button slot="activate">Install dual boot (P4)</button></esp-web-install-button>
-        <p style="margin-top:10px"><esp-web-install-button manifest="manifest-pro-p4-install.json"><button slot="activate" class="btn alt">TidyOS Pro only (P4)</button></esp-web-install-button></p></div>
       <div class="card"><h3>Heltec V4 MMC &middot; dual boot</h3><esp-web-install-button manifest="manifest-pro-v4-mmc-dual.json"><button slot="activate">Install dual boot (V4 MMC)</button></esp-web-install-button><small>A V4 with a 4-bit SD/MMC card reader: The Shelf's V4 MMC build + TidyOS Pro.</small></div>
       <div class="card"><h3>Heltec V4-R8</h3><esp-web-install-button manifest="manifest-pro-v4-r8-dual.json"><button slot="activate">Install dual boot (R8)</button></esp-web-install-button>
         <p style="margin-top:10px"><esp-web-install-button manifest="manifest-pro-v4-r8.json"><button slot="activate" class="btn alt">TidyOS Pro only (R8)</button></esp-web-install-button></p></div>
@@ -446,7 +446,7 @@ PRG: switch  hold: go  4s</div>
     <form id="cnForm" class="con-send"><input id="cnLine" placeholder="Type a line to send to the board, Enter sends" autocomplete="off" disabled><button class="chip" disabled id="cnSend">Send</button></form>
   </div>
 
-  <p class="muted" style="margin-top:36px">Source, build notes and wiring: <a href="https://github.com/hardwaremack-prog/Tidy-Pro-Plus">github.com/hardwaremack-prog/Tidy-Pro-Plus</a> (copied from <a href="https://github.com/hardwaremack-prog/TidyOS-Pro">TidyOS Pro</a>) &middot; Based on <a href="https://github.com/hardwaremack-prog/TidyOS-ESP32">TidyOS</a> and <a href="https://github.com/hardwaremack-prog/The-Shelf-Heltec-V4900mhzMesh">The Shelf for Heltec</a>. Built on FabGL (GPL v3), RadioLib, U8g2.</p>
+  <p class="muted" style="margin-top:36px">Source, build notes and wiring: <a href="https://github.com/wrmichael/Tidy-Pro-Plus">github.com/wrmichael/Tidy-Pro-Plus</a> (Wayne AC9HP fork; upstream <a href="https://github.com/hardwaremack-prog/Tidy-Pro-Plus">hardwaremack-prog/Tidy-Pro-Plus</a>) (copied from <a href="https://github.com/hardwaremack-prog/TidyOS-Pro">TidyOS Pro</a>) &middot; Based on <a href="https://github.com/hardwaremack-prog/TidyOS-ESP32">TidyOS</a> and <a href="https://github.com/hardwaremack-prog/The-Shelf-Heltec-V4900mhzMesh">The Shelf for Heltec</a>. Built on FabGL (GPL v3), RadioLib, U8g2.</p>
 </div>
 <script src="shrink/shrink.js"></script>
 <script src="shrink/photo.js"></script>
@@ -892,7 +892,7 @@ function p4Mode() {
   $('p4Pick').hidden = !p4;
   // (the page's own styles set display on these, which beats the hidden attribute: switch display itself)
   for (const el of document.querySelectorAll('.card.pick > :not(.pk-top):not(#p4Pick), .pick .presets')) el.style.display = p4 ? 'none' : '';
-  if (p4) for (const id of ['v3Note', 'xiaoNote', 'mmcNote']) $(id).hidden = true;
+  if (p4) { for (const id of ['v3Note', 'xiaoNote', 'mmcNote']) $(id).hidden = true; $('verPill').hidden = false; $('verPill').innerHTML = 'ESP32-P4: this flasher installs <b>TidyOS Pro 3.6.26</b> and <b>The Shelf 1.22.0</b>'; }
   return p4;
 }
 function draw() {
