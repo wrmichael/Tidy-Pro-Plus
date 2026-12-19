@@ -6,7 +6,7 @@
 <title>Tidy Pro Plus for Heltec V3, V4 and XIAO ESP32S3</title>
 <meta name="description" content="Install Tidy Pro Plus (TidyOS Pro with a pick-what-you-install flasher), a 900 MHz field computer for AMI and RF site work, on a Heltec WiFi LoRa 32 V4 from your browser. Dual boot with The Shelf.">
 <link rel="icon" href="docs/favicon-32.png">
-<script type="module" src="https://unpkg.com/esp-web-tools@10.1.1/dist/web/install-button.js?module"></script>
+<script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
 <style>
 :root{--ink:#0d1b2e;--surface:#132842;--text:#eef3f9;--muted:#a9b9cc;--accent:#ffd84d;--accent-ink:#0b2442;--blue:#3d8be0;--divider:#24425f;--bad:#ff8a73;
   --sans:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;color-scheme:dark}
@@ -63,6 +63,8 @@ ul.ok{padding-left:20px;margin:0}ul.ok li{margin-bottom:6px}
 .row .nm{font-weight:600;font-size:15px}.row .nm small{display:block;font-weight:400;color:var(--muted);font-size:13px;line-height:1.35;margin-top:1px}
 .row .sz{font-variant-numeric:tabular-nums;color:var(--muted);font-size:13px;white-space:nowrap;padding-top:2px}
 .row.off .nm{color:var(--muted)}
+.row.p4r{grid-template-columns:22px 1fr}.row.p4s{grid-template-columns:1fr auto;align-items:center}
+@media (max-width:560px){.row.p4s{grid-template-columns:1fr}}
 .sw{width:12px;height:12px;border-radius:3px;background:var(--c);margin-top:5px}
 :root{--c-tidy:#ffd84d;--c-shelf:#5fb3ff;--c-www:#9a8cff;--c-menu:#ff9f5a;--c-sys:#6d8299;--free:#4fd18b}
 .hatch{background:repeating-linear-gradient(45deg,#3a5675 0 3px,#203a57 3px 6px)!important}
@@ -122,6 +124,11 @@ table.mt.sh td:nth-child(n+3){font-variant-numeric:tabular-nums;white-space:nowr
 table.mt.sh a{color:var(--accent)}
 details.classic{margin-top:14px}details.classic summary{cursor:pointer;color:var(--muted);font-size:14px}
 @media(max-width:560px){h1{font-size:30px}header img{width:72px;height:72px}}
+  .sw-box { margin: 0 0 6px; }
+  .sw-box.off { opacity: .45; pointer-events: none; }
+  .sw-sel { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .sw-sel select { font: inherit; padding: 4px 6px; }
+  #swr-oled { flex-wrap: wrap; } #swr-oled .nm { flex: 1 1 100%; } #swr-oled select { width: 100%; max-width: 360px; }
 </style>
 </head>
 <body>
@@ -149,7 +156,7 @@ details.classic{margin-top:14px}details.classic summary{cursor:pointer;color:var
   <div class="warn" id="v3Note" hidden><b>Heltec V3:</b> 8 MB of flash and no PSRAM, so it gets <b>TidyOS Pro only</b> (no Shelf) with about <b>4.4 MB</b> for your files. No GPS header and no front-end amplifier on the V3: the 900 MHz tools read the SX1262 directly. The microSD card goes on the in-line pins (CS 42, MOSI 41, CLK 40, MISO 39) or CS 4, MISO 6, CLK 47, MOSI 48.</div>
   <div class="warn" id="mmcNote" hidden><b>Heltec V4 MMC:</b> a V4 with a <b>4-bit SD/MMC card reader</b> (3.3V GND D0 CMD CLK D3 D2 D1 CD), about three times as fast as the SPI wiring: CLK <b>40</b>, CMD <b>41</b>, D0 <b>42</b>, D1 <b>4</b>, D2 <b>38</b>, D3 <b>39</b>. It gets The Shelf's <b>V4 MMC build</b> (fast network, Big Transfer) next to TidyOS Pro, which finds the card on those pins too. Those pins are the GPS header's, so <b>no GPS</b> on this board.</div>
   <div class="warn" id="xiaoNote" hidden><b>Seeed XIAO ESP32S3 + Wio-SX1262:</b> 8 MB of flash (and 8 MB of PSRAM), so it gets <b>TidyOS Pro only</b> (no Shelf) with about <b>3.9 MB</b> for your files. It adds a <b>VGA monitor</b> (8 colours, 640&times;480) and <b>Bluetooth LE keyboard and mouse</b>, next to the browser desktop. No battery reading, GPS header or front-end amplifier. Wiring is in step 3.</div>
-  <div class="warn">With both systems on the board, it shows a <b>5-second boot menu</b> after every restart: a short press of PRG switches between them, holding PRG starts the one shown now, and if you do nothing it starts the one you used last (it is already picked). With only one, it starts that one straight away.</div>
+  <div class="warn">With both systems on the board, it shows a <b>5-second boot menu</b> after every restart: a short press of PRG switches between them, holding PRG starts the one shown now, and if you do nothing it starts the one you used last (it is already picked). With only one, it starts that one straight away. (ESP32-P4 7&Prime; board: the menu is on its screen; tap one.)</div>
   <div class="card pick">
     <div class="pk-top">
       <div class="seg" role="radiogroup" aria-label="Board">
@@ -158,12 +165,42 @@ details.classic{margin-top:14px}details.classic summary{cursor:pointer;color:var
         <label><input type="radio" name="board" value="v4-mmc"> V4 MMC (4-bit SD)</label>
         <label><input type="radio" name="board" value="v3"> Heltec V3</label>
         <label><input type="radio" name="board" value="xiao"> XIAO ESP32S3</label>
+        <label><input type="radio" name="board" value="p4"> ESP32-P4 7&Prime; touch</label>
       </div>
       <div class="presets">Quick picks:
         <button class="chip" data-preset="dual">Dual boot</button>
         <button class="chip" data-preset="tidy">TidyOS Pro only</button>
         <button class="chip" data-preset="shelf">The Shelf only</button>
       </div>
+    </div>
+
+    <div id="p4Pick" hidden>
+      <h3 class="pk-h" style="margin-top:14px">Waveshare ESP32-P4-WIFI6-Touch-LCD-7B</h3>
+      <p>The 7&Prime; touch-screen board has its own ready-made images (a different chip, so the pick-what-you-install list above doesn't apply). Plug it into the USB-C port marked <b>UART</b>, pick what to install, and click <b>Install</b>. Chrome or Edge on a computer.</p>
+      <div class="card" style="margin-top:12px">
+        <label class="row p4r"><input type="radio" name="p4what" value="dual" checked><span class="nm">Dual boot: TidyOS Pro + The Shelf<small>The boot menu comes up on the 7&Prime; screen: <b>tap one</b> (or wait 5 s for the last one used). 14.7 MB to send. 17.9 MB left for files, plus the microSD slot.</small></span></label>
+        <label class="row p4r"><input type="radio" name="p4what" value="triple"><span class="nm">Triple boot: TidyOS Pro + The Shelf + Tidbit 2<small>Adds <a href="https://github.com/hardwaremack-prog/Tidbit/blob/main/TIDBIT2.md" target="_blank">Tidbit 2</a> (Tidbit's pages, games and music on the big screen) as a third tile in the boot menu. 16.3 MB to send. The latest Tidbit 2 comes from the Tidbit page.</small></span></label>
+        <label class="row p4r"><input type="radio" name="p4what" value="tidy"><span class="nm">TidyOS Pro only<small>Every app on. 4.3 MB to send.</small></span></label>
+        <label class="row p4s"><span class="nm">Serial link speed<small>How fast the install is copied over USB. Auto starts at 921,600 and steps down if the cable or USB chip can't keep up.</small></span>
+          <select id="p4Baud" style="font:inherit;padding:8px 10px;border-radius:10px;background:var(--surface);color:inherit;border:1px solid var(--divider)">
+            <option value="auto" selected>Auto (fastest that works)</option>
+            <option value="2000000">2,000,000 (fastest, needs a good cable)</option>
+            <option value="1500000">1,500,000</option>
+            <option value="921600">921,600 (fast)</option>
+            <option value="460800">460,800</option>
+            <option value="230400">230,400</option>
+            <option value="115200">115,200 (slow, most reliable)</option>
+          </select></label>
+        <label class="row p4r"><input type="checkbox" id="p4Erase"><span class="nm">Erase the whole board first<small>Wipes the files kept on the board (not the microSD card). Tick it the first time, or if it acts up after installing.</small></span></label>
+        <button class="btn big" id="p4Go">Install on the ESP32-P4</button>
+        <button class="btn alt" id="p4Menu" style="margin-left:8px" title="For a program from the card's Boot folder that keeps starting instead of the menu">Back to the boot menu</button>
+        <div class="fb-status" id="p4Status" hidden><div class="fb-bar"><div id="p4Fill"></div></div><div id="p4Msg"></div></div>
+        <details style="margin-top:10px"><summary class="muted">What it's doing (log)</summary><pre id="p4Log" class="con-out" style="height:200px"></pre></details>
+        <p class="muted" style="margin-top:10px">No port in the list, or it can't connect: hold <b>BOOT</b>, tap <b>RST</b>, let go of BOOT, then click Install again. Other installer (ESP Web Tools, always 115,200): <esp-web-install-button manifest="manifest-pro-p4-dual.json"><button slot="activate" class="btn alt sm">dual boot</button></esp-web-install-button> <esp-web-install-button manifest="manifest-pro-p4-install.json"><button slot="activate" class="btn alt sm">TidyOS Pro only</button></esp-web-install-button></p>
+      </div>
+      <p class="muted" style="margin-top:12px"><b>TidyOS Pro on it:</b> the desktop on the 7&Prime; 1024&times;600 screen, sharp 640&times;480 or stretched to fill it (Switches &gt; 7&Prime; screen), and in your browser &middot; touch: tap = click, drag = drag, two fingers = right click (the first start asks you to tap 3 targets to line the touch up; the <b>Touch Setup</b> icon does it again) &middot; USB keyboards and mice in the USB-A ports &middot; the speaker, with a <b>Speaker</b> app and 20 songs built in to test it &middot; <b>16 colours</b> (the other boards have 8 at most) &middot; <b>Builder</b>: make your own apps the Visual Basic way (drop buttons, labels, text boxes, lists, picture boxes and timers on a form, write what they do in BASIC, press Run) &middot; microSD slot &middot; Wi-Fi 6 through its ESP32-C6.</p>
+      <p class="muted"><b>The Shelf on it:</b> its usual screen pages, shown big on the 7&Prime; screen; a tap works like the PRG button. Web app, files, music and messages all work.</p>
+      <p class="muted">No 900 MHz radio, GPS or Bluetooth on this board, so the field tools and the LoRa mesh are left out.</p>
     </div>
 
     <div class="pk-cols">
@@ -177,6 +214,26 @@ details.classic{margin-top:14px}details.classic summary{cursor:pointer;color:var
         <h3 class="pk-h">Start-up</h3>
         <label class="row"><input type="checkbox" id="c-boot" checked><span class="sw" style="--c:var(--c-sys)"></span><span class="nm">Bootloader + partition table<small>Needed the first time. Leave ticked unless this board already runs Tidy Pro Plus.</small></span><span class="sz" id="s-boot"></span></label>
         <label class="row"><input type="checkbox" id="c-menu" checked><span class="sw" style="--c:var(--c-menu)"></span><span class="nm">Boot menu (TidyBoot)<small>Starts the system you pick and installs updates. Needed the first time.</small></span><span class="sz" id="s-menu"></span></label>
+
+        <h3 class="pk-h">Start-up switches</h3>
+        <label class="row"><input type="checkbox" id="sw-set"><span class="sw" style="--c:var(--c-tidy)"></span><span class="nm">Set TidyOS Pro's start-up switches<small>Tick to choose them here. They're set once, on the first start after this install; you can still change them on the board. Unticked: the board keeps its own.</small></span><span class="sz"></span></label>
+        <div id="swBox" class="sw-box">
+          <p class="muted" id="xiaoGate" hidden style="display:none;margin:4px 0 6px"><b>What's connected to your XIAO?</b> Tick the parts you have. Parts that need the same pins can't both be on.</p>
+          <label class="row sub"><input type="checkbox" id="sw-0" data-bit="0" checked><span class="sw" style="--c:var(--c-tidy)"></span><span class="nm">SD card<small>~15 KB. Off: files go to the board's own storage</small></span><span class="sz"></span></label>
+          <label class="row sub"><input type="checkbox" id="sw-1" data-bit="1" checked><span class="sw" style="--c:var(--c-tidy)"></span><span class="nm">Wireless mesh<small>A few KB. Coms with boards nearby on 900 MHz</small></span><span class="sz"></span></label>
+          <label class="row sub" id="swr-2"><input type="checkbox" id="sw-2" data-bit="2" checked><span class="sw" style="--c:var(--c-tidy)"></span><span class="nm">Status light<small>~2 KB. Breathes when TidyOS is ready</small></span><span class="sz"></span></label>
+          <label class="row sub" id="swr-7" hidden style="display:none"><input type="checkbox" id="sw-7" data-bit="7" checked><span class="sw" style="--c:var(--c-tidy)"></span><span class="nm">VGA monitor<small id="vgaNote">The desktop on a VGA monitor too, on D0&ndash;D3 and D6</small></span><span class="sz"></span></label>
+          <label class="row sub sw-sel" id="swr-oled" hidden style="display:none"><span class="nm">Little OLED screen<small id="oledNote"></small></span>
+            <select id="sw-oled"><option value="off">None</option><option value="0" selected>Wired (3V3, GND, D4, D5)</option><option value="1">Inline on D2&ndash;D5: GND VCC SCL SDA</option><option value="2">Inline on D2&ndash;D5: VCC GND SCL SDA</option></select></label>
+          <p class="muted" id="pinMap" hidden style="display:none;margin:4px 0 10px"></p>
+          <label class="row sub" id="swr-10" hidden style="display:none"><input type="checkbox" id="sw-10" data-bit="10" checked><span class="sw" style="--c:var(--c-tidy)"></span><span class="nm">Bluetooth<small>XIAO: Bluetooth keyboard + mouse. Untick if you only use the browser: more memory and steadier Wi-Fi</small></span><span class="sz"></span></label>
+          <label class="row sub"><input type="checkbox" id="sw-3" data-bit="3" checked><span class="sw" style="--c:var(--c-tidy)"></span><span class="nm">Shelf messages<small>~9 KB. Chat with your Shelves on Wi-Fi</small></span><span class="sz"></span></label>
+          <label class="row sub" id="swr-4"><input type="checkbox" id="sw-4" data-bit="4"><span class="sw" style="--c:var(--c-tidy)"></span><span class="nm">GPS module<small>Looks for a GPS on pins 39-42 at start. Leave off with an in-line SD card</small></span><span class="sz"></span></label>
+          <label class="row sub" id="swr-5"><input type="checkbox" id="sw-5" data-bit="5" checked><span class="sw" style="--c:var(--c-tidy)"></span><span class="nm">OLED screen<small>The board's own little screen</small></span><span class="sz"></span></label>
+          <label class="row sub"><input type="checkbox" id="sw-6" data-bit="6"><span class="sw" style="--c:var(--c-tidy)"></span><span class="nm">Power saving<small>Slower CPU and Wi-Fi naps after 2 quiet minutes</small></span><span class="sz"></span></label>
+          <label class="row sub sw-sel"><span class="nm">Screen colours<small>How the desktop is drawn in the browser</small></span>
+            <select id="sw-col"><option value="-1">Leave as it is</option><option value="0">Auto</option><option value="2">Black &amp; white</option><option value="4" selected>4 colours</option><option value="8">8 colours</option></select></label>
+        </div>
 
         <h3 class="pk-h">Clean up</h3>
         <label class="row"><input type="checkbox" id="c-clear" checked><span class="sw hatch"></span><span class="nm">Empty the slots I didn't tick<small>So an old copy isn't left behind and the boot menu doesn't offer it</small></span><span class="sz"></span></label>
@@ -223,6 +280,8 @@ details.classic{margin-top:14px}details.classic summary{cursor:pointer;color:var
       <div class="card"><h3>Heltec V4 &middot; TidyOS Pro only</h3><esp-web-install-button manifest="manifest-pro-v4.json"><button slot="activate">Install TidyOS Pro</button></esp-web-install-button><small>About 3.3 MB.</small></div>
       <div class="card"><h3>Heltec V3 &middot; TidyOS Pro</h3><esp-web-install-button manifest="manifest-pro-v3-install.json"><button slot="activate">Install on a V3</button></esp-web-install-button><p class="muted" style="margin-top:10px">8 MB board: TidyOS Pro only, about 4.4 MB for files.</p></div>
       <div class="card"><h3>XIAO ESP32S3 &middot; TidyOS Pro + VGA</h3><esp-web-install-button manifest="manifest-pro-xiao-install.json"><button slot="activate">Install on a XIAO</button></esp-web-install-button><p class="muted" style="margin-top:10px">Seeed XIAO ESP32S3 + Wio-SX1262 kit: TidyOS Pro with a VGA monitor, about 3.9 MB for files.</p></div>
+      <div class="card"><h3>ESP32-P4 7&Prime; touch</h3><esp-web-install-button manifest="manifest-pro-p4-dual.json"><button slot="activate">Install dual boot (P4)</button></esp-web-install-button>
+        <p style="margin-top:10px"><esp-web-install-button manifest="manifest-pro-p4-install.json"><button slot="activate" class="btn alt">TidyOS Pro only (P4)</button></esp-web-install-button></p></div>
       <div class="card"><h3>Heltec V4 MMC &middot; dual boot</h3><esp-web-install-button manifest="manifest-pro-v4-mmc-dual.json"><button slot="activate">Install dual boot (V4 MMC)</button></esp-web-install-button><small>A V4 with a 4-bit SD/MMC card reader: The Shelf's V4 MMC build + TidyOS Pro.</small></div>
       <div class="card"><h3>Heltec V4-R8</h3><esp-web-install-button manifest="manifest-pro-v4-r8-dual.json"><button slot="activate">Install dual boot (R8)</button></esp-web-install-button>
         <p style="margin-top:10px"><esp-web-install-button manifest="manifest-pro-v4-r8.json"><button slot="activate" class="btn alt">TidyOS Pro only (R8)</button></esp-web-install-button></p></div>
@@ -314,11 +373,12 @@ details.classic{margin-top:14px}details.classic summary{cursor:pointer;color:var
     <tr><th>Part</th><th>XIAO pins</th><th>Notes</th></tr>
     <tr><td>VGA monitor</td><td>D0 &rarr; 270 &Omega; &rarr; VGA 1 (red) &middot; D1 &rarr; 270 &Omega; &rarr; VGA 2 (green) &middot; D2 &rarr; 270 &Omega; &rarr; VGA 3 (blue) &middot; D3 &rarr; 100 &Omega; &rarr; VGA 13 (H sync) &middot; D6 &rarr; 100 &Omega; &rarr; VGA 14 (V sync) &middot; GND &rarr; VGA 5, 6, 7, 8, 10</td><td>640&times;480 at 60 Hz, 8 colours (in-between shades are dithered). Switches &rarr; VGA monitor turns it off and frees the pins.</td></tr>
     <tr><td>microSD module</td><td>CS <b>D7</b> &middot; CLK <b>D8</b> &middot; MISO <b>D9</b> &middot; MOSI <b>D10</b> &middot; 3V3 &middot; GND</td><td>Shares D8&ndash;D10 with the LoRa radio (each has its own chip select). 3.3 V module, or a 5 V one on the 5V pin. FAT32.</td></tr>
-    <tr><td>OLED (optional)</td><td>SDA <b>D4</b> &middot; SCL <b>D5</b> &middot; 3V3 &middot; GND</td><td>A 4-pin 128&times;64 SSD1306. Shows the address, clock, weather&hellip; The Wio board's button is PRG. A bi-color one (yellow strip on top, blue below) wires the same: <a href="docs/oled-bicolor-tidypro-xiao.png">diagram</a>.</td></tr>
+    <tr><td>OLED (optional)</td><td>SDA <b>D4</b> &middot; SCL <b>D5</b> &middot; 3V3 &middot; GND</td><td>A 4-pin 128&times;64 SSD1306. Shows the address, clock, weather&hellip; The Wio board's button is PRG. A bi-color one (yellow strip on top, blue below) wires the same: <a href="docs/oled-bicolor-tidypro-xiao.png">diagram</a>. Solder to the XIAO itself: the LoRa board's own holes are mostly radio pins.</td></tr>
+    <tr><td>OLED, inline (instead of VGA)</td><td>GND <b>D2</b> &middot; VCC <b>D3</b> &middot; SCL <b>D4</b> &middot; SDA <b>D5</b></td><td>The screen's four pins straight onto the XIAO, on its underside, no wires: <a href="docs/oled-inline-tidypro-xiao.png">diagram</a>. D2 and D3 power it, so VGA is off. Set <b>OLED screen</b> to <b>Inline</b> (<b>Inline V</b> if the screen says VCC first) in the Start-up switches <i>before</i> fitting it.</td></tr>
     <tr><td>Keyboard + mouse</td><td>Bluetooth LE</td><td>Settings &rarr; Bluetooth keyboard and mouse &rarr; Find devices. "Bluetooth 5" / BLE ones only (the S3 has no Classic Bluetooth).</td></tr>
     <tr><td>900 MHz antenna</td><td>The Wio-SX1262's U.FL connector</td><td>Always fit it before the radio starts.</td></tr>
   </table>
-  <p class="muted" style="margin-top:10px">With all of that fitted every free pin is in use. Clone uses D6 / D7 too, so turn the VGA monitor off and take the SD card out before cloning a XIAO.</p>
+  <p class="muted" style="margin-top:10px">With VGA, an SD card and a wired OLED every free pin is in use. Clone uses D6 / D7 too, so turn the VGA monitor off and take the SD card out before cloning a XIAO.</p>
 
   <h2>4. Connect</h2>
   <ol>
@@ -644,7 +704,7 @@ function planBig() {
   writes.push({ what: 'Bootloader + partition table (TidyOS Pro only, big file storage)', at: 0, file: P.bootTidyOnly.path, size: P.bootTidyOnly.size });
   if (on('wnvs')) writes.push({ what: 'Forget Wi-Fi and settings', at: 0x9000, fill: 0x5000 });
   writes.push({ what: 'Start at the boot menu', at: 0xE000, fill: 0x2000 });
-  for (const k of ['menu', 'tidyos']) if (st[k] === 'install') writes.push({ what: NAME[k], at: P[k].offset, file: P[k].path, size: P[k].size, apps: k === 'tidyos' ? P[k].appList : undefined });
+  for (const k of ['menu', 'tidyos']) if (st[k] === 'install') writes.push({ what: NAME[k], at: P[k].offset, file: P[k].path, size: P[k].size, apps: k === 'tidyos' ? P[k].appList : undefined, sw: k === 'tidyos' ? P[k].swList : undefined });
   // set up the big file area. Skipped when the board already has this layout (its files stay) unless the wipe is ticked.
   writes.push({ what: 'Set up the 12.4 MB file storage', at: L.big.at, fill: L.big.size, bigWipe: true });
   writes.sort((a, b) => a.at - b.at);
@@ -667,7 +727,7 @@ function planV3() {
   if (on('wnvs')) writes.push({ what: 'Forget Wi-Fi and settings', at: 0x9000, fill: 0x5000 });
   if (on('menu') || on('tidyos')) writes.push({ what: 'Start at the boot menu', at: 0xE000, fill: 0x2000 });
   for (const k of ['menu', 'tidyos']) {
-    if (st[k] === 'install') writes.push({ what: NAME[k], at: P[k].offset, file: P[k].path, size: P[k].size, apps: k === 'tidyos' ? P[k].appList : undefined });
+    if (st[k] === 'install') writes.push({ what: NAME[k], at: P[k].offset, file: P[k].path, size: P[k].size, apps: k === 'tidyos' ? P[k].appList : undefined, sw: k === 'tidyos' ? P[k].swList : undefined });
     else if (st[k] === 'empty') writes.push({ what: 'Empty ' + NAME[k] + ' slot', at: L.tidyos.at, fill: 0x1000 });
   }
   if (on('wfat')) writes.push({ what: "Wipe the board's file storage", at: L.ffat.at, fill: L.ffat.size });
@@ -709,6 +769,11 @@ async function patchApps(data, at, bits) {
   for (let i = 0; i < 16; i++) if (data[at + i] !== magic[i]) throw new Error("This TidyOS Pro file doesn't have an app list in it");
   const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
   dv.setUint32(at + 16, bits[0], true); dv.setUint32(at + 20, 1, true); dv.setUint32(at + 24, bits[1], true);
+  return fixImage(data);
+}
+// fixes an ESP32 program image's checksum and SHA-256 hash after bytes in it were changed
+async function fixImage(data) {
+  const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
   if (data[0] !== 0xE9) throw new Error('That is not an ESP32 program image');
   let off = 24, cs = 0xEF;
   for (let n = 0; n < data[1]; n++) {
@@ -720,6 +785,62 @@ async function patchApps(data, at, bits) {
   data[off - 1] = cs;
   if (data[23] === 1) data.set(new Uint8Array(await crypto.subtle.digest('SHA-256', data.subarray(0, off))), off);
   return data;
+}
+
+// Start-up switch defaults: written into TidyOS Pro's TIDYPLUS-SWCH-1 block with a new stamp (the board applies
+// them once, on its first start with that stamp). Images from before 3.6.22 have no such block: nothing is written.
+const SW_KEY = 'tidyplus-switches';
+function swSave() {
+  const o = { set: $('sw-set').checked, col: $('sw-col').value, oled: $('sw-oled').value };
+  document.querySelectorAll('#swBox input[data-bit]').forEach(i => o['b' + i.dataset.bit] = i.checked);
+  try { localStorage.setItem(SW_KEY, JSON.stringify(o)); } catch (e) {}
+}
+function swLoad() {
+  let o = null; try { o = JSON.parse(localStorage.getItem(SW_KEY) || 'null'); } catch (e) {}
+  if (!o) return;
+  $('sw-set').checked = !!o.set;
+  if (o.col !== undefined) $('sw-col').value = o.col;
+  if (['off', '0', '1', '2'].includes(o.oled)) $('sw-oled').value = o.oled;
+  document.querySelectorAll('#swBox input[data-bit]').forEach(i => { if (('b' + i.dataset.bit) in o) i.checked = o['b' + i.dataset.bit]; });
+}
+function swDraw() {
+  const b = board(), xiao = b === 'xiao', v4 = !isV3() && b !== 'p4';
+  const show = (id, v) => { $(id).hidden = !v; $(id).style.display = v ? '' : 'none'; };   // (.row sets display, so hidden alone isn't enough)
+  show('swr-7', xiao); show('swr-10', xiao); show('swr-2', !xiao); show('swr-4', v4);
+  show('swr-5', !xiao); show('swr-oled', xiao); show('xiaoGate', xiao); show('pinMap', xiao);
+  if (xiao) {                                            // the gate: an inline OLED and VGA both need D2 + D3
+    const o = $('sw-oled').value, inl = o === '1' || o === '2', vga = $('sw-7');
+    if (inl) vga.checked = false;
+    vga.disabled = inl;
+    $('vgaNote').innerHTML = inl ? "Off: the inline OLED is using D2 and D3. Set the OLED to Wired or None to use VGA." : 'The desktop on a VGA monitor too, on D0&ndash;D3 and D6';
+    $('oledNote').innerHTML = inl ? `Straight onto the XIAO's own D2&ndash;D5 (not the LoRa board's holes). D2 and D3 power it. Match the order printed on the screen: the wrong one powers it backwards. <a href="docs/oled-inline-tidypro-xiao.png" target="_blank">Diagram</a>`
+      : o === '0' ? `Four wires to the XIAO itself. Works with VGA and the SD card. <a href="docs/oled-bicolor-tidypro-xiao.png" target="_blank">Diagram</a>` : 'No little screen';
+    const pins = { D0: 'free', D1: 'free', D2: 'free', D3: 'free', D4: 'free', D5: 'free', D6: 'free', D7: 'free', D8: 'radio', D9: 'radio', D10: 'radio' };
+    if (vga.checked) Object.assign(pins, { D0: 'VGA', D1: 'VGA', D2: 'VGA', D3: 'VGA', D6: 'VGA' });
+    if ($('sw-0').checked) Object.assign(pins, { D7: 'SD', D8: 'SD + radio', D9: 'SD + radio', D10: 'SD + radio' });
+    if (o !== 'off') Object.assign(pins, { D4: inl ? 'OLED SCL' : 'OLED SDA', D5: inl ? 'OLED SDA' : 'OLED SCL' });
+    if (inl) Object.assign(pins, { D2: o === '1' ? 'OLED GND' : 'OLED VCC', D3: o === '1' ? 'OLED VCC' : 'OLED GND' });
+    $('pinMap').innerHTML = '<b>Your pins:</b> ' + Object.entries(pins).map(([k, v]) => v === 'free' ? `<span style="opacity:.6">${k} free</span>` : `<b>${k}</b> ${v}`).join(' &middot; ');
+  }
+  $('swBox').classList.toggle('off', !$('sw-set').checked);
+}
+async function patchSwitches(data, at) {
+  const magic = new TextEncoder().encode('TIDYPLUS-SWCH-1\0');
+  for (let i = 0; i < 16; i++) if (data[at + i] !== magic[i]) throw new Error("This TidyOS Pro file doesn't have a start-up switch block in it");
+  let bits = 0, mask = 0;
+  document.querySelectorAll('#swBox input[data-bit]').forEach(i => {
+    if (i.closest('label').hidden) return;
+    const n = +i.dataset.bit; mask |= 1 << n; if (i.checked) bits |= 1 << n;
+  });
+  if (board() === 'xiao') {                              // bit 5 OLED on, bits 8-9 how it's connected
+    const o = $('sw-oled').value;
+    mask |= 1 << 5 | 3 << 8;
+    if (o !== 'off') bits |= 1 << 5 | (+o) << 8;
+  }
+  const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  dv.setUint32(at + 16, (crypto.getRandomValues(new Uint32Array(1))[0] | 1) >>> 0, true);   // stamp (never 0)
+  dv.setUint32(at + 20, bits >>> 0, true); dv.setUint32(at + 24, mask >>> 0, true); dv.setInt32(at + 28, +$('sw-col').value, true);
+  return fixImage(data);
 }
 
 // "Give The Shelf's space to my files": only offered with TidyOS Pro ticked and The Shelf unticked
@@ -742,7 +863,7 @@ function plan() {
   if (on('wnvs')) writes.push({ what: 'Forget Wi-Fi and settings', at: 0x9000, fill: 0x5000 });
   if (on('menu') || on('tidyos') || on('shelf')) writes.push({ what: 'Start at the boot menu', at: 0xE000, fill: 0x2000 });
   for (const k of ['menu', 'tidyos', 'shelf', 'www']) {
-    if (st[k] === 'install') writes.push({ what: NAME[k], at: P[k].offset, file: P[k].path, size: P[k].size, apps: k === 'tidyos' ? P[k].appList : undefined });
+    if (st[k] === 'install') writes.push({ what: NAME[k], at: P[k].offset, file: P[k].path, size: P[k].size, apps: k === 'tidyos' ? P[k].appList : undefined, sw: k === 'tidyos' ? P[k].swList : undefined });
     else if (st[k] === 'empty' && clear) writes.push({ what: 'Empty ' + NAME[k] + ' slot', at: L[k].at, fill: k === 'www' ? 0x2000 : 0x1000 });
   }
   if (on('wtfs')) writes.push({ what: "Wipe TidyOS Pro's on-board files", at: L.tidyfs.at, fill: L.tidyfs.size });
@@ -765,13 +886,24 @@ function plan() {
   return { P, st, writes, programs, kept, spare, empty, files, system, free, fill, fsUse, tidyThere, shelfThere };
 }
 
+// ESP32-P4 7" board: its own install buttons in place of the picker
+function p4Mode() {
+  const p4 = board() === 'p4';
+  $('p4Pick').hidden = !p4;
+  // (the page's own styles set display on these, which beats the hidden attribute: switch display itself)
+  for (const el of document.querySelectorAll('.card.pick > :not(.pk-top):not(#p4Pick), .pick .presets')) el.style.display = p4 ? 'none' : '';
+  if (p4) for (const id of ['v3Note', 'xiaoNote', 'mmcNote']) $(id).hidden = true;
+  return p4;
+}
 function draw() {
+  if (p4Mode()) return;
   if (!PARTS) return;
   useBoard();
   const v3 = isV3();
   $('v3Note').hidden = board() !== 'v3';
   $('xiaoNote').hidden = board() !== 'xiao';
   $('mmcNote').hidden = board() !== 'v4-mmc';
+  swDraw();
   if (v3) { $('c-shelf').checked = $('c-www').checked = $('c-big').checked = false; }
   $('c-shelf').disabled = v3;
   for (const b of document.querySelectorAll('[data-preset=dual],[data-preset=shelf]')) b.disabled = v3;
@@ -785,14 +917,17 @@ function draw() {
   $('n-tidyos').textContent = full ? 'Full build: field tools + every TidyOS app' : 'Field build: field tools + everyday apps';
   $('appsBox').classList.toggle('off', !on('tidyos'));
   if (PARTS.version) {                                   // what's going on the board, by version
-    const d = PARTS.built ? new Date(PARTS.built + 'T12:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+    const ver = PARTS.boards[board()].version || PARTS.version;   // (a board keeps its version until its own next build)
+    const d = PARTS.built && ver === PARTS.version ? new Date(PARTS.built + 'T12:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '';
     $('verPill').hidden = false;
     const sv = board() === 'v4-mmc' ? PARTS.shelfVersionMmc : PARTS.shelfVersion;
-    $('verPill').innerHTML = `This flasher installs <b>TidyOS Pro ${PARTS.version}</b>` + (sv ? ` and <b>The Shelf ${sv}</b>` : '') + (d ? ` &middot; built ${d}` : '');
-    $('v-tidyos').textContent = 'v' + PARTS.version;
+    $('verPill').innerHTML = `This flasher installs <b>TidyOS Pro ${ver}</b>` + (sv ? ` and <b>The Shelf ${sv}</b>` : '') + (d ? ` &middot; built ${d}` : '');
+    $('v-tidyos').textContent = 'v' + ver;
     $('v-shelf').textContent = sv ? 'v' + sv : '';
     const list = [];
-    if (on('tidyos')) list.push(`<b>TidyOS Pro ${PARTS.version}</b> (${full ? 'full' : 'field'} build, ${nApps} apps)`);
+    const swOk = !!(P.tidyos && P.tidyos.swList);
+    const swTxt = !$('sw-set').checked ? '' : swOk ? ', your start-up switches' : ", <i>this board's build can't take start-up switches yet</i>";
+    if (on('tidyos')) list.push(`<b>TidyOS Pro ${ver}</b> (${full ? 'full' : 'field'} build, ${nApps} apps${swTxt})`);
     if (on('shelf')) list.push(`<b>The Shelf ${sv}</b>${board() === 'v4-mmc' ? ' (V4 MMC)' : ''}`);
     if (on('menu')) list.push('the boot menu');
     $('willInstall').innerHTML = list.length ? 'Will install: ' + list.join(' + ') : 'Nothing ticked to install.';
@@ -874,6 +1009,8 @@ document.querySelectorAll('.chip').forEach(b => b.onclick = () => {
   $('c-big').checked = p === 'tidy';
   draw();
 });
+swLoad();
+document.querySelectorAll('#sw-set, #swBox input, #sw-col, #sw-oled').forEach(i => i.addEventListener('change', () => { swSave(); swDraw(); draw(); }));
 fetch('parts.json', { cache: 'no-store' }).then(r => r.json()).then(j => { PARTS = j; buildApps(); draw(); })
   .catch(() => { $('m-note').textContent = "Couldn't load parts.json, so the picker can't work. Use the classic buttons below."; $('pkGo').disabled = true; });
 
@@ -923,6 +1060,7 @@ $('pkGo').onclick = async () => {
         const data = new Uint8Array(await res.arrayBuffer());
         if (data.length !== w.size) throw new Error(`${w.file} isn't the expected size`);
         if (w.apps) await patchApps(data, w.apps, appBits());
+        if (w.sw && $('sw-set').checked) await patchSwitches(data, w.sw);
         bin = ''; for (let i = 0; i < data.length; i += 0x8000) bin += String.fromCharCode.apply(null, data.subarray(i, i + 0x8000));
       } else bin = '\xff'.repeat(w.fill);
       fileArray.push({ data: bin, address: w.at });
@@ -1135,22 +1273,32 @@ async function fmGo(fn) {                      // one thing at a time
 async function fmPut(files) {
   if (!fm.cwd) { fmShow('Connect first, then open a folder.', 0); return; }
   const list = [...files]; let i = 0;
+  const failed = [], total = list.reduce((n, f) => n + f.size, 0) || 1; let before = 0;
   for (const f of list) {
     i++;
-    const path = fm.cwd + '/' + f.name.replace(/[\\/\t]/g, '_');
-    const data = new Uint8Array(await f.arrayBuffer()), t0 = Date.now();
-    await fmAsk('put ' + path + ' ' + data.length);
-    const CH = 2048;
-    for (let o = 0; o < data.length; o += CH) {
-      const part = data.subarray(o, Math.min(data.length, o + CH));
-      let bin = ''; for (let k = 0; k < part.length; k++) bin += String.fromCharCode(part[k]);
-      await fmAsk('w ' + btoa(bin), false, 15000);
-      const done = o + part.length, s = (Date.now() - t0) / 1000, rate = done / Math.max(0.2, s);
-      fmShow(`Copying ${f.name} (${i} of ${list.length}): ${fmKB(done)} of ${fmKB(data.length)}, ${fmKB(rate)}/s, about ${Math.round((data.length - done) / rate)} s left`, done / data.length);
+    // one file at a time: one that fails is skipped (and named at the end), the rest still go (from TidyOS 3.5.17)
+    try {
+      const path = fm.cwd + '/' + f.name.replace(/[\\/\t]/g, '_');
+      const data = new Uint8Array(await f.arrayBuffer()), t0 = Date.now();
+      await fmAsk('put ' + path + ' ' + data.length);
+      const CH = 2048;
+      for (let o = 0; o < data.length; o += CH) {
+        const part = data.subarray(o, Math.min(data.length, o + CH));
+        let bin = ''; for (let k = 0; k < part.length; k++) bin += String.fromCharCode(part[k]);
+        await fmAsk('w ' + btoa(bin), false, 15000);
+        const done = o + part.length, s = (Date.now() - t0) / 1000, rate = done / Math.max(0.2, s);
+        fmShow(`Copying ${f.name} (file ${i} of ${list.length}): ${fmKB(done)} of ${fmKB(data.length)}, ${fmKB(rate)}/s, about ${Math.round((data.length - done) / rate)} s left`, (before + done) / total);
+      }
+      await fmAsk('end');
+    } catch (e) {
+      if (!cn.port) throw e;                                       // unplugged: no point going on
+      failed.push(f.name + ' (' + e.message + ')');
+      try { await fmAsk('end'); } catch (_) {}                     // (closes the half-written file, if any)
     }
-    await fmAsk('end');
+    before += f.size;
   }
-  fmShow(`Copied ${list.length} file${list.length === 1 ? '' : 's'}.`, 1);
+  const ok = list.length - failed.length;
+  fmShow(`Copied ${ok} file${ok === 1 ? '' : 's'}.` + (failed.length ? ` Not copied: ${failed.join(', ')}.` : ''), 1);
   await fmRoots(); await fmOpen(fm.cwd);
 }
 // read one file off the board; prog(bytesSoFar) as it comes in
@@ -1316,6 +1464,140 @@ $('fbErase').onclick = async () => {
 function confirmRestore(name, n) {
   return window.confirm(`Restore ${name} (${mb(n)})?\n\nThis replaces everything on the board's flash: firmware (TidyOS Pro, The Shelf, boot menu), Wi-Fi, settings and on-board files. The microSD card isn't touched.`);
 }
+</script>
+<script type="module">
+// ---- ESP32-P4 7" board installer: esptool-js 0.7.1 (it asks the chip for its ID, so P4 revision 3 chips connect),
+// with a serial link speed choice. "Auto" copies at 921,600 baud first and steps down to 460,800, 230,400 and
+// 115,200 if the link at that speed doesn't hold up.
+import { ESPLoader, Transport } from 'https://unpkg.com/esptool-js@0.7.1/bundle.js';
+const $p = id => document.getElementById(id);
+const P4_SPEEDS = [921600, 460800, 230400, 115200];
+let p4Busy = false;
+const p4Log = (t, nl = true) => { const o = $p('p4Log'); o.textContent += t + (nl ? '\n' : ''); o.scrollTop = o.scrollHeight; };
+const p4Say = (t, pct) => { $p('p4Status').hidden = false; $p('p4Msg').innerHTML = t; if (pct !== undefined) $p('p4Fill').style.width = pct + '%'; };
+const term = { clean() {}, writeLine(d) { p4Log(d); }, write(d) { p4Log(d, false); } };
+class P4Fatal extends Error {}           // no point trying a slower speed (wrong chip, wrong chip revision)
+
+async function getBin(path) {
+  const r = await fetch(path, { cache: 'no-store' });
+  if (!r.ok) throw new P4Fatal(`Couldn't download ${path} (${r.status})`);
+  return new Uint8Array(await r.arrayBuffer());
+}
+
+async function flashAt(port, baud, files, erase) {
+  const transport = new Transport(port, false);
+  // the first hello is at 115,200 (the chip's ROM answers that every time); once the flasher stub is running, the
+  // serial link switches to the chosen speed for the copy itself (that's where the time goes)
+  const loader = new ESPLoader({ transport, baudrate: baud, romBaudrate: 115200, terminal: term });
+  let stage = 'connect';
+  try {
+    p4Say(`Connecting&hellip;`, 0);
+    await loader.main();
+    // esptool-js quietly drops back to 115,200 if the faster speed doesn't hold: then try the next speed down instead
+    if (loader.baudrate !== baud) { stage = 'speed'; throw new Error(`the board couldn't keep up at ${baud.toLocaleString()} baud`); }
+    p4Log(`Serial link now at ${baud} baud`);
+    const name = loader.chip.CHIP_NAME;
+    if (!name.startsWith('ESP32-P4')) throw new P4Fatal(`That board is an ${name}, not an ESP32-P4. Pick its own board in the list above.`);
+    const rev = await loader.chip.getChipRevision(loader);
+    p4Log(`ESP32-P4 chip revision v${Math.floor(rev / 100)}.${rev % 100}`);
+    if (rev < 300) throw new P4Fatal(`This ESP32-P4 is chip revision v${Math.floor(rev / 100)}.${rev % 100}. This firmware is built for revision v3 chips (the ones Waveshare ships on the 7" board now), so it wouldn't start on it.`);
+    stage = 'write';
+    if (erase.todo) {
+      p4Say('Erasing the whole board (up to a minute or two)&hellip;', 0);
+      await loader.eraseFlash();
+      erase.todo = false;
+    }
+    const total = files.reduce((n, f) => n + f.data.length, 0);
+    const t0 = Date.now();
+    await loader.writeFlash({
+      fileArray: files, flashMode: 'keep', flashFreq: 'keep', flashSize: 'keep', eraseAll: false, compress: true,
+      reportProgress: (i, written, size) => {
+        const before = files.slice(0, i).reduce((n, f) => n + f.data.length, 0);
+        const done = before + files[i].data.length * (size ? written / size : 0);
+        const pct = Math.min(100, done / total * 100);
+        p4Say(`Installing at ${baud.toLocaleString()} baud: ${pct.toFixed(0)}% <span class="muted">(${((Date.now() - t0) / 1000).toFixed(0)} s)</span>`, pct);
+      },
+    });
+    stage = 'reset';
+    await loader.after('hard_reset');
+  } catch (e) {
+    e.p4stage = stage;
+    throw e;
+  } finally {
+    try { await transport.disconnect(); } catch (_) {}
+  }
+}
+
+$p('p4Go').onclick = async () => {
+  if (p4Busy) return;
+  if (!('serial' in navigator)) { p4Say('This needs <b>Chrome</b> or <b>Edge</b> on a computer (phones and Safari can\'t reach USB serial ports).'); return; }
+  let port;
+  try { port = await navigator.serial.requestPort(); } catch (_) { return; }      // (closed the port list)
+  p4Busy = true; $p('p4Go').disabled = true; $p('p4Log').textContent = '';
+  const what = document.querySelector('input[name=p4what]:checked').value, triple = what === 'triple', dual = what === 'dual' || triple;
+  const pick = $p('p4Baud').value;
+  const speeds = pick === 'auto' ? P4_SPEEDS : [Number(pick)];
+  const erase = { todo: $p('p4Erase').checked };
+  try {
+    p4Say('Downloading the firmware&hellip;', 0);
+    const [boot, main] = await Promise.all([getBin('firmware/pro-p4-boot.bin'), getBin(dual ? 'firmware/pro-p4-dual-main.bin' : 'firmware/pro-p4-main.bin')]);
+    let image = main;
+    if (triple) {                     // Tidbit 2 goes in the boot menu's "extra" slot (0xA10000, 3.7 MB)
+      p4Say('Downloading Tidbit 2&hellip;', 0);
+      const t2 = await getBin('../Tidbit/flash/tidbit2-update.bin');
+      if (t2[0] !== 0xE9 || t2.length > 0x3B0000) throw new P4Fatal("Tidbit 2's firmware didn't look right; try again in a minute.");
+      image = new Uint8Array(main); image.set(t2, 0xA10000 - 0xE000);
+      p4Log(`Tidbit 2: ${t2.length} bytes into the extra slot`);
+    }
+    const files = [{ data: boot, address: 0x0 }, { data: image, address: 0xE000 }];
+    let last;
+    for (let k = 0; k < speeds.length; k++) {
+      const baud = speeds[k];
+      p4Log(`\n=== trying ${baud} baud ===`);
+      try {
+        await flashAt(port, baud, files, erase);
+        p4Say(`<b>Done</b> at ${baud.toLocaleString()} baud. The board is restarting${triple ? ': the boot menu comes up on its screen, tap TidyOS Pro, The Shelf or Tidbit 2' : dual ? ': the boot menu comes up on its screen, tap TidyOS Pro or The Shelf' : ' into TidyOS Pro'}.`, 100);
+        return;
+      } catch (e) {
+        last = e;
+        console.error(e);
+        p4Log(`Failed at ${baud} baud (${e.p4stage || ''}): ${e.message || e}`);
+        if (e instanceof P4Fatal) break;
+        if (k + 1 < speeds.length) { p4Say(`That didn't work at ${baud.toLocaleString()} baud; trying ${speeds[k + 1].toLocaleString()}&hellip;`, 0); await new Promise(r => setTimeout(r, 800)); }
+      }
+    }
+    const hint = last instanceof P4Fatal ? '' : last && last.p4stage === 'connect'
+      ? ' It never answered: hold <b>BOOT</b>, tap <b>RST</b>, let go of BOOT, then click Install again. Check it\'s the USB-C port marked <b>UART</b>, and try another USB cable (some only charge).'
+      : ' It connected but the copy kept failing: try another USB cable or port, or pick <b>115,200</b> under Serial link speed.';
+    p4Say(`<b>Install didn't finish.</b> ${last ? (last.message || last) : ''}${hint} <span class="muted">(The log below says what happened.)</span>`);
+  } catch (e) {
+    p4Say(`<b>Install didn't start.</b> ${e.message || e}`);
+  } finally {
+    p4Busy = false; $p('p4Go').disabled = false;
+  }
+};
+
+// "Back to the boot menu": clears which slot starts (otadata, 0xE000-0xFFFF), so the next start is the boot menu.
+// For a program run from the card's Boot folder that marked itself as good and keeps starting. Nothing else changes.
+$p('p4Menu').onclick = async () => {
+  if (p4Busy) return;
+  if (!('serial' in navigator)) { p4Say('This needs <b>Chrome</b> or <b>Edge</b> on a computer.'); return; }
+  let port;
+  try { port = await navigator.serial.requestPort(); } catch (_) { return; }
+  p4Busy = true; $p('p4Go').disabled = true; $p('p4Log').textContent = '';
+  const files = [{ data: new Uint8Array(0x2000).fill(0xff), address: 0xE000 }];
+  try {
+    let done = false, last;
+    for (const baud of [460800, 115200]) {
+      try { await flashAt(port, baud, files, { todo: false }); done = true; break; }
+      catch (e) { last = e; p4Log(`Failed at ${baud} baud: ${e.message || e}`); if (e instanceof P4Fatal) break; }
+    }
+    p4Say(done ? '<b>Done.</b> The board is restarting into its boot menu.'
+               : `<b>That didn't work.</b> ${last ? (last.message || last) : ''} Hold <b>BOOT</b>, tap <b>RST</b>, let go of BOOT, then try again.`, done ? 100 : 0);
+  } finally {
+    p4Busy = false; $p('p4Go').disabled = false;
+  }
+};
 </script>
 </body>
 </html>

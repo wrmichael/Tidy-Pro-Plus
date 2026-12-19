@@ -24,6 +24,8 @@
  */
 
 
+#include <unordered_set>
+#include <mutex>
 #include "freertos/FreeRTOS.h"
 #include "freertos/timers.h"
 
@@ -174,21 +176,60 @@ uiObject::~uiObject()
 // uiEvtHandler
 
 
-// TidyOS patch: remember recently deleted handlers so events still queued for them are dropped
-// (otherwise run() calls into freed memory - a crash at PC 0)
-static void * s_deadHandlers[64];
-static int    s_deadPos = 0;
+// TidyOS patch: events still queued for a handler that has since been deleted are dropped (otherwise run()
+// calls into freed memory: a crash at PC 0, or in a dialog's onShow). Every live handler is in this set; an event
+// whose handler isn't is dead. (It used to remember the last 64 deleted ones, which a busy desktop outran.)
+static std::unordered_set<void *> & liveHandlers() { static std::unordered_set<void *> s(512); return s; }
+static std::mutex & liveMx() { static std::mutex m; return m; }
+// TidyOS (ESP32-P4): a heap check after every event, while hunting a memory corruption. The first event after
+// which the internal heap is damaged gets named in the log, with the events before it.
+#if CONFIG_IDF_TARGET_ESP32P4
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+bool fabglHandlerIsDead(void * h);
+static struct { uint16_t id; void * dest; uint32_t ot; char frame[24]; } s_evRing[12];
+static int s_evPos = 0;
+static bool s_heapBad = false;
+static void describe(uiEvtHandler * h, uint32_t & ot, char * frame, size_t n)
+{
+  ot = 0; frame[0] = 0;
+  if (!h) return;
+  memcpy(&ot, &h->objectType(), sizeof(uint32_t) < sizeof(uiObjectType) ? sizeof(uint32_t) : sizeof(uiObjectType));
+  if (!h->objectType().uiWindow) return;
+  for (uiWindow * w = (uiWindow *)h; w; w = w->parent())
+    if (w->objectType().uiFrame && ((uiFrame *)w)->title()) { snprintf(frame, n, "%s", ((uiFrame *)w)->title()); return; }
+}
+void fabglHeapWatch(uiEvent const & e)
+{
+  if (s_heapBad) return;
+  auto & r = s_evRing[s_evPos++ % 12];
+  r.id = e.id; r.dest = e.dest;
+  describe(fabglHandlerIsDead(e.dest) ? nullptr : e.dest, r.ot, r.frame, sizeof(r.frame));
+  if (heap_caps_check_integrity(MALLOC_CAP_INTERNAL, true)) return;
+  s_heapBad = true;
+  ESP_LOGE("heapwatch", "the heap is damaged: found right after event %d for %p (type bits %08lx, window \"%s\"). The events before it:",
+           e.id, e.dest, (unsigned long)r.ot, r.frame);
+  for (int i = 11; i >= 1; --i) {
+    auto & q = s_evRing[(s_evPos - 1 - i + 24) % 12];
+    if (q.id) ESP_LOGE("heapwatch", "  event %d for %p (type bits %08lx, window \"%s\")", q.id, q.dest, (unsigned long)q.ot, q.frame);
+  }
+}
+#else
+void fabglHeapWatch(uiEvent const &) {}
+#endif
+
 bool fabglHandlerIsDead(void * h)
 {
-  for (auto d : s_deadHandlers) if (d == h) return true;
-  return false;
+  std::lock_guard<std::mutex> lk(liveMx());
+  return liveHandlers().find(h) == liveHandlers().end();
 }
 
 uiEvtHandler::uiEvtHandler(uiApp * app)
   : m_app(app)
 {
   objectType().uiEvtHandler = true;
-  for (auto & d : s_deadHandlers) if (d == this) d = nullptr;     // this address is alive again
+  std::lock_guard<std::mutex> lk(liveMx());
+  liveHandlers().insert(this);
 }
 
 
@@ -196,8 +237,10 @@ uiEvtHandler::~uiEvtHandler()
 {
   if (m_app)
     m_app->killEvtHandlerTimers(this);
-  s_deadHandlers[s_deadPos] = this;
-  s_deadPos = (s_deadPos + 1) % 64;
+  {
+    std::lock_guard<std::mutex> lk(liveMx());
+    liveHandlers().erase(this);
+  }
 }
 
 
@@ -321,6 +364,7 @@ int uiApp::run(BitmappedDisplayController * displayController, Keyboard * keyboa
 
       if (event.dest)
         event.dest->processEvent(&event);
+      fabglHeapWatch(event);
 
       if (event.id == UIEVT_QUIT) {
         exitCode = event.params.exitCode;
@@ -912,13 +956,16 @@ bool uiApp::processModalWindowEvents(ModalWindowState * state, int timeout)
       // clean exit using exitModal() method
       state->modalResult = event.params.modalResult;
       return false;
-    } else if (event.id == UIEVT_CLOSE) {
+    } else if (event.id == UIEVT_CLOSE && (event.dest == state->window || !event.dest)) {
       // exit using Close button (default return value remains -1)
+      // (TidyOS: only its own: another window's close used to end this dialog early, and its handlers then ran
+      // after the dialog's function had returned)
       return false;
     }
 
     if (event.dest)
       event.dest->processEvent(&event);
+    fabglHeapWatch(event);
 
   }
   return true;
@@ -1181,24 +1228,24 @@ uiMessageBoxResult uiApp::messageBox(char const * title, char const * text, char
 
   auto button1 = button1Text ? new uiButton(panel, button1Text, Point(x, y), Size(buttonsWidth, buttonsHeight)) : nullptr;
   if (button1) {
-    button1->onClick = [&]() { mainFrame->exitModal(1); };
+    button1->onClick = [mainFrame]() { mainFrame->exitModal(1); };
     x += buttonsWidth + buttonsSpace;
   }
 
   auto button2 = button2Text ? new uiButton(panel, button2Text, Point(x, y), Size(buttonsWidth, buttonsHeight)) : nullptr;
   if (button2) {
-    button2->onClick = [&]() { mainFrame->exitModal(2); };
+    button2->onClick = [mainFrame]() { mainFrame->exitModal(2); };
     x += buttonsWidth + buttonsSpace;
   }
 
   auto button3 = button3Text ? new uiButton(panel, button3Text, Point(x, y), Size(buttonsWidth, buttonsHeight)) : nullptr;
   if (button3) {
-    button3->onClick = [&]() { mainFrame->exitModal(3); };
+    button3->onClick = [mainFrame]() { mainFrame->exitModal(3); };
     x += buttonsWidth + buttonsSpace;
   }
 
   // focus on fist button
-  mainFrame->onShow = [&]() {
+  mainFrame->onShow = [this, button1]() {
     setFocusedWindow(button1);
   };
 
@@ -1246,7 +1293,7 @@ uiMessageBoxResult uiApp::inputBox(char const * title, char const * text, char *
   mainFrame->frameProps().resizeable        = false;
   mainFrame->frameProps().hasMaximizeButton = false;
   mainFrame->frameProps().hasMinimizeButton = false;
-  mainFrame->onKeyUp = [&](uiKeyEventInfo const & key) {
+  mainFrame->onKeyUp = [mainFrame](uiKeyEventInfo const & key) {
     if (key.VK == VK_RETURN || key.VK == VK_KP_ENTER)
       mainFrame->exitModal(1);
     else if (key.VK == VK_ESCAPE)
@@ -1273,18 +1320,18 @@ uiMessageBoxResult uiApp::inputBox(char const * title, char const * text, char *
 
   auto button1 = button1Text ? new uiButton(panel, button1Text, Point(x, y), Size(buttonsWidth, buttonsHeight)) : nullptr;
   if (button1) {
-    button1->onClick = [&]() { mainFrame->exitModal(1); };
+    button1->onClick = [mainFrame]() { mainFrame->exitModal(1); };
     x += buttonsWidth + buttonsSpace;
   }
 
   auto button2 = button2Text ? new uiButton(panel, button2Text, Point(x, y), Size(buttonsWidth, buttonsHeight)) : nullptr;
   if (button2) {
-    button2->onClick = [&]() { mainFrame->exitModal(2); };
+    button2->onClick = [mainFrame]() { mainFrame->exitModal(2); };
     x += buttonsWidth + buttonsSpace;
   }
 
   // focus on edit
-  mainFrame->onShow = [&]() {
+  mainFrame->onShow = [this, edit]() {
     setFocusedWindow(edit);
   };
 
@@ -1315,7 +1362,7 @@ uiMessageBoxResult uiApp::fileDialog(char const * title, char * inOutDirectory, 
   mainFrame->frameProps().resizeable        = false;
   mainFrame->frameProps().hasMaximizeButton = false;
   mainFrame->frameProps().hasMinimizeButton = false;
-  mainFrame->onKeyUp = [&](uiKeyEventInfo const & key) {
+  mainFrame->onKeyUp = [mainFrame](uiKeyEventInfo const & key) {
     if (key.VK == VK_RETURN || key.VK == VK_KP_ENTER)
       mainFrame->exitModal(1);
     else if (key.VK == VK_ESCAPE)
@@ -1336,13 +1383,13 @@ uiMessageBoxResult uiApp::fileDialog(char const * title, char * inOutDirectory, 
 
   auto browser = new uiFileBrowser(mainFrame, Point(x, y), Size(frameWidth - x * 2, frameHeight - y - 35));
   browser->setDirectory(inOutDirectory);
-  browser->onChange = [&]() {
+  browser->onChange = [browser, filenameEdit]() {
     if (!browser->isDirectory()) {
       filenameEdit->setText(browser->filename());
       filenameEdit->repaint();
     }
   };
-  browser->onDblClick = [&]() {
+  browser->onDblClick = [browser, mainFrame]() {
     if (!browser->isDirectory())
       mainFrame->exitModal(1);
   };
@@ -1355,11 +1402,11 @@ uiMessageBoxResult uiApp::fileDialog(char const * title, char * inOutDirectory, 
   auto buttonCancel = new uiButton(mainFrame, buttonCancelText, Point(frameWidth - buttonCancelLen - buttonOKLen - 20, y), Size(buttonCancelLen, hh));
   auto buttonOK     = new uiButton(mainFrame, buttonOKText, Point(frameWidth - buttonOKLen - 8, y), Size(buttonOKLen, hh));
 
-  buttonCancel->onClick = [&]() { mainFrame->exitModal(0); };
-  buttonOK->onClick     = [&]() { mainFrame->exitModal(1); };
+  buttonCancel->onClick = [mainFrame]() { mainFrame->exitModal(0); };
+  buttonOK->onClick     = [mainFrame]() { mainFrame->exitModal(1); };
 
   // focus on edit
-  mainFrame->onShow = [&]() {
+  mainFrame->onShow = [this, filenameEdit]() {
     setFocusedWindow(filenameEdit);
   };
 

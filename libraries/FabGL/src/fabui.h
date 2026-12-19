@@ -150,7 +150,15 @@ class uiApp;
 class uiWindow;
 
 
+#if __has_include("freertos/timers.h")
+}
+#include "freertos/FreeRTOS.h"
+#include "freertos/timers.h"
+namespace fabgl {
+typedef TimerHandle_t uiTimerHandle;      // (IDF 5 made it a struct pointer, not void *)
+#else
 typedef void * uiTimerHandle;
+#endif
 
 
 /** @brief Contains details about the key event */

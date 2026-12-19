@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/logo.svg" width="140" alt="TidyOS Pro logo"></p>
 
-# Tidy Pro Plus for the Heltec V3, V4 and Seeed XIAO ESP32S3
+# Tidy Pro Plus for the Heltec V3, V4, Seeed XIAO ESP32S3 and ESP32-P4 7" touch board
 
 **Install: https://hardwaremack-prog.github.io/Tidy-Pro-Plus/** (Chrome or Edge, USB data cable)
 
@@ -13,6 +13,73 @@ next to the V4 and V4-R8. Pick the board at the top of the flasher.
 | Heltec V4 | 16 MB / 2 MB | TidyOS Pro + The Shelf (dual boot), or either one | 7.4 MB (12.4 MB TidyOS Pro only) |
 | Heltec V4-R8 | 16 MB / 8 MB | the same as the V4 | the same |
 | **Seeed XIAO ESP32S3** + Wio-SX1262 | 8 MB / 8 MB | TidyOS Pro only, **plus a VGA monitor and Bluetooth keyboard + mouse** | about **3.9 MB** |
+| **Waveshare ESP32-P4-WIFI6-Touch-LCD-7B** | 32 MB / 32 MB | TidyOS Pro + The Shelf (dual boot), or TidyOS Pro only, **on its own 7" touch screen, with USB keyboard + mouse and the speaker** | about **17.9 MB** |
+
+### New board: Waveshare ESP32-P4-WIFI6-Touch-LCD-7B (7" touch screen, ESP32-P4)
+
+Install it from the **ESP32-P4 7" touch** card on the flasher page (plug into the USB-C port marked UART): **dual boot**
+with The Shelf, or TidyOS Pro only. The boot menu shows on the 7" screen; **tap** TidyOS Pro or The Shelf (or wait 5 s for
+the last one used). It's a much bigger chip than the S3 (RISC-V, 360 MHz, 32 MB of PSRAM), and TidyOS Pro uses what the board has:
+
+* **Its 7" 1024&times;600 IPS screen** (EK79007, MIPI-DSI). The 640&times;480 desktop shows **sharp** (pixel for pixel, centred)
+  or **stretched** to 800&times;600 and smoothed (Switches &gt; 7" screen), the same picture the browser gets (both work at
+  once). Only changed rows are copied, about 30 times a second. Touch lines up after a 3-tap **Touch Setup** (first start).
+* **Touch** (GT911, 5 points): tap = click, drag = drag, **two fingers = right click**.
+* **USB keyboards and mice** in the two USB-A ports (the P4's USB 2.0 host, through the board's hub). Any keyboard or
+  mouse works: they all speak the "boot" protocol it uses.
+* **The speaker** (ES8311 codec + amplifier): a new **Speaker** app plays MIDI songs through a small synthesiser in the
+  firmware. **20 songs are built in to test it** (from Sammy the Snake 3D: Ode to Joy, F&uuml;r Elise, Greensleeves,
+  Jingle Bells&hellip;), plus any `.mid` files in the Music or MIDI folders. *Test chime*, *Play all*, volume.
+* **The microSD slot** (4-bit SD/MMC) and **Wi-Fi 6** (through the board's ESP32-C6, which the firmware talks to over SDIO).
+* Left out: the 900 MHz field tools and GPS (no radio on this board), Bluetooth, the Shelf's ESP-NOW messages (Shelf
+  messages still go over Wi-Fi). Deep Sleep turns the screen off and wakes with the **RST** button.
+
+**16 colours on the P4**: with 32 MB of PSRAM, TidyOS Pro there runs its 640&times;480 desktop in 16 colours (FabGL's
+`VGA16Controller`, 4 bits a pixel) instead of 8, so photos, Doodle and the Builder's picture boxes get twice the colours.
+Settings &gt; Colours still offers 8, 4 and black &amp; white. The browser view gets the 16-colour rows too (a 320-byte row is sent
+in 2-byte steps, so its place and length still fit in a byte).
+
+**On-screen keyboard (P4)**: when a box you type in (a text box, Neat, the code editor, a sheet cell) gets the focus from a
+touch, a keyboard comes up across the bottom of the 7" panel and the desktop slides up to keep the box in sight; **Keys** at
+the bottom right brings it up by hand, **Hide** puts it away, **&123** has the symbols and the arrow keys. It doesn't come
+up by itself while a USB keyboard is plugged in. (`p4_board.cpp`: the keys go in as USB keyboard usages.)
+
+**Logs on the SD card (P4)**: TidyOS Pro and The Shelf on the P4 copy everything they print on the serial port into
+`/Logs` on the microSD card (`p4_seriallog.cpp`): one file a start (`tidyos-0012.txt`, `shelf-0007.txt`, a new one every
+2 MB), each line stamped with the time, kept 7 days (and never more than 60 files). Lines from before the card is mounted
+wait in memory, and the last 4 KB also sit in RTC memory, which a crash or restart doesn't clear: the next start, of
+either program, writes them at the top of its log as "the end of the last run". So a problem can be looked at from the
+card, with no console attached. Each log also says why the chip last restarted, and if a crash was saved in the core dump
+partition, its reason, task, registers and the code addresses on its stack (then the dump is cleared).
+
+**Builder** (P4, `builder_app.h`): make your own apps the Visual Basic way. Put buttons, labels, text boxes, check boxes,
+list boxes, picture boxes and timers on a form (drag to move, drag the corner to resize, properties on the right),
+double-click one to write its event in BASIC (`Sub Command1_Click()` ... `End Sub`), press **Run** (F5) and the form comes
+up as a real window. The BASIC is a small Visual Basic: Dim (and arrays), Const, If / ElseIf / Else / End If and one-line If,
+For / Next, Do / Loop, While / Wend, Select Case, Sub, Function, Exit, End, MsgBox, InputBox, the usual text and maths
+functions, RGB / QBColor, Debug.Print (to the Output list), and properties and methods such as `Label1.Caption`,
+`Text1.Text`, `Check1.Value`, `List1.AddItem`, `Timer1.Interval`, and `Picture1.PSet / Line (x1, y1)-(x2, y2), c, BF /
+Circle / Print / Cls` with `FillStyle` and `FillColor`. Picture boxes get `MouseDown / MouseMove / MouseUp (Button, Shift, X, Y)`.
+An endless loop is stopped after 8 seconds, and errors name the line. Apps save as `.tvb` text files; **Demo** loads an
+example (a counter, a list, finger drawing and a bouncing ball).
+
+Builder's BASIC also has the rest of Visual Basic's text functions (`InStrRev`, `Split` / `Join`, `StrReverse`, `StrComp`,
+`Oct`, `ChrW` / `AscW`, the `Mid(s, 2, 1) = "x"` statement, and the compare / start / count options of `InStr` and `Replace`),
+`ReadFile` / `WriteFile` for text files in Documents, and **SQLite**: `DbOpen`, `DbExec` (with `?` values), `DbQuery`,
+`DbField`, `DbRows`, `DbCols`, `DbColName`, `DbLastId`, `DbClose` (libraries/Sqlite3Esp32; the database is an ordinary
+SQLite file on the card). These match [Builder Studio](https://github.com/wrmichael/TidyOS-Builder-Studio), which makes
+Builder apps in a browser, so its examples, such as the Ham Log, run on the board too.
+
+**The Shelf on the P4** (`-DSHELF_P4`): its usual 128&times;64 screen pages, drawn in memory and shown 5&times; bigger at the top
+left of the 7" panel (`p4_lcd.h`, also used by the boot menu, which shows them 7&times;), with touch buttons beside them
+(`p4_touchui.cpp`): **Next page**, **Hold page / Turn pages**, **Web address** and **Screen off**; a tap on the pages
+themselves is still the PRG button. Underneath is a music player for the board's **speaker** (`p4_speaker.cpp`: ES8311
+codec, MP3 via libhelix, PCM WAV, and MIDI with TidyOS Pro's little synthesiser): **Songs** lists the MP3, WAV and MIDI files
+on the Music and MIDI shelves (and one folder down), then Prev, Play / Pause, Next, Stop, Vol &minus; / +, Shuffle. The web
+app, files, messages and its updater work as on a V4; there's no LoRa mesh or ESP-NOW Coms (no radio for them), and deep sleep wakes with RST.
+
+To add a 900 MHz radio later, an SPI **SX1262** module (Ebyte **E22-900M22S**, or Waveshare **Core1262-HF**) on the
+2&times;12 header would do. The songs live in `docs/p4-songs/`; `tools/midi2h.py` turns them into `midi_songs.h`.
 
 ### New board: Seeed XIAO ESP32S3 + Wio-SX1262 kit (with VGA)
 
@@ -45,7 +112,8 @@ It has the V4-R8's 8 MB of PSRAM, so its build turns on what the PSRAM makes roo
 | GND | | VGA pins 5, 6, 7, 8, 10 |
 | D7 | 44 | microSD CS |
 | D8 / D9 / D10 | 7 / 8 / 9 | microSD CLK / MISO / MOSI (shared with the Wio-SX1262) |
-| D4 / D5 | 5 / 6 | optional 4-pin OLED (SSD1306 128x64): SDA / SCL ([bi-color screen diagram](docs/oled-bicolor-tidypro-xiao.png)) |
+| D4 / D5 | 5 / 6 | optional 4-pin OLED (SSD1306 128x64): SDA / SCL, on the XIAO's own pads (the Wio board sits on top, and its hole above D4 is RF-SW) ([bi-color screen diagram](docs/oled-bicolor-tidypro-xiao.png)) |
+| D2 / D3 / D4 / D5 | 3 / 4 / 5 / 6 | or an *inline* OLED instead of VGA: GND / VCC / SCL / SDA ([diagram](docs/oled-inline-tidypro-xiao.png)) |
 | Wio-SX1262 button | 21 | PRG (the XIAO's BOOT button works too) |
 | Wio-SX1262 | 41 / 42 / 40 / 39 / 38 | NSS / RESET / BUSY / DIO1 / RX enable (on the board-to-board connector) |
 
@@ -62,6 +130,174 @@ XIAO ESP32S3, 8 MB (partitions-xiao.csv)
 0x080000  tidyos  3.5 MB  TidyOS Pro (with Bluetooth and VGA)
 0x400000  ffat    3.9 MB  the board's file storage
 ```
+
+### P4 triple boot: TidyOS Pro + The Shelf + Tidbit 2
+
+The flasher's ESP32-P4 card has a third choice, **Triple boot**: the dual boot plus
+[Tidbit 2](https://github.com/hardwaremack-prog/Tidbit/blob/main/TIDBIT2.md) (Tidbit's pages, games and music on the
+7" screen, with three touch buttons) in the boot menu's extra slot. The boot menu gives it its own **Tidbit 2** tile,
+and like the other two it comes back to the menu on every restart. The flasher fetches the newest Tidbit 2 from the
+Tidbit page as it installs. Running a .bin from the card's Boot folder later uses the same slot, so Tidbit 2's tile
+goes until you install the triple boot again (or put `tidbit2-update.bin` in the Boot folder). Tidbit 2's own
+"Update firmware" button is off in the triple boot: update it from here.
+
+### P4 boot menu: a touch menu, and other firmware from the SD card
+
+The ESP32-P4 7" board's boot menu is now a full-size touch menu (big tiles: tap one):
+
+* **TidyOS Pro** and **The Shelf**, as before, with the last one used picked.
+* **Any ESP32-P4 firmware (.bin) in a folder called `Boot` on the microSD card.** Tap one and the menu copies it into
+  a third slot (3.7 MB) and starts it; the next time it's the same file it starts straight away. Plain app images
+  and "merged" images (the app at 0x10000) both work; one made for another chip, cut short or too big is refused
+  with a reason. It runs once: the next restart comes back to the menu - unless that program marks itself as good
+  (most programs made with Arduino do, and then keep starting). The flasher's **Back to the boot menu** button
+  brings the menu back without reinstalling or losing anything.
+* **Countdown**, set from the menu: 3, 5, 10 or 30 seconds before it starts the one picked, or off (wait for a tap).
+* The BOOT button still works: a short press moves down the list, held for a second starts the one picked.
+
+The P4's flash layout changed for the third slot (TidyOS Pro 6 MB, The Shelf 3 MB, extra 3.7 MB, files 16 MB), so
+install it once from the flasher (ESP32-P4 7" touch, dual boot). "Erase" isn't needed: Wi-Fi and the touch set-up stay.
+
+### 3.6.25: a Bluetooth switch for the XIAO, and Connect isn't cancelled any more
+
+* **Bluetooth** has its own switch on the XIAO: in the flasher's Start-up switches, on the start-up screen (7) and in
+  Switches (after a restart). Off, the memory and radio time it used go to Wi-Fi. It's on unless you untick it.
+* **Joining home Wi-Fi from the hotspot**: one second after Connect, the "someone is on the hotspot, stop looking for
+  Wi-Fi" rule cancelled the join. It now leaves a join alone for its 45 seconds.
+* When the chip's own RAM runs short, the browser screen slows down instead of using up what's left.
+* The log shows each network's signal strength in a scan, the signal when a join fails, and "chip RAM" (the part Wi-Fi
+  uses; "free RAM" is mostly PSRAM).
+* Built for the XIAO, the Heltec V3 and the Heltec V4 / V4 MMC (Bluetooth is already off for good on the Heltecs). The V4-R8
+  and the ESP32-P4 get the fixes with their next build.
+
+### 3.6.24: choose what's connected to the XIAO (VGA, SD card, OLED)
+
+* **The gate**: the flasher's Start-up switches now ask what's connected to a XIAO: SD card, VGA monitor, and the OLED
+  (*None*, *Wired*, or *Inline*), and show which part has which pin. Parts that need the same pins can't both be on.
+  The same gate is on the board, in the start-up switches and the Switches app.
+* **Inline OLED** (new): a 4-pin OLED straight onto the XIAO's D2-D5, no wires. D2 and D3 power it, SCL is D4 and SDA
+  D5 ([diagram](docs/oled-inline-tidypro-xiao.png)). It uses two of the VGA pins, so VGA is off with it. *Inline* is for
+  screens marked GND VCC SCL SDA, *Inline V* for VCC GND SCL SDA. Set it before fitting the screen. The boot menu shows on it too.
+  Cut the XIAO's other pins flush and keep a 2 mm insulating spacer under the screen, or its back can short on them
+  (the XIAO Inline Case in the 3D-Prints repo has one).
+* VGA + SD card + a *wired* OLED still work together. "Reset settings" keeps what's connected.
+* Only the XIAO's firmware was rebuilt. Compiled, not yet tried on a real XIAO.
+
+### 3.6.23: the Seeed XIAO ESP32S3 no longer restarts over and over
+
+* The XIAO restarted about 2 seconds into every start ("Should enable WiFi modem sleep when both WiFi and Bluetooth
+  are enabled", then `abort()`). TidyOS Pro keeps Wi-Fi power saving off for a snappier browser desktop, but the XIAO
+  also runs Bluetooth (keyboard + mouse) on the same radio, and the chip insists on Wi-Fi's "modem sleep" then. It now
+  stays on there while Bluetooth is up: at start-up, with the hotspot, and when power saving wakes the board.
+* The XIAO build now has the **Start-up switches** block too (see 3.6.22).
+* Only the XIAO's firmware was rebuilt: nothing changes on the other boards.
+
+### 3.6.22: pick the start-up switches in the web flasher
+
+* The flasher has a **Start-up switches** section: tick *Set TidyOS Pro's start-up switches*, then choose SD card,
+  wireless mesh, status light (VGA monitor on the XIAO), Shelf messages, GPS module (V4), OLED screen, power saving
+  and the screen colours. They're written into TidyOS Pro's image (a `TIDYPLUS-SWCH-1` block, like the app list) with
+  a new stamp, and the board takes them once, on its first start after that install. Changing them on the board
+  later still sticks. Unticked, the board keeps its own. The flasher remembers your choices.
+* The Heltec V4, V4 MMC and V3 builds have the block; the XIAO since 3.6.23; the V4-R8 gets it with its next build.
+
+### 3.6.21: The Shelf's SD driver (uploads no longer fail with error 5)
+
+* TidyOS Pro now builds with The Shelf's copy of the SD library: many cards stay busy for more than half a second now
+  and then while they tidy up inside, and the stock driver gave up after 0.5 s, so the write failed (uploads stopped
+  part way with error 5). It waits up to 2.5 s, as The Shelf has for a long time on the same boards.
+* The file server's 4 KB card buffers come from the chip's own RAM, not PSRAM.
+* Songs and downloads: every 4 KB piece is read from the card twice and only sent once both reads agree (read
+  again if not, logged as "read differently twice"). On the V4 with in-line card wiring, single bits came back
+  flipped now and then, different on every read, and Chrome stopped songs as "malformed stream".
+
+### 3.6.20: the SD card at 4 MHz (no more damaged songs or failed uploads)
+
+* On the Heltec V4 with the in-line card wiring, the card at 10 MHz gave bad reads and failed writes while Wi-Fi was
+  busy: two reads of the same part of a song came back different, the browser stopped songs a few seconds in
+  ("malformed stream"), uploads failed part way with error 5, and once the card dropped out until a restart. SD over
+  SPI now starts at 4 MHz (then 1 MHz), which reads about 400 KB/s: still more than the Wi-Fi moves here.
+
+### 3.6.19: the file server at full speed (no Nagle)
+
+* Songs, downloads and uploads over the file server (port 8081) ran at about 45 KB/s (0.4 Mbit/s): its connections
+  had Nagle's algorithm on (Arduino's default; the desktop's own server turns it off), so every piece of a reply that
+  wasn't a whole packet waited for the browser's delayed acknowledgement of the one before. It's off now, and files
+  are read and written on the card 4 KB at a time. It should now move a few Mbit/s, about what the board's small
+  stock network buffers allow.
+
+### 3.6.18: MP3s play (songs with cover pictures), uploads don't loop on "trying it again"
+
+* **MP3s with a cover picture in their tag never played.** Chrome takes the picture for a video and reads 2 MB or more
+  of the song before it starts; at the board's ~45 KB/s that was 30-60 s, and TidyOS gave up on each song after
+  10-15 s and went to the next (the light flickering away with the card reads, no sound). When the browser's player
+  asks for a song (`?a=1`), the board now leaves the ID3 tag out, so it starts in about a second. The page also tells
+  TidyOS when a song is still loading ("getting ready"), and the Music window waits up to a minute for it.
+* The Files page's upload watchdog (3.6.17) counted a file as stuck 25 s after the browser had handed over its last
+  byte, but those bytes can sit in the computer's network buffer while the board takes them in at its own pace, so
+  bigger files went round "trying it again". It now allows 30 s plus a second for every 8 KB after that point.
+* The file server: if opening its port failed for a moment (no free socket), it was marked as listening anyway and
+  port 8081 stayed dead until a restart; now it tries again each second. Optimize leaves it alone while the Files page
+  is using it. When its 4 waiting places are full, new connections wait their turn instead of the oldest being thrown
+  out (that reset a song's next piece). Songs are read from the card 4 KB at a time.
+
+### 3.6.17: uploading several files at once, and songs that wouldn't play
+
+* **Files page (the Files button at the top of the browser view)**: picking several files to upload went through the
+  first and then sat on the second for good. The file server took one connection at a time and waited on it, and
+  browsers open spare connections early that say nothing: one of those stood in front of the next file's request.
+  It now holds up to 4 connections, answers whichever has a request, and drops silent ones after 4 s (the same way
+  the desktop's own server already worked). The page never waits forever either: an upload or download with no
+  progress for 25 s is tried once more, then the next file goes. The same fix helps songs, which come over the same
+  server in pieces.
+* The file server no longer shuts down under the Files page when the Music window closes: anything asked of it in
+  the last 2 minutes keeps it up. File transfers and songs count as use for power saving (no Wi-Fi naps mid-copy).
+* **Double-clicking a song (or any file) in Files** now opens it. FabGL only counted a double click with both clicks on
+  the very same pixel within 250 ms, which a click from a browser over Wi-Fi, or a tap, rarely manages, so the MP3
+  never opened. A second click on the same row within 0.7 s now counts.
+* A song in a folder with a long name: the "play this" message to the browser was copied into a 224-byte buffer
+  that could be 300 bytes long, so it overran and the song never started. The buffer is now big enough (400).
+* The Music window says so if the link the browser fetches songs over couldn't start (short on memory), instead of
+  sitting silent.
+
+### 3.6.16: no crash a few minutes after Nic Sweep
+
+* The stack report in the log (and the stack watch behind it) is gone, as it went from TidyOS in 3.5.15: they had done
+  their job, and a task that ended between the list of tasks and the look at its stack - Nic Sweep's scan, here -
+  crashed the board inside them. Task Manager's Tasks tab now copies each task's details while the tasks wait, so
+  the same can't happen there.
+* Nic Sweep reads the board's own MAC address from the network layer instead of asking the Wi-Fi chip from its scan
+  task (on the P4 that goes to the separate Wi-Fi chip, which mustn't be asked from two tasks at once).
+
+### 3.6.15: TidyOS's changes from 3.5.14 to 3.6.2, on every board
+
+Everything TidyOS (ESP32) gained since 3.5.13, brought over:
+
+* **Realm's Hold opens on a How to play page** (the goal, what the letters and buildings mean, orders, growing,
+  raids, ogres, the ICBM, the keys). A **How to play** button next to Save game / Load game brings it back and pauses
+  the game while it's up.
+* **Power saving** (Switches, off unless you turn it on; not on the P4, or the XIAO while its VGA output is on):
+  after 2 quiet minutes the CPU drops to 80 MHz and Wi-Fi naps between the router's beacons (not with the hotspot or
+  the mesh on). Any key, click, touch or USB copy wakes it at once. Task Manager's Power tab says what it's doing.
+* **Songs and a picture on first start**: 23 MIDI songs in Music and a picture in Pictures, put in the board's storage
+  the first time it starts (once only: delete them and they stay gone).
+* **The Files list doesn't flash** two or three times after a move or a closed dialog (it keeps its rows between repaints).
+* **Double-clicking a .png in Files opens Pictures** (it went to Neat).
+* **Opening Files from the browser** sends its page straight from flash instead of copying it into RAM first, and says
+  so when the board is too short on memory to start it.
+* **The "TidyOS is on your Wi-Fi now" bar** only offers an address it saw for this board (every board's hotspot is
+  10.1.1.250, so another board's address was being offered).
+* **The Files page shows file N of M** and progress for the whole batch when several files are uploaded.
+* **The status light is on by default.**
+* **Flasher: Copy files over USB** goes on with the rest when one file fails, and names the ones that didn't copy.
+
+### 3.6.14 (P4): no crash a few minutes after a browser connects
+
+* The browser link asked the Wi-Fi chip for the network's name every second from its own task. On the P4 that question
+  goes to the separate C6 Wi-Fi chip over a link that isn't safe from two tasks at once, and a mixed-up answer
+  crashed it. The name is now noted once, when Wi-Fi joins.
+* **On-screen keyboard** (3.6.13): no more flicker while typing, and a keyboard button sits at the top right of the
+  screen, beside the desktop: tap it to show the keyboard, again to hide it.
 
 ### 3.6.8: The next song plays by itself again (games and desktop)
 
@@ -788,6 +1024,19 @@ Heltec V3, 8 MB (partitions-v3.csv)
 0x380000  ffat    4.4 MB  the board's file storage
 ```
 
+**Waveshare ESP32-P4-WIFI6-Touch-LCD-7B** (`p4_board.cpp`): screen EK79007 over 2-lane MIPI-DSI (reset 33, backlight 32,
+active low), touch GT911 and the ES8311 codec on I2C (SDA 7, SCL 8), I2S MCLK 13 / BCLK 12 / LRCK 10 / DOUT 9, amplifier
+enable 53, microSD CLK 43 / CMD 44 / D0&ndash;D3 39&ndash;42, BOOT button 35, the ESP32-C6 on SDIO (18, 19, 14&ndash;17, reset 54).
+
+```
+ESP32-P4 7" board, 32 MB (partitions-p4.csv; the P4's bootloader is at 0x2000)
+0x010000  menu      1 MB  TidyBoot: the boot menu on the 7" screen (tap one), installs updates
+0x110000  tidyos    7 MB  TidyOS Pro
+0x810000  shelf     4 MB  The Shelf (-DSHELF_P4)
+0xC10000  www       2 MB  The Shelf's web app (the V4's image)
+0xE10000  ffat   17.9 MB  the board's file storage (shared)
+```
+
 ## Dual boot
 
 The flash is split so both systems fit (16 MB):
@@ -847,6 +1096,11 @@ If downloads.arduino.cc can't be reached, the esp32 core can be cloned by hand i
 image from The Shelf's installer site, and `tools/package.py` writes `firmware/`, the install manifests, the updater manifests
 (`manifest-pro*.json`) and `shelf/ota/` (what a dual-boot Shelf updates from).
 
+**ESP32-P4** (`ONLY=p4 ./build.sh`): the P4 is only in **arduino-esp32 core 3.x** (3.3.13 here), so it builds from a
+second sketchbook, `P4_USER_DIR` (default `~/Arduino-p4`, with the core in `hardware/espressif/esp32`). TidyOS Pro needs
+no extra libraries; the boot menu and The Shelf need **U8g2**, and The Shelf **ESPAsyncWebServer 3.3.23** and **ArduinoJson 7**,
+in that sketchbook's `libraries`. The shared code builds on both cores (`idf5compat.h` and a few `ESP_IDF_VERSION_MAJOR` checks, also in FabGL).
+
 Source map (in `source/TidyOSPro`):
 
 | File | What's in it |
@@ -858,6 +1112,8 @@ Source map (in `source/TidyOSPro`):
 | `desk_panel.h` | The desktop's right-hand panel, including the field conditions |
 | `screen.cpp` | The browser page (and the JavaScript that fetches the weather, space weather and alerts) |
 | `../TidyBoot/boot.cpp` | The boot menu and update installer |
+| `p4_board.cpp` | ESP32-P4 board: 7" screen, touch, USB keyboard + mouse, speaker + MIDI synth |
+| `tjpgd_p4.h` | JPEG for Pictures on the P4 (its ROM has no decoder): Espressif's esp_new_jpeg behind the same calls |
 
 Everything else is TidyOS 2.6.8. The rest of its notes (apps, printing, Git-Store and so on) are in the
 [TidyOS README](https://github.com/hardwaremack-prog/TidyOS-ESP32#readme).
@@ -866,4 +1122,5 @@ Everything else is TidyOS 2.6.8. The rest of its notes (apps, printing, Git-Stor
 
 Based on TidyOS and The Shelf for Heltec. Uses [FabGL](https://github.com/fdivitto/FabGL) (GPL v3),
 [RadioLib](https://github.com/jgromes/RadioLib) (MIT), [U8g2](https://github.com/olikraus/u8g2) (BSD-2),
-ESPAsyncWebServer (LGPL-3) and ArduinoJson (MIT). The browser page uses data from Open-Meteo, NOAA SWPC and the US National Weather Service.
+ESPAsyncWebServer (LGPL-3) and ArduinoJson (MIT). The ESP32-P4 build uses Espressif's ES8311 driver (Apache-2.0,
+`p4_es8311.*`) and the EK79007 panel settings from Waveshare's examples for the board. The browser page uses data from Open-Meteo, NOAA SWPC and the US National Weather Service.

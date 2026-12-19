@@ -36,6 +36,8 @@
  */
 
 
+#include <new>
+#include <utility>
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
@@ -46,7 +48,12 @@
 #include "soc/frc_timer_reg.h"
 #endif
 #include "esp_timer.h"
+#include "esp_idf_version.h"
+#if ESP_IDF_VERSION_MAJOR >= 5 && !__has_include("rom/lldesc.h")
+#include "hal/dma_types.h"
+#else
 #include "rom/lldesc.h"
+#endif
 
 #ifdef ARDUINO
 #include "Arduino.h"
@@ -494,12 +501,17 @@ struct Delegate {
   }
 
   // assignment operator from Func
+  // (TidyOS: the lambda is copy-constructed into its memory and destroyed with it; it used to be copied
+  // byte by byte and the original destroyed, so a lambda holding a std::string or std::function by value
+  // kept pointers into freed memory)
   template <typename Func>
   void operator=(Func f) {
     cleanUp();
     m_closure  = [] (void * func, const Params & ...params) -> void { (*(Func *)func)(params...); };
-    m_func     = heap_caps_malloc(sizeof(Func), MALLOC_CAP_32BIT | MALLOC_CAP_INTERNAL);
-    moveItems<uint32_t*>((uint32_t*)m_func, (uint32_t*)&f, sizeof(Func) / sizeof(uint32_t));
+    m_destroy  = [] (void * func) { ((Func *)func)->~Func(); };
+    m_func     = heap_caps_malloc(sizeof(Func) < 4 ? 4 : sizeof(Func), MALLOC_CAP_32BIT | MALLOC_CAP_INTERNAL);
+    if (m_func)
+      new (m_func) Func(std::move(f));
   }
 
   // denied assignment from Delegate
@@ -513,11 +525,15 @@ struct Delegate {
 private:
 
   void (*m_closure)(void * func, const Params & ...params);
+  void (*m_destroy)(void * func);
   void * m_func;
 
   void cleanUp() {
-    if (m_func)
+    if (m_func) {
+      m_destroy(m_func);
       heap_caps_free(m_func);
+      m_func = nullptr;
+    }
   }
 };
 
@@ -1052,6 +1068,7 @@ ChipPackage getChipPackage();
 
 #ifndef FABGL_EMULATED
 
+#if __XTENSA__
 inline __attribute__((always_inline)) uint32_t getCycleCount() {
   uint32_t ccount;
   __asm__ __volatile__(
@@ -1061,6 +1078,12 @@ inline __attribute__((always_inline)) uint32_t getCycleCount() {
   );
   return ccount;
 }
+#else
+}
+#include "esp_cpu.h"
+namespace fabgl {
+inline __attribute__((always_inline)) uint32_t getCycleCount() { return (uint32_t)esp_cpu_get_cycle_count(); }   // RISC-V (ESP32-P4)
+#endif
 
 #endif
 

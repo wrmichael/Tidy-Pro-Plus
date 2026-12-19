@@ -12,9 +12,17 @@
 #
 # Needs: arduino-cli, esp32 core 2.0.17 (FabGL doesn't build on 3.x), and the libraries:
 #   libraries/FabGL      FabGL 1.0.9 with TidyOS's patches and the ESP32-S3 port (in this repo)
+#   libraries/Sqlite3Esp32  siara-cc/esp32_arduino_sqlite3_lib 2.5 (Apache-2.0; SQLite itself is public domain), P4 only:
+#                        Builder's Db... functions. Patched for IDF 5 (esp_spi_flash.h)
 #   RadioLib 7.1.2, U8g2, NimBLE-Arduino 1.4.3, ESPAsyncWebServer 3.3.23 + ArduinoJson 7 (for The Shelf)
 #   source/ShelfDual/libraries (The Shelf's own SD + AsyncTCP)
 # The Shelf's web app image comes ready-made from The Shelf's installer site (SHELF_WWW=... to override).
+#
+# Waveshare ESP32-P4-WIFI6-Touch-LCD-7B (ONLY=p4, or P4=1 to add it to a full build): the ESP32-P4 is only in
+# arduino-esp32 core 3.x (3.3.13 used), so it builds from its own sketchbook, P4_USER_DIR (default ~/Arduino-p4),
+# with that core in $P4_USER_DIR/hardware/espressif/esp32, and U8g2, ESPAsyncWebServer 3.3.23 and ArduinoJson 7 in
+# its libraries (for the boot menu and The Shelf). Dual boot like the V4 (The Shelf built with -DSHELF_P4), every app
+# on, source/TidyOSPro/partitions-p4.csv (32 MB flash). The songs for its Speaker app: tools/midi2h.py.
 set -euo pipefail
 cd "$(dirname "$0")"
 VER=$(sed -n 's/^#define TIDYOS_VERSION "\(.*\)"/\1/p' source/TidyOSPro/config.h)
@@ -30,7 +38,30 @@ fi
 cp source/TidyOSPro/partitions.csv source/TidyBoot/partitions.csv
 cp source/TidyOSPro/partitions.csv source/ShelfDual/ShelfV4/partitions.csv
 
-for v in ${ONLY:-v4 r8 v3 xiao}; do
+TARGETS="${ONLY:-v4 r8 v3 xiao${P4:+ p4}}"
+for v in $TARGETS; do
+  if [ $v = p4 ]; then                       # ESP32-P4 7" touch board: core 3.x from its own sketchbook
+    P4U="${P4_USER_DIR:-$HOME/Arduino-p4}"
+    rm -rf "$B/src-p4"; mkdir -p "$B/src-p4"; cp -a source/TidyOSPro source/TidyBoot "$B/src-p4/"
+    cp source/TidyOSPro/partitions-p4.csv "$B/src-p4/TidyOSPro/partitions.csv"
+    cp source/TidyOSPro/partitions-p4.csv "$B/src-p4/TidyBoot/partitions.csv"
+    F="espressif:esp32:esp32p4:ChipVariant=postv3,PSRAM=enabled,FlashSize=32M,FlashMode=qio,USBMode=hwcdc,CDCOnBoot=default,PartitionScheme=custom"
+    PT=(); command -v ctags >/dev/null && PT=(--build-property "runtime.tools.ctags.path=$(dirname "$(command -v ctags)")")
+    ARDUINO_DIRECTORIES_USER="$P4U" arduino-cli compile "${PT[@]}" --fqbn "$F" --library "$PWD/libraries/FabGL" --library "$PWD/libraries/Sqlite3Esp32" \
+      --build-property "compiler.cpp.extra_flags=-DTIDYOS_HTML5 -DTIDYOS_P4 -DTIDY_ALL_APPS=1" \
+      --build-property "compiler.c.elf.extra_flags=-Wl,--wrap=ff_disk_read -Wl,--wrap=ff_disk_write" \
+      --build-property "upload.maximum_size=6291456" --build-path "$B/b-p4" "$B/src-p4/TidyOSPro"
+    ARDUINO_DIRECTORIES_USER="$P4U" arduino-cli compile "${PT[@]}" --fqbn "$F" --build-property "compiler.cpp.extra_flags=-DTIDYOS_P4" \
+      --build-property "upload.maximum_size=1048576" --build-path "$B/b-bootp4" "$B/src-p4/TidyBoot"
+    [ -n "${SKIP_SHELF:-}" ] && continue
+    # The Shelf for the P4 (-DSHELF_P4): its screen pages on the 7" panel, the board's microSD slot, no radio
+    rm -rf "$B/src-shelfp4"; mkdir -p "$B/src-shelfp4"; cp -a source/ShelfDual/ShelfV4 "$B/src-shelfp4/"
+    cp source/TidyOSPro/partitions-p4.csv "$B/src-shelfp4/ShelfV4/partitions.csv"
+    ARDUINO_DIRECTORIES_USER="$P4U" arduino-cli compile "${PT[@]}" --fqbn "$F" --library "$PWD/source/ShelfDual/libraries/AsyncTCP" \
+      --build-property "compiler.cpp.extra_flags=-DCONFIG_ASYNC_TCP_RUNNING_CORE=0 -DCONFIG_ASYNC_TCP_STACK_SIZE=16384 -DCONFIG_ASYNC_TCP_QUEUE_SIZE=256 -DSHELF_DUALBOOT -DSHELF_P4" \
+      --build-property "upload.maximum_size=3145728" --build-path "$B/b-shelfp4" "$B/src-shelfp4/ShelfV4"
+    continue
+  fi
   psram=enabled; sfx=""; flash=16M; xf=""; SK=source/TidyOSPro; BK=source/TidyBoot; usb="USBMode=hwcdc,CDCOnBoot=cdc"; maxapp=3145728
   [ $v = r8 ] && psram=opi && sfx=r8
   if [ $v = v3 ]; then                       # Heltec V3: 8 MB flash, no PSRAM, its own partition table
@@ -50,13 +81,16 @@ for v in ${ONLY:-v4 r8 v3 xiao}; do
     SK="$B/src-xiao/TidyOSPro"; BK="$B/src-xiao/TidyBoot"
   fi
   F="espressif:esp32:esp32s3:FlashSize=$flash,FlashMode=qio,PSRAM=$psram,$usb,CPUFreq=240"
-  arduino-cli compile --fqbn "$F" ${TP[@]+"${TP[@]}"} --library "$PWD/libraries/FabGL" \
-    --build-property "compiler.cpp.extra_flags=-DTIDYOS_HTML5 $xf" \
+  XL=(); [ $v = xiao ] && XL=(--library "$PWD/libraries/Sqlite3Esp32")   # Builder's SQLite (the XIAO has the room)
+  # (TidyOS Pro uses The Shelf's SD library too: it waits up to 2.5 s for a card busy tidying up inside, where the
+  # stock one gave up after 0.5 s and the write failed - uploads failed part way with error 5)
+  arduino-cli compile --fqbn "$F" ${TP[@]+"${TP[@]}"} ${XL[@]+"${XL[@]}"} --library "$PWD/libraries/FabGL" --library "$PWD/source/ShelfDual/libraries/SD" \
+    --build-property "compiler.cpp.extra_flags=-DTIDYOS_HTML5 -mtext-section-literals $xf" \
     --build-property "compiler.c.elf.extra_flags=-Wl,--wrap=ff_disk_read -Wl,--wrap=ff_disk_write -Wl,--wrap=esp_panic_handler" \
     --build-property "upload.maximum_size=$maxapp" --build-path "$B/b-s3$sfx" "$SK"
   # the full build: every TidyOS-ESP32 app as well (the flasher picks which ones show). apps.cpp is big enough that
   # its literal pools end up out of l32r reach: -mtext-section-literals keeps each function's constants beside it
-  arduino-cli compile --fqbn "$F" ${TP[@]+"${TP[@]}"} --library "$PWD/libraries/FabGL" \
+  arduino-cli compile --fqbn "$F" ${TP[@]+"${TP[@]}"} ${XL[@]+"${XL[@]}"} --library "$PWD/libraries/FabGL" --library "$PWD/source/ShelfDual/libraries/SD" \
     --build-property "compiler.cpp.extra_flags=-DTIDYOS_HTML5 -DTIDY_ALL_APPS=1 -mtext-section-literals $xf" \
     --build-property "compiler.c.elf.extra_flags=-Wl,--wrap=ff_disk_read -Wl,--wrap=ff_disk_write -Wl,--wrap=esp_panic_handler" \
     --build-property "upload.maximum_size=$maxapp" --build-path "$B/b-s3${sfx}full" "$SK"

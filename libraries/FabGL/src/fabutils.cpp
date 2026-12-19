@@ -38,6 +38,10 @@ extern "C" {
 }
 #include "esp_vfs_fat.h"
 #include "esp_task_wdt.h"
+#include "esp_idf_version.h"
+#if ESP_IDF_VERSION_MAJOR >= 5
+#include "esp_rom_gpio.h"
+#endif
 #include "driver/sdspi_host.h"
 #include "sdmmc_cmd.h"
 #include "esp_spiffs.h"
@@ -213,7 +217,11 @@ adc1_channel_t ADC1_GPIO2Channel(gpio_num_t gpio)
 void configureGPIO(gpio_num_t gpio, gpio_mode_t mode)
 {
   #ifndef FABGL_EMULATED
+#if ESP_IDF_VERSION_MAJOR >= 5
+  esp_rom_gpio_pad_select_gpio(gpio);
+#else
   PIN_FUNC_SELECT(GPIO_PIN_MUX_REG[gpio], PIN_FUNC_GPIO);
+#endif
   gpio_set_direction(gpio, mode);
   #endif
 }
@@ -224,9 +232,13 @@ void configureGPIO(gpio_num_t gpio, gpio_mode_t mode)
 #ifndef FABGL_EMULATED
 uint32_t getApbFrequency()
 {
+#if ESP_IDF_VERSION_MAJOR >= 5
+  return rtc_clk_apb_freq_get();
+#else
   rtc_cpu_freq_config_t conf;
   rtc_clk_cpu_freq_get_config(&conf);
   return conf.freq_mhz >= 80 ? 80000000 : (conf.source_freq_mhz * 80000000 / conf.div);
+#endif
 }
 #endif
 
@@ -1190,7 +1202,11 @@ bool FileBrowser::format(DriveType driveType, int drive)
 
 bool FileBrowser::format(DriveType driveType, int drive)
 {
+#if ESP_IDF_VERSION_MAJOR >= 5
+  { esp_task_wdt_config_t wc = { 45000, 0, false }; esp_task_wdt_reconfigure(&wc); }
+#else
   esp_task_wdt_init(45, false);
+#endif
 
   if (driveType == DriveType::SDCard && s_SDCardMounted) {
 
@@ -1210,7 +1226,12 @@ bool FileBrowser::format(DriveType driveType, int drive)
     }
 
     // make filesystem
+#if ESP_IDF_VERSION_MAJOR >= 5
+    MKFS_PARM mp = { FM_ANY, 0, 0, 0, 16 * 1024 };
+    if (f_mkfs(drv, &mp, buffer, FF_MAX_SS) != FR_OK) {
+#else
     if (f_mkfs(drv, FM_ANY, 16 * 1024, buffer, FF_MAX_SS) != FR_OK) {
+#endif
       free(buffer);
       return false;
     }
