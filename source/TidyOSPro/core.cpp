@@ -1060,6 +1060,7 @@ static void chooseDeskApps()
 static std::string s_bootNote;              // shown once on the desktop (update result)
 
 #include "rf_engine.h"
+#include <esp_rom_sys.h>
 void oledBegin();   // oled.cpp
 void oledOff();
 #include "desk_panel.h"
@@ -2568,7 +2569,7 @@ SET_LOOP_TASK_STACK_SIZE(16 * 1024);   // the desktop and every app run in the l
 
 void setup()
 {
-  { extern bool loopTaskWDTEnabled; loopTaskWDTEnabled = false; }  // core loopTask must not feed an unsubscribed task WDT (P4 spam)
+  { extern bool loopTaskWDTEnabled; loopTaskWDTEnabled = false; esp_rom_printf("[tidyos] TidyOS Pro %s setup, loopTaskWDTEnabled=%d\n", TIDYOS_VERSION, (int)loopTaskWDTEnabled); }
 #if defined(TIDYOS_HTML5) && !defined(TIDYOS_XIAO)
 #ifndef TIDYOS_P4
   esp_bt_controller_mem_release(ESP_BT_MODE_BTDM);   // no Bluetooth in this edition: give its RAM to apps

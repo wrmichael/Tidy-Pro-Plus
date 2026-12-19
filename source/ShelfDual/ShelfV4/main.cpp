@@ -25,6 +25,8 @@
 #include <U8g2lib.h>
 #include <esp_heap_caps.h>
 #include <esp_sleep.h>
+#include <esp_task_wdt.h>
+#include <esp_rom_sys.h>
 #include <driver/rtc_io.h>
 #include <sys/time.h>
 #include <algorithm>
@@ -70,6 +72,7 @@ static U8G2_P4 oled;
 static U8G2_SSD1306_128X64_NONAME_F_HW_I2C oled(U8G2_R0, OLED_RST, OLED_SCL, OLED_SDA);
 #endif
 static bool oledOK = false, screenOn = true;
+static void mile(const char* m){ esp_rom_printf("[shelf %lu ms] %s\n",(unsigned long)millis(),m); }
 static bool scrAutoSleep = true;                    // sleeps after 5 minutes; false: stays on, cycling clock and info pages
 static int tzMin = 0;
 static bool pwrSave = true;                         // power saving while nobody's using it (setting)
@@ -1027,7 +1030,8 @@ void setup() {
   // the flag ends up set without loopTask subscribed, so core loopTask calls
   // esp_task_wdt_reset() every iteration and logs "task not found" (~5 ms spam,
   // matching loop()'s delay(5)). Force the flag off directly, here and in loop().
-  { extern bool loopTaskWDTEnabled; loopTaskWDTEnabled = false; }
+  { extern bool loopTaskWDTEnabled; loopTaskWDTEnabled = false;
+    esp_rom_printf("[shelf] The Shelf %s setup, loopTaskWDTEnabled=%d\n", FW_VERSION, (int)loopTaskWDTEnabled); }
 #if defined(SHELF_FASTNET)
   // V4 MMC fast network (fastnet/): use the Wi-Fi buffer counts from its sdkconfig.h. Without
   // this, Arduino swaps in its own fixed counts (4 static + 32 dynamic RX) when Wi-Fi starts.
@@ -1054,10 +1058,15 @@ void setup() {
 #endif
   // Unzipping a big game or listing a huge shelf can keep the web task busy for a while;
   // don't let core 0's idle watchdog reset the board over it.
-  disableCore0WDT();
+  { // NOT disableCore0WDT(): that unsubscribes idle0 but IDF's idle_hook_cb still calls
+    // esp_task_wdt_reset() every idle pass -> "task_wdt_reset(707): task not found" spam (P4, 3.6.26/27).
+    // Keep idle0 subscribed, just make TWDT patient and non-panicking for long web/card work.
+    esp_task_wdt_config_t wc = { 45000, (1u << 0), false };
+    esp_err_t we = esp_task_wdt_reconfigure(&wc);
+    esp_rom_printf("[shelf] task WDT reconfigure 45s idle0 no-panic: %d\n", (int)we); }
   pinMode(PIN_BUTTON, INPUT_PULLUP);
   fsLock = xSemaphoreCreateRecursiveMutex();
-  powerOLED();
+  mile("display begin"); powerOLED(); if(!oledOK){ delay(500); mile("display retry"); powerOLED(); } mile(oledOK?"display up":"display FAILED");
 #if defined(SHELF_P4)
   if (oledOK) p4UiBegin();                          // touch buttons + the speaker's player
 #endif
@@ -1097,7 +1106,7 @@ void setup() {
   locksBegin();
 
   if (!LittleFS.begin(false, "/www", 10, "www")) oledMsg("Web app missing", "Re-flash from the", "installer page");
-  setupStorage();
+  mile("storage begin"); setupStorage(); mile("storage done");
   gpsBegin();                 // (after the card: they may share pins)
   refreshStats();
 
@@ -1116,7 +1125,7 @@ void setup() {
     if (r != wifiWhyCode) Serial.printf("[shelf] home Wi-Fi: %s (reason %u)\n", wifiWhyText(r), r);
     wifiWhyCode = r;
   }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
-  if (wifiSSID.length() && !hotspotMode) {
+  mile("wifi begin"); if (wifiSSID.length() && !hotspotMode) {
     WiFi.mode(WIFI_STA); WiFi.setAutoReconnect(true);
     WiFi.begin(wifiSSID.c_str(), wifiPass.c_str());
     uint32_t t0 = millis();
@@ -1128,7 +1137,7 @@ void setup() {
   }
   if (!staOK) startAP();   // own Wi-Fi, first setup, or home Wi-Fi not found (keeps looking for it)
 
-  setupServer(server80);
+  mile("server begin"); setupServer(server80);
   setupServer(server8080);
   ledWebUp();
   btBegin();                  // plain ESP32: hands Bluetooth's unused memory to the web server
@@ -1139,7 +1148,7 @@ void setup() {
   lastActivity = millis();
   if (mem.screen) xTaskCreatePinnedToCore(screenTask, "screen", 6144, nullptr, 1, nullptr, 0);
   else if (oledOK) { oledMsg("Screen off", "to save memory", "(board settings)"); delay(1500); oledPower(1); oledOK = false; }
-  Serial.printf("[shelf] setup done at %lu ms, screen %s\n", (unsigned long)millis(), oledOK ? "on" : "off");
+  mile("setup done"); Serial.printf("[shelf] setup done at %lu ms, screen %s\n", (unsigned long)millis(), oledOK ? "on" : "off");
 }
 
 int onlinePeerCount();

@@ -2,6 +2,7 @@
 // TidyOS Pro - 900 MHz engine (see rf_engine.h)
 #include "config.h"
 #include "rf_engine.h"
+#include <esp_task_wdt.h>
 #include <esp_timer.h>
 #if defined(TIDYOS_V4) && !defined(TIDYOS_NO_RADIO)
 #include <SPI.h>
@@ -500,7 +501,8 @@ bool begin()
     // 5 s without a turn: the task watchdog then restarted the board in the middle of Band Watch. The idle
     // task isn't watched on core 0 any more (a stuck task still shows up: the desktop stops answering and the
     // stack report in the log names it).
-    disableCore0WDT();
+    { // NOT disableCore0WDT(): idle_hook_cb would spam esp_task_wdt_reset "task not found" (see Shelf).
+      esp_task_wdt_config_t wc = { 45000, (1u << 0), false }; esp_task_wdt_reconfigure(&wc); }
   }
   return s_ok;
 }

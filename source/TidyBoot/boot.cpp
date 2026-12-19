@@ -34,6 +34,7 @@
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
 #include <esp_sleep.h>
+#include <esp_rom_sys.h>
 #include "mbedtls/sha256.h"
 #include "esp_idf_version.h"
 #if ESP_IDF_VERSION_MAJOR >= 5            // mbedTLS 3 (core 3.x, the ESP32-P4): the "_ret" names are gone
@@ -540,7 +541,7 @@ void setup()
   Serial.begin(115200);
   delay(50);
   Serial.println("\n[TidyBoot] boot menu");
-  { extern bool loopTaskWDTEnabled; loopTaskWDTEnabled = false; }  // disableLoopWDT() is a no-op if flag clear; force off (see Shelf setup)
+  { extern bool loopTaskWDTEnabled; loopTaskWDTEnabled = false; esp_rom_printf("[tidyboot] boot menu 3.6.28 setup, loopTaskWDTEnabled=%d\n", (int)loopTaskWDTEnabled); }
   {                                   // why the chip started, for TidyOS: it always starts from here with a "restart"
     Preferences p;                    // (a brownout or crash would otherwise look like an ordinary restart there)
     if (p.begin("tidyboot", false)) { p.putInt("rr", (int)esp_reset_reason()); p.end(); }

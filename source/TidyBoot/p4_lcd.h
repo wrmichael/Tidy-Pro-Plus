@@ -17,6 +17,7 @@
 #include <mutex>
 #include "freertos/semphr.h"
 #include "esp_cache.h"
+#include "esp_rom_sys.h"
 #include "esp_ldo_regulator.h"
 #include "esp_lcd_mipi_dsi.h"
 #include "esp_lcd_panel_ops.h"
@@ -105,7 +106,7 @@ inline void setArea(int x0, int y0, int scale) { X0 = x0; Y0 = y0; SCALE = scale
 
 inline bool why(const char * step, esp_err_t e)       // (says on the serial port which step failed)
 {
-  Serial.printf("[p4lcd] 7-inch screen: %s failed: %s\n", step, esp_err_to_name(e));
+  esp_rom_printf("[p4lcd %lu ms] 7-inch screen: %s failed: %s\n", (unsigned long)millis(), step, esp_err_to_name(e));
   return false;
 }
 inline bool begin()
@@ -143,7 +144,7 @@ inline bool begin()
   esp_cache_msync(fb, W * H * 2, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
   frameAround();
   backlight(blPct);
-  Serial.printf("[p4lcd] panel up: fb %p, PSRAM free %u\n", fb, (unsigned)ESP.getFreePsram());
+  esp_rom_printf("[p4lcd %lu ms] panel up: fb %p, PSRAM free %u\n", (unsigned long)millis(), fb, (unsigned)ESP.getFreePsram());
   return true;
 }
 
