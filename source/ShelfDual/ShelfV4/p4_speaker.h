@@ -37,5 +37,8 @@ String spkError();                                  // why the last song couldn'
 void spkTime(uint32_t& posMs, uint32_t& lenMs);
 int spkIndex();                                     // which song of the list (0-based), -1 when stopped
 int spkCount();
-uint32_t spkChanged();                              // goes up each time the song or state changes
+uint32_t spkChanged();
+void spkVizLevels(uint8_t out[16]);
+bool spkMuted(); void spkSetMuted(bool m);          // speaker on/off (amp + codec), saved
+void spkPlayUrl(const String& url, const String& title);   // internet radio MP3 stream                 // audio-reactive bars 0..255, from the PCM being played                              // goes up each time the song or state changes
 #endif

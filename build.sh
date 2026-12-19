@@ -46,7 +46,7 @@ for v in $TARGETS; do
     cp source/TidyOSPro/partitions-p4.csv "$B/src-p4/TidyOSPro/partitions.csv"
     cp source/TidyOSPro/partitions-p4.csv "$B/src-p4/TidyBoot/partitions.csv"
     F="espressif:esp32:esp32p4:ChipVariant=postv3,PSRAM=enabled,FlashSize=32M,FlashMode=qio,USBMode=hwcdc,CDCOnBoot=default,PartitionScheme=custom"
-    PT=(); command -v ctags >/dev/null && PT=(--build-property "runtime.tools.ctags.path=$(dirname "$(command -v ctags)")")
+    PT=(--build-property "runtime.tools.esptool_py.path=$P4U/hardware/espressif/esp32/tools/esptool" --build-property "runtime.tools.riscv32-esp-elf-gcc.path=$P4U/hardware/espressif/esp32/tools/riscv32-esp-elf" --build-property "runtime.tools.esp32p4-libs.path=$P4U/hardware/espressif/esp32/tools/esp32-arduino-libs/esp32p4" --build-property "runtime.tools.esp-rv32.path=$P4U/hardware/espressif/esp32/tools/riscv32-esp-elf"); command -v ctags >/dev/null && PT=(--build-property "runtime.tools.ctags.path=$(dirname "$(command -v ctags)")")
     ARDUINO_DIRECTORIES_USER="$P4U" arduino-cli compile "${PT[@]}" --fqbn "$F" --library "$PWD/libraries/FabGL" --library "$PWD/libraries/Sqlite3Esp32" \
       --build-property "compiler.cpp.extra_flags=-DTIDYOS_HTML5 -DTIDYOS_P4 -DTIDY_ALL_APPS=1" \
       --build-property "compiler.c.elf.extra_flags=-Wl,--wrap=ff_disk_read -Wl,--wrap=ff_disk_write" \

@@ -7,6 +7,7 @@
 #include "p4_lcd.h"
 #include "p4_es8311.h"
 #include <ESP_I2S.h>
+#include <WiFiClientSecure.h>
 #include <Preferences.h>
 #include <mutex>
 #include <memory>
@@ -22,6 +23,8 @@ static es8311_handle_t s_codec = nullptr;
 static bool s_ok = false;
 static String s_err = "not started";
 static int s_vol = 70;
+static bool s_muted = false;
+static String s_titleOverride;
 static Preferences s_pref;
 
 // ------------------------------------------------------------ sources: something that gives 16-bit stereo
@@ -40,6 +43,37 @@ struct LocalReader : SpkReader {
   bool seek(uint64_t pos) override { return f.seek((uint32_t)pos); }
   uint64_t size() override { return f.size(); }
   uint64_t pos() override { return f.position(); }
+};
+
+// ---- internet radio: plain HTTP/HTTPS MP3 stream as a reader (no seek)
+struct HttpReader : SpkReader {
+  WiFiClientSecure tls; WiFiClient plain; WiFiClient* c = nullptr;
+  bool open(const String& url, String& err) {
+    bool https = url.startsWith("https://");
+    String rest = url.substring(https ? 8 : 7);
+    int sl = rest.indexOf('/'); String hostport = sl < 0 ? rest : rest.substring(0, sl);
+    String path = sl < 0 ? "/" : rest.substring(sl);
+    int colon = hostport.indexOf(':');
+    String host = colon < 0 ? hostport : hostport.substring(0, colon);
+    int port = colon < 0 ? (https ? 443 : 80) : hostport.substring(colon + 1).toInt();
+    if (https) { tls.setInsecure(); c = &tls; } else c = &plain;
+    c->setTimeout(8000);
+    if (!c->connect(host.c_str(), port)) { err = "stream didn't answer"; return false; }
+    c->printf("GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: TheShelf/1.22\r\nIcy-MetaData: 0\r\n\r\n", path.c_str(), host.c_str());
+    String line = c->readStringUntil('\n');
+    if (line.indexOf("200") < 0) { err = "stream refused: " + line; return false; }
+    while (c->connected()) { line = c->readStringUntil('\n'); if (line.length() <= 1) break; }
+    return true;
+  }
+  int read(uint8_t* buf, int n) override {
+    uint32_t t0 = millis();
+    while (!c->available() && c->connected() && millis() - t0 < 6000) delay(10);
+    int got = c->read(buf, n);
+    return got > 0 ? got : 0;
+  }
+  bool seek(uint64_t) override { return false; }
+  uint64_t size() override { return 0; }
+  uint64_t pos() override { return 0; }
 };
 
 // ---- WAV
@@ -314,6 +348,26 @@ static volatile int s_cmd = 0;                      // 1: (re)start the song at 
 static volatile uint32_t s_changed = 1;
 static String s_title, s_lastErr;
 static volatile uint32_t s_posMs = 0, s_lenMs = 0;
+static volatile uint8_t s_viz[16] = {0};
+void spkVizLevels(uint8_t out[16]) { for (int i = 0; i < 16; i++) out[i] = s_viz[i]; }
+// 16 level bars from one PCM block: segment RMS with a cheap treble tilt (diff energy),
+// peak-decay smoothing. No FFT: ~512 mults per block, negligible next to MP3 decode.
+static void vizUpdate(const int16_t* buf, int frames) {
+  for (int b = 0; b < 16; b++) {
+    int lo = frames * b / 16, hi = frames * (b + 1) / 16;
+    uint32_t acc = 0; int prev = 0;
+    for (int i = lo; i < hi; i++) {
+      int v = (buf[i * 2] + buf[i * 2 + 1]) / 2;
+      int d = v - prev; prev = v;
+      acc += (uint32_t)((v * v) >> 8) + (uint32_t)((d * d) >> (12 - b / 2 > 4 ? 12 - b / 2 : 4));
+    }
+    uint32_t rms = hi > lo ? acc / (hi - lo) : 0;
+    int lvl = 0; while (rms > 64 && lvl < 255) { rms >>= 1; lvl += 32; }   // log-ish scale
+    if (lvl > 255) lvl = 255;
+    int old = s_viz[b];
+    s_viz[b] = lvl > old ? lvl : (old * 3 + lvl) / 4;                      // fast attack, smooth decay
+  }
+}
 
 static String ext(const String& n) { int d = n.lastIndexOf('.'); String e = d >= 0 ? n.substring(d + 1) : ""; e.toLowerCase(); return e; }
 bool spkCanPlay(const String& n) { String e = ext(n); return e == "mp3" || e == "wav" || e == "mid" || e == "midi"; }
@@ -344,14 +398,18 @@ static void playerTask(void*) {
         String e = ext(path), err;
         Src* s = nullptr;
         SpkReader* reader = nullptr;
-        if (path.startsWith("smb:")) reader = smbOpenReader(path.substring(4), err);
+        if (path.startsWith("http://") || path.startsWith("https://")) {
+          auto* hr = new HttpReader(); if (hr->open(path, err)) { reader = hr; e = "mp3"; } else delete hr;
+        }
+        else if (path.startsWith("smb:")) reader = smbOpenReader(path.substring(4), err);
         else { auto* lr = new LocalReader(); if (lr->open(path)) reader = lr; else { delete lr; err = "can't open it"; } }
         if (reader) {
           if (e == "mp3") { auto* m = new Mp3Src(); if (m->open(reader, err)) s = m; else delete m; }
           else if (e == "wav") { auto* w = new WavSrc(); if (w->open(reader, err)) s = w; else delete w; }
-          else { auto* m = new MidiSrc(); if (m->open(reader, err)) s = m; else delete m; }
+          else if (e == "mid" || e == "midi" || e == "kar") { auto* m = new MidiSrc(); if (m->open(reader, err)) s = m; else delete m; }
+          else err = "speaker plays MP3/WAV/MIDI; ." + e + " plays in the web page";
         }
-        { std::lock_guard<std::mutex> lk(s_mx); s_title = titleOf(path); s_lastErr = s ? "" : err; }
+        { std::lock_guard<std::mutex> lk(s_mx); s_title = s_titleOverride.length() ? s_titleOverride : titleOf(path); s_lastErr = s ? "" : err; }
         if (s) { failures = 0; src = s; codecRate(src->rate); s_lenMs = src->lenMs; s_posMs = 0; }
         else {
           Serial.printf("[speaker] can't play %s: %s\n", path.c_str(), err.c_str());
@@ -362,7 +420,7 @@ static void playerTask(void*) {
       } else { std::lock_guard<std::mutex> lk(s_mx); s_at = -1; }
       s_changed++;
     }
-    if (!src || s_paused) {
+    if (!src || s_paused) { for (int i = 0; i < 16; i++) s_viz[i] = s_viz[i] * 3 / 4;
       if (ampOn) {                                   // settle on silence, then the amplifier off (no hiss)
         memset(buf, 0, N * 4);
         for (int k = 0; k < 6; ++k) s_i2s.write((uint8_t*)buf, N * 4);
@@ -371,7 +429,8 @@ static void playerTask(void*) {
       vTaskDelay(pdMS_TO_TICKS(20));
       continue;
     }
-    if (!ampOn) { digitalWrite(PIN_AMP, HIGH); ampOn = true; delay(20); }
+    if (!ampOn && !s_muted) { digitalWrite(PIN_AMP, HIGH); ampOn = true; delay(20); }
+    if (ampOn && s_muted) { digitalWrite(PIN_AMP, LOW); ampOn = false; }
     int n = src->read(buf, N);
     if (n <= 0) {                                    // the end of this song: on to the next, or stop
       delete src; src = nullptr;
@@ -379,6 +438,7 @@ static void playerTask(void*) {
       if (s_at + 1 < (int)s_order.size()) { s_at++; s_cmd = 1; } else { s_at = -1; s_changed++; }
       continue;
     }
+    vizUpdate(buf, n);
     codecRate(src->rate);                            // (an MP3 can change rate part way)
     s_i2s.write((uint8_t*)buf, n * 4);
     src->frames += n;
@@ -389,7 +449,7 @@ static void playerTask(void*) {
 static void codecVolume() {
   if (!s_codec) return;
   p4lcd::I2CGuard g;
-  es8311_voice_volume_set(s_codec, s_vol, nullptr);
+  es8311_voice_volume_set(s_codec, s_muted ? 0 : s_vol, nullptr);
 }
 
 bool spkBegin() {
@@ -414,7 +474,7 @@ bool spkBegin() {
     es8311_microphone_config(s_codec, false);
   }
   codecRate(44100);
-  if (s_pref.begin("p4spk", false)) { s_vol = s_pref.getInt("vol", 70); s_shuffle = s_pref.getBool("shuf", false); }
+  if (s_pref.begin("p4spk", false)) { s_vol = s_pref.getInt("vol", 70); s_shuffle = s_pref.getBool("shuf", false); s_muted = s_pref.getBool("mute", false); }
   codecVolume();
   synthReset();
   xTaskCreatePinnedToCore(playerTask, "speaker", 8192, nullptr, 5, nullptr, 1);
@@ -439,7 +499,7 @@ void spkPlayList(const std::vector<String>& paths, int index, bool shuffle) {
   if (!s_ok || paths.empty()) return;
   {
     std::lock_guard<std::mutex> lk(s_mx);
-    s_list = paths;
+    s_list = paths; s_titleOverride = "";
     if (shuffle != s_shuffle) { s_shuffle = shuffle; s_pref.putBool("shuf", s_shuffle); }
     makeOrder(index < 0 || index >= (int)paths.size() ? (shuffle ? -1 : 0) : index);
   }
@@ -463,6 +523,14 @@ void spkPrev() {
   s_paused = false; s_cmd = 1; s_changed++;
 }
 void spkStop() { s_paused = false; s_cmd = 2; s_changed++; }
+bool spkMuted() { return s_muted; }
+void spkSetMuted(bool m) { s_muted = m; s_pref.putBool("mute", m); codecVolume(); s_changed++;
+  Serial.printf("[speaker] %s\n", m ? "muted (amp off)" : "on"); }
+void spkPlayUrl(const String& url, const String& title) {
+  if (!s_ok) return;
+  { std::lock_guard<std::mutex> lk(s_mx); s_list = {url}; s_titleOverride = title; makeOrder(0); }
+  s_paused = false; s_cmd = 1; s_changed++;
+}
 void spkSetVol(int pct) { s_vol = pct < 0 ? 0 : pct > 100 ? 100 : pct; codecVolume(); s_pref.putInt("vol", s_vol); s_changed++; }
 int spkVol() { return s_vol; }
 bool spkActive() { return s_at >= 0; }

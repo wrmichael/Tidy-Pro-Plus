@@ -15,14 +15,14 @@ bool shelfUiHeld();
 void shelfUiStatusPage();
 
 using p4lcd::Btn;
-static const uint16_t BLACK = 0x0000, PLATE = p4lcd::BG, FACE = 0x2124, INK = p4lcd::FG, EDGE = 0x4A69,
-                      ACCENT = 0x1B5D, DIM = 0x8C71, WARN = 0xFD20;
+static const uint16_t BLACK = 0x0841, PLATE = 0x10A2, FACE = 0x2124, INK = p4lcd::FG, EDGE = 0x3A6B,
+                      ACCENT = 0x07E8, DIM = 0x8C71, WARN = 0xFD20;   // dark navy/teal home screen
 #define F_BTN u8g2_font_helvB18_tf
 #define F_TITLE u8g2_font_helvB24_tf
 #define F_INFO u8g2_font_helvR18_tf
 
 // ---- the main screen
-static const Btn bNext = { 692, 18, 308, 70 }, bHold = { 692, 101, 308, 70 }, bWeb = { 692, 184, 308, 70 }, bOff = { 692, 267, 308, 70 };
+static const Btn bNext = { 692, 18, 308, 62 }, bHold = { 692, 88, 308, 62 }, bWeb = { 692, 158, 308, 62 }, bOff = { 692, 228, 308, 62 }, bRadio = { 692, 298, 308, 40 };
 static const int PY = 368;                                       // the music panel
 static Btn bm[8];                                                // Songs Prev Play Next Stop Vol- Vol+ Shuffle
 enum { M_SONGS, M_PREV, M_PLAY, M_NEXT, M_STOP, M_VDN, M_VUP, M_SHUF };
@@ -54,13 +54,24 @@ static const char* mLabel(int i) {
 static uint16_t mFace(int i) { return (i == M_SHUF && spkShuffle()) || (i == M_PLAY && spkActive() && !spkPaused()) ? ACCENT : FACE; }
 static void drawM(int i, bool pressed = false) { p4lcd::button(bm[i], mLabel(i), F_BTN, pressed ? INK : mFace(i), pressed ? BLACK : INK, EDGE); }
 static void drawSide(const Btn& b, bool pressed = false) {
-  const char* t = &b == &bNext ? "Next page" : &b == &bHold ? (shelfUiHeld() ? "Turn pages" : "Hold page") : &b == &bWeb ? "Web address" : "Screen off";
+  const char* t = &b == &bNext ? "Next page" : &b == &bHold ? (shelfUiHeld() ? "Turn pages" : "Hold page") : &b == &bWeb ? "Web address" : &b == &bRadio ? "Radio / SWL" : "Screen off";
   uint16_t face = &b == &bHold && shelfUiHeld() ? ACCENT : FACE;
   p4lcd::button(b, t, F_BTN, pressed ? INK : face, pressed ? BLACK : INK, EDGE);
 }
 
 static String mmss(uint32_t ms) { char b[16]; uint32_t s = ms / 1000; snprintf(b, sizeof b, "%u:%02u", (unsigned)(s / 60), (unsigned)(s % 60)); return b; }
 
+static void drawViz() {   // audio-reactive bars under the side buttons
+  uint8_t lv[16]; spkVizLevels(lv);
+  p4lcd::fill(692, 342, 308, 22, BLACK, false);
+  for (int i = 0; i < 16; i++) {
+    int h = 2 + lv[i] * 20 / 255;
+    uint16_t c = i < 6 ? ACCENT : i < 11 ? 0x2D7F : 0xFD20;
+    p4lcd::fill(696 + i * 19, 364 - h, 14, h, spkActive() && !spkPaused() ? c : EDGE, false);
+  }
+  p4lcd::flush(692, 342, 308, 22);
+  p4lcd::text(880, 344, spkMuted() ? "SPK OFF" : "SPK ON", u8g2_font_6x10_tf, spkMuted() ? WARN : ACCENT, BLACK);
+}
 static void drawTitle() {
   p4lcd::fill(30, PY + 10, 964, 40, PLATE);
   String t = spkTitle(), e = spkError();
@@ -79,6 +90,10 @@ static void drawInfo() {
         "     Volume " + spkVol() + "%";
   } else s = "Tap Songs to pick music from the Music and MIDI shelves.     Volume " + String(spkVol()) + "%";
   p4lcd::text(36, PY + 60, s.c_str(), F_INFO, spkOk() ? INK : WARN, PLATE, 1, 950);
+  if (spkActive()) { uint32_t pos, len; spkTime(pos, len);
+    p4lcd::fill(36, PY + 96, 952, 6, EDGE, false);
+    if (len) p4lcd::fill(36, PY + 96, (int)(952ULL * pos / len), 6, ACCENT, false);
+    p4lcd::flush(36, PY + 96, 952, 6); }
 }
 
 static void drawMain() {
@@ -88,7 +103,7 @@ static void drawMain() {
     p4lcd::frameAround();
     p4lcd::lastValid = false;                                    // the screen pages come back on the next draw
   }
-  drawSide(bNext); drawSide(bHold); drawSide(bWeb); drawSide(bOff);
+  drawSide(bNext); drawSide(bHold); drawSide(bWeb); drawSide(bOff); drawSide(bRadio); drawViz();
   heldShown = shelfUiHeld();
   p4lcd::fill(18, PY, 988, 220, PLATE);
   for (int i = 0; i < 8; i++) drawM(i);
@@ -103,19 +118,25 @@ static String shownName(const String& p) {                       // "Music/Band/
   n.replace("/", " / ");
   return n;
 }
+static void scanSongsDir(const String& dir, int depth) {          // Artist/Album/track.mp3 and deeper
+  std::vector<DirEnt> v; listDir(dir, v, 3000);
+  for (auto& e : v) {
+    if (e.name.startsWith(".")) continue;
+    String p = dir + "/" + e.name;
+    if (e.dir) { if (depth < 3) scanSongsDir(p, depth + 1); }
+    else { String e2 = e.name; e2.toLowerCase();
+      if (spkCanPlay(e.name) || e2.endsWith(".flac") || e2.endsWith(".m4a") || e2.endsWith(".ogg") ||
+          e2.endsWith(".opus") || e2.endsWith(".aac")) songs.push_back(p); }
+    if (songs.size() > 8000) return;
+  }
+}
 static void scanSongs() {
   songs.clear();
   FsGuard g;
-  for (const char* shelf : { "/Music", "/MIDI" }) {
-    std::vector<DirEnt> top; listDir(shelf, top, 3000);
-    for (auto& e : top) {
-      if (e.name.startsWith(".")) continue;
-      String p = String(shelf) + "/" + e.name;
-      if (!e.dir) { if (spkCanPlay(e.name)) songs.push_back(p); continue; }
-      std::vector<DirEnt> sub; listDir(p, sub, 3000);              // one folder down (albums)
-      for (auto& s : sub) if (!s.dir && !s.name.startsWith(".") && spkCanPlay(s.name)) songs.push_back(p + "/" + s.name);
-      if (songs.size() > 4000) break;
-    }
+  for (const char* shelf : { "/Music", "/MIDI", "/Opus" }) {
+    size_t before = songs.size(); scanSongsDir(shelf, 0);
+    Serial.printf("[shelf] Songs scan %s: %u songs\n", shelf, (unsigned)(songs.size() - before));
+    esp_rom_printf("[shelf touch %lu ms] Songs scan %s: %u\n", (unsigned long)millis(), shelf, (unsigned)(songs.size() - before));
   }
   std::sort(songs.begin(), songs.end(), [](const String& a, const String& b) { return strcasecmp(shownName(a).c_str(), shownName(b).c_str()) < 0; });
 }
@@ -139,7 +160,7 @@ static void drawList() {
   for (int r = 0; r < ROWS; r++) drawRow(r);
   if (songs.empty()) {
     p4lcd::text(40, 120, "No songs yet.", F_TITLE, INK, BLACK);
-    p4lcd::text(40, 180, "Put MP3, WAV or MIDI files on the Music or MIDI shelf", F_INFO, DIM, BLACK);
+    p4lcd::text(40, 180, "Put music on the Music shelf (web /upload-folder)", F_INFO, DIM, BLACK);
     p4lcd::text(40, 216, "(from its web page), then tap Songs again.", F_INFO, DIM, BLACK);
   }
   p4lcd::button(bUp, "Up", F_BTN, FACE, INK, EDGE);
@@ -166,11 +187,47 @@ static void closeList() {
   drawMain();
 }
 
+// ---- radio / SWL screen: allowed public streams play on the speaker;
+// WebSDR (KiwiSDR) and scanner feeds (Broadcastify) don't allow third-party
+// device streaming, so those are bookmarks/notes here, not audio.
+struct Station { const char* name; const char* url; };
+static const Station STATIONS[] = {
+  {"SomaFM Groove Salad", "https://ice1.somafm.com/groovesalad-128-mp3"},
+  {"SomaFM Drone Zone", "https://ice1.somafm.com/dronezone-128-mp3"},
+  {"SomaFM Lush", "https://ice1.somafm.com/lush-128-mp3"},
+  {"SomaFM Secret Agent", "https://ice1.somafm.com/secretagent-128-mp3"},
+  {"SomaFM Sonic Universe", "https://ice1.somafm.com/sonicuniverse-128-mp3"},
+  {"SomaFM Illinois St Lounge", "https://ice1.somafm.com/illstreet-128-mp3"},
+};
+static bool radioOpen = false;
+static const Btn bStop2 = { 860, 384, 140, 70 };
+static void drawRadio() {
+  p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK);
+  p4lcd::text(24, 14, "Radio / SWL", F_TITLE, INK, BLACK);
+  for (int i = 0; i < 6; i++) {
+    Btn b = rowBtn(i);
+    p4lcd::fill(b.x, b.y, b.w, b.h, EDGE, false);
+    p4lcd::fill(b.x + 2, b.y + 2, b.w - 4, b.h - 4, FACE);
+    p4lcd::text(b.x + 16, b.y + 12, STATIONS[i].name, F_BTN, INK, FACE, 1, b.w - 32);
+  }
+  p4lcd::text(24, 420, "WebSDR / KiwiSDR: open kiwisdr.com on a phone or computer", F_INFO, DIM, BLACK);
+  p4lcd::text(24, 452, "(its terms don't allow streaming inside other devices).", F_INFO, DIM, BLACK);
+  p4lcd::text(24, 492, "Scanner feeds: Broadcastify terms likewise; use their app/site.", F_INFO, DIM, BLACK);
+  p4lcd::button(bClose, "Close", F_BTN, FACE, INK, EDGE);
+  p4lcd::button(bStop2, "Stop", F_BTN, FACE, INK, EDGE);
+}
+
 // ---- touches
 static int pressedId = -1;                                       // what the finger went down on
 static bool fingerOnPage = false, swallow = false;
-enum { ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_ROW = 200 };
+enum { ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_RADIO, ID_MUTE, ID_ROW = 200 };
 static int hit(int x, int y) {
+  if (radioOpen) {
+    if (p4lcd::inBtn(bClose, x, y)) return ID_CLOSE;
+    if (p4lcd::inBtn(bStop2, x, y)) return M_STOP;
+    for (int r = 0; r < 6; r++) if (p4lcd::inBtn(rowBtn(r), x, y)) return ID_ROW + r;
+    return -1;
+  }
   if (listOpen) {
     if (p4lcd::inBtn(bUp, x, y)) return ID_UP;
     if (p4lcd::inBtn(bDown, x, y)) return ID_DOWN;
@@ -184,6 +241,8 @@ static int hit(int x, int y) {
   if (p4lcd::inBtn(bHold, x, y)) return ID_HOLD;
   if (p4lcd::inBtn(bWeb, x, y)) return ID_WEB;
   if (p4lcd::inBtn(bOff, x, y)) return ID_OFF;
+  if (p4lcd::inBtn(bRadio, x, y)) return ID_RADIO;
+  if (x >= 692 && x < 1000 && y >= 342 && y < 364) return ID_MUTE;
   for (int i = 0; i < 8; i++) if (p4lcd::inBtn(bm[i], x, y)) return i;
   return -1;
 }
@@ -194,11 +253,26 @@ static void drawId(int id, bool pressed) {
   else if (id == ID_HOLD) drawSide(bHold, pressed);
   else if (id == ID_WEB) drawSide(bWeb, pressed);
   else if (id == ID_OFF) drawSide(bOff, pressed);
+  else if (id == ID_RADIO) drawSide(bRadio, pressed);
+  else if (id == ID_MUTE) drawViz();
   else if (id >= ID_ROW) drawRow(id - ID_ROW, pressed);
   else {
     const Btn& b = id == ID_UP ? bUp : id == ID_DOWN ? bDown : id == ID_ALL ? bAll : id == ID_SHUFALL ? bShufAll : bClose;
     const char* t = id == ID_UP ? "Up" : id == ID_DOWN ? "Down" : id == ID_ALL ? "Play all" : id == ID_SHUFALL ? "Shuffle" : "Close";
     p4lcd::button(b, t, F_BTN, pressed ? INK : FACE, pressed ? BLACK : INK, EDGE);
+  }
+}
+static const char* idName(int id) {
+  switch (id) {
+    case M_SONGS: return "Songs"; case M_PREV: return "Prev"; case M_PLAY: return "Play/Pause";
+    case M_NEXT: return "Next"; case M_STOP: return "Stop"; case M_VDN: return "Vol-";
+    case M_VUP: return "Vol+"; case M_SHUF: return "Shuffle";
+    case ID_NEXT: return "Next page"; case ID_HOLD: return "Hold page";
+    case ID_WEB: return "Web address"; case ID_OFF: return "Screen off";
+    case ID_RADIO: return "Radio"; case ID_MUTE: return "Speaker on/off";
+    case ID_UP: return "List Up"; case ID_DOWN: return "List Down";
+    case ID_ALL: return "Play all"; case ID_SHUFALL: return "Shuffle all"; case ID_CLOSE: return "Close";
+    default: return id >= ID_ROW ? "Song row" : "none";
   }
 }
 static void act(int id) {
@@ -215,12 +289,16 @@ static void act(int id) {
     case ID_HOLD: shelfUiToggleHold(); break;
     case ID_WEB: shelfUiStatusPage(); break;
     case ID_OFF: screenSleep(); break;
+    case ID_RADIO: radioOpen = true; { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn = false; } drawRadio(); return;
+    case ID_MUTE: spkSetMuted(!spkMuted()); drawViz(); return;
     case ID_UP: if (listTop > 0) { listTop = std::max(0, listTop - ROWS); drawList(); return; } break;
     case ID_DOWN: if (listTop + ROWS < (int)songs.size()) { listTop += ROWS; drawList(); return; } break;
     case ID_ALL: spkPlayList(songs, 0, false); closeList(); return;
     case ID_SHUFALL: spkPlayList(songs, -1, true); closeList(); return;
-    case ID_CLOSE: closeList(); return;
+    case ID_CLOSE: if (radioOpen) { radioOpen = false; p4lcd::mirrorOn = true; drawMain(); return; } closeList(); return;
     default:
+      if (id >= ID_ROW && radioOpen) { spkPlayUrl(STATIONS[id - ID_ROW].url, STATIONS[id - ID_ROW].name);
+        radioOpen = false; p4lcd::mirrorOn = true; drawMain(); return; }
       if (id >= ID_ROW) { spkPlayList(songs, listTop + id - ID_ROW, spkShuffle()); closeList(); return; }
   }
 }
@@ -229,12 +307,32 @@ static void act(int id) {
 // frame buffer was cleared/corrupted or the mirror cache went stale, which
 // otherwise leaves a black screen with the backlight on.
 void p4UiRedraw() {
+  esp_rom_printf("[shelf touch %lu ms] periodic redraw, list %d screenOn %d\n",
+                 (unsigned long)millis(), (int)listOpen, (int)screenIsOn());
   if (listOpen) { drawList(); return; }
   drawMain();
 }
 
+static void drawSplash() {   // AC9HP audiowave splash, ~2 s at startup
+  p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK);
+  static const int HGT[36] = {18,34,52,80,120,170,225,275,310,275,225,170,120,80,52,34,18,40,
+                              70,110,160,215,265,300,265,215,160,110,70,40,24,44,76,120,84,36};
+  for (int i = 0; i < 36; i++) {
+    int h = HGT[i], x = 112 + i * 23;
+    uint16_t c = i % 3 == 0 ? ACCENT : i % 3 == 1 ? 0x2D7F : 0xFD20;
+    p4lcd::fill(x, 300 - h / 2, 13, h, c, false);
+  }
+  p4lcd::flush(0, 120, p4lcd::W, 360);
+  int tw = p4lcd::textW("AC9HP", F_TITLE, 4);
+  p4lcd::text((p4lcd::W - tw) / 2, 238, "AC9HP", F_TITLE, INK, BLACK, 4);
+  const char* sub = "THE SHELF";
+  p4lcd::text((p4lcd::W - p4lcd::textW(sub, F_BTN)) / 2, 470, sub, F_BTN, DIM, BLACK);
+  Serial.println("[shelf] AC9HP splash");
+  delay(2000);
+}
 void p4UiBegin() {
   for (int i = 0; i < 8; i++) bm[i] = { 30 + i * 122, PY + 108, 112, 98 };
+  drawSplash();
   Serial.println("[shelf] touch buttons: drawing");
   drawMain();
   Serial.println("[shelf] touch buttons: up; starting the speaker");
@@ -256,15 +354,34 @@ bool p4UiTick() {
     bool d = p4lcd::touchPanel(x, y);
     if (d) { fx = x; fy = y; }
     if (d && !down) {                                            // finger down
+      Serial.printf("[shelf touch] down raw %d,%d mapped %d,%d screenOn %d list %d\n", p4lcd::gtRawX, p4lcd::gtRawY, x, y, (int)screenIsOn(), (int)listOpen);
+      esp_rom_printf("[shelf touch %lu ms] down raw %d,%d mapped %d,%d n %d screenOn %d list %d\n",
+                     (unsigned long)millis(), p4lcd::gtRawX, p4lcd::gtRawY, x, y, p4lcd::gtN,
+                     (int)screenIsOn(), (int)listOpen);
       if (!screenIsOn()) { screenWake(); swallow = true; }
-      else if (!listOpen && x >= p4lcd::X0 - 6 && x < p4lcd::X0 + 128 * p4lcd::SCALE + 6 && y >= p4lcd::Y0 - 6 && y < p4lcd::Y0 + 64 * p4lcd::SCALE + 6) fingerOnPage = true;
-      else { screenWake(); pressedId = hit(x, y); drawId(pressedId, true); }
+      else if (!listOpen && !radioOpen && x >= p4lcd::X0 - 6 && x < p4lcd::X0 + 128 * p4lcd::SCALE + 6 && y >= p4lcd::Y0 - 6 && y < p4lcd::Y0 + 64 * p4lcd::SCALE + 6) { fingerOnPage = true; screenWake(); }
+      else { screenWake(); pressedId = hit(x, y);
+             esp_rom_printf("[shelf touch %lu ms] pressed id %d (%s)\n", (unsigned long)millis(), pressedId, idName(pressedId));
+             drawId(pressedId, true); }
     }
     if (!d && down) {                                            // finger up
       int id = pressedId; pressedId = -1;
+      esp_rom_printf("[shelf touch %lu ms] up at %d,%d id %d (%s) hit %d screenOn %d\n",
+                     (unsigned long)millis(), fx, fy, id, idName(id), hit(fx, fy), (int)screenIsOn());
       if (id >= 0) {
         drawId(id, false);
-        if (hit(fx, fy) == id) act(id);
+        if (hit(fx, fy) == id) {
+          esp_rom_printf("[shelf touch %lu ms] act %d (%s) begin\n", (unsigned long)millis(), id, idName(id));
+          Serial.printf("[shelf touch] act %d (%s) begin\n", id, idName(id));
+          act(id);
+          esp_rom_printf("[shelf touch %lu ms] act %d (%s) done, screenOn %d list %d\n",
+                         (unsigned long)millis(), id, idName(id), (int)screenIsOn(), (int)listOpen);
+          Serial.printf("[shelf touch] act %d (%s) done, screenOn %d list %d\n", id, idName(id), (int)screenIsOn(), (int)listOpen);
+          if (id != ID_OFF) {                                    // repaint whole screen after every button:
+            screenWake();                                        // a corrupted/black frame buffer recovers at once
+            if (radioOpen) drawRadio(); else if (listOpen) drawList(); else drawMain();
+          }
+        }
       }
       fingerOnPage = false; swallow = false;
     }
@@ -282,6 +399,7 @@ bool p4UiTick() {
     }
     if (pos / 1000 != shownSec || spkVol() != shownVol) { shownSec = pos / 1000; shownVol = spkVol(); drawInfo(); }
     if (shelfUiHeld() != heldShown && pressedId != ID_HOLD) { heldShown = shelfUiHeld(); drawSide(bHold); }
+    drawViz();
   }
   return fingerOnPage && !swallow;
 }

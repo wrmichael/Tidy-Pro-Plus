@@ -1,6 +1,9 @@
 // The Shelf for Heltec V4 - the six shelves (Pictures, Music, Videos, Games, Programs, Books)
 // Mirrors the file routes in The Shelf's server.js so its own web app works unchanged.
 #include "shelf.h"
+#if defined(SHELF_P4)
+#include "p4_speaker.h"
+#endif
 #if CONFIG_IDF_TARGET_ESP32
 #include <esp32/rom/miniz.h>
 #elif CONFIG_IDF_TARGET_ESP32P4
@@ -23,6 +26,18 @@ static String thumbPath(const char* kind, const String& cat, const String& name)
 }
 static bool thumbable(const String& cat) { return cat == "Games" || cat == "Programs" || cat == "Books"; }
 
+// Files under a shelf, including Artist/Album/... subfolders (folder upload):
+// names come back relative ("Artist/Album/track.mp3"), depth-capped.
+static void listDirRecursive(const String& dir, std::vector<DirEnt>& out, const String& prefix = "", int depth = 0) {
+  std::vector<DirEnt> v; listDir(dir, v);
+  for (auto& e : v) {
+    if (e.name.startsWith(".")) continue;
+    if (e.dir) { if (depth < 3) listDirRecursive(dir + "/" + e.name, out, prefix + e.name + "/", depth + 1); }
+    else { e.name = prefix + e.name; out.push_back(e); }
+    if (out.size() > 20000) return;
+  }
+}
+
 // ------------------------------------------------------------ category counts (cached)
 static int counts[NUM_CATEGORIES] = {-1, -1, -1, -1, -1, -1, -1, -1};
 void invalidateCounts() { for (int& c : counts) c = -1; statsDirty = true; }
@@ -30,7 +45,7 @@ int countCategory(const String& cat) {
   for (int i = 0; i < NUM_CATEGORIES; i++) if (cat == CATEGORIES[i]) {
     if (counts[i] >= 0) return counts[i];
     int n = 0;
-    std::vector<DirEnt> v; listDir(catDir(cat), v);
+    std::vector<DirEnt> v; listDirRecursive(catDir(cat), v);
     for (auto& e : v) if (!e.dir && !e.name.startsWith(".")) n++;
     return counts[i] = n;
   }
@@ -117,7 +132,7 @@ static void entryJson(ListState& s, const DirEnt& e, String& o) {
   String url = "/shared/" + cat + "/";
   for (size_t i = 0; i < e.name.length(); i++) {
     uint8_t c = e.name[i];
-    if (isalnum(c) || strchr("-_.!~*'()", c)) url += (char)c;
+    if (isalnum(c) || strchr("-_.!~*'()/", c)) url += (char)c;
     else { char b[4]; snprintf(b, sizeof b, "%%%02X", c); url += b; }
   }
   StrOut so(o); StrOut* out = &so;
@@ -168,7 +183,7 @@ static void listFiles(AsyncWebServerRequest* r, const String& cat) {
   auto s = std::make_shared<ListState>();
   s->cat = cat;
   if (isSongShelf(cat)) { musicReaders++; s->reader = true; }   // the background scan waits
-  listDir(catDir(cat), s->v);
+  listDirRecursive(catDir(cat), s->v);
   s->v.erase(std::remove_if(s->v.begin(), s->v.end(), [](const DirEnt& e) { return e.dir || e.name.startsWith("."); }), s->v.end());
   // which songs/videos/games already have art or a thumbnail: one look at each folder
   if (isSongShelf(cat)) s->haveArt = dirHashes(DATA_ROOT "/album-art");
@@ -244,10 +259,38 @@ void handleUploadPart(AsyncWebServerRequest* r, const String& filename, size_t i
         else if (cat == "Opus" && e != "opus" && fileKind(filename) == "audio") cat = "Music"; }
       strlcpy(u->cat, cat.c_str(), sizeof u->cat);
       dir = catDir(cat);
-      name = uniqueName(dir, sanitizeFilename(filename));
+      // Folder upload (/upload-folder): a relpath form field before the file keeps
+      // Artist/Album/... under the shelf and skips files already there (err 5),
+      // so a whole library can be sent at once and re-sent to resume.
+      String rel = r->hasParam("relpath", true) ? r->getParam("relpath", true)->value() : "";
+      if (rel.length()) {
+        rel.replace("\\", "/");
+        String clean; int depth = 0;
+        for (int i = 0; i <= (int)rel.length(); i++) {
+          if (i == (int)rel.length() || rel[i] == '/') {
+            String seg = sanitizeFilename(rel.substring(0, i));
+            rel = rel.substring(i + 1); i = -1;
+            if (seg.length() && seg != "file" && depth < 8) { clean += (clean.length() ? "/" : "") + seg; depth++; }
+            if (!rel.length()) break;
+          }
+        }
+        int sl = clean.lastIndexOf('/');
+        name = sl >= 0 ? clean.substring(sl + 1) : clean;
+        if (sl > 0) dir += "/" + clean.substring(0, sl);
+        if (!name.length()) { u->err = 1; return; }
+        mkdirs(dir);
+        String full = dir + "/" + name;
+        if (full.length() >= sizeof u->full) { u->err = 4; return; }
+        if (store->exists(full)) {
+          File ex = store->open(full, FILE_READ);
+          uint64_t esz = ex ? ex.size() : 0; if (ex) ex.close();
+          if (esz > 0) { strlcpy(u->saved, clean.c_str(), sizeof u->saved); u->err = 5; return; }
+        }
+        strlcpy(u->saved, clean.c_str(), sizeof u->saved);
+      } else name = uniqueName(dir, sanitizeFilename(filename));
     }
     mkdirs(dir);
-    strlcpy(u->saved, name.c_str(), sizeof u->saved);
+    if (!u->saved[0]) strlcpy(u->saved, name.c_str(), sizeof u->saved);
     u->fill = 0; u->synced = 0;
     strlcpy(u->full, (dir + "/" + name).c_str(), sizeof u->full);
     r->_tempFile = store->open(u->full, FILE_WRITE);
@@ -268,12 +311,14 @@ void handleUploadPart(AsyncWebServerRequest* r, const String& filename, size_t i
 void filesUploadDone(AsyncWebServerRequest* r) {
   UploadCtx* u = uploadOf(r);
   if (!u || (!u->count && !u->err)) return sendErr(r, 400, "No file was received.");
+  if (u->err == 5) return sendJson(r, 200, String("{\"skipped\":[\"") + jsonEsc(u->saved) + "\"]}");
   if (u->err == 1) return sendErr(r, 400, "Invalid category");
   if (u->err == 4) return sendErr(r, 500, "Couldn't create the file on the " + String(onSD ? "microSD card. Check the card's wiring, or try a shorter file name." : "board's flash."));
   if (u->err) return sendErr(r, 500, onSD ? "Writing to the microSD card failed partway. Check that the card isn't full and the wires are snug, then try again."
                                           : "Couldn't save the file -- the board's storage is full. Fit a microSD card for more room.");
   invalidateCounts();
-  if (isSongShelf(String(u->cat))) markMusicDirty();
+  if (isSongShelf(String(u->cat))) markMusicDirty();   // tag/art rescan; Songs screen rescans on open
+  Serial.printf("[shelf] upload saved %s/%s (%d file)\n", u->cat, u->saved, u->count);
   sendJson(r, 200, String("{\"uploaded\":[\"") + jsonEsc(u->saved) + "\"]}");
 }
 
@@ -414,6 +459,59 @@ static void playInfo(AsyncWebServerRequest* r) {
   sendErr(r, 400, "This file type can't be run in the app \xE2\x80\x94 try downloading it instead.");
 }
 
+
+// ------------------------------------------------------------ folder upload page
+// Firmware-served (like /smb) so it works without rebuilding the web app image:
+// pick a whole library folder, files queue one at a time with progress, each
+// keeping its Artist/Album relative path; ones already on the shelf are skipped.
+static const char FOLDER_PAGE[] PROGMEM = R"HTML(<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>
+<title>The Shelf - folder upload</title>
+<body style='font:16px/1.5 system-ui,sans-serif;background:#241B2F;color:#F0E9E3;max-width:720px;margin:24px auto;padding:0 16px'>
+<h2 style='font-family:Georgia,serif'>Upload a whole folder</h2>
+<p>Pick your music library folder (the one holding the artist folders). Every file
+uploads into the shelf keeping its <b>Artist/Album</b> folders. Files already there
+are skipped, so you can run it again to resume. Keep this page open until it finishes.</p>
+<p>Shelf: <select id=cat><option>Music</option><option>MIDI</option><option>Pictures</option>
+<option>Videos</option><option>Books</option><option>Games</option><option>Programs</option></select>
+<label><input type=checkbox id=drop checked> Drop the picked folder's own name
+(keep Artist/Album)</label></p>
+<p><input type=file id=pick webkitdirectory directory multiple></p>
+<p><button id=go disabled style='font-size:17px;padding:10px 22px'>Upload</button>
+<button id=stop disabled style='font-size:17px;padding:10px 22px'>Stop</button></p>
+<progress id=bar value=0 max=100 style='width:100%;height:22px'></progress>
+<p id=stat>Pick a folder first.</p><pre id=log style='white-space:pre-wrap;font-size:13px;max-height:300px;overflow:auto'></pre>
+<script>
+let files=[],stopped=false;
+const $=id=>document.getElementById(id);
+$('pick').onchange=e=>{files=[...e.target.files].filter(f=>!f.name.startsWith('.'));
+ const mb=(files.reduce((n,f)=>n+f.size,0)/1048576).toFixed(0);
+ $('stat').textContent=files.length+' files, '+mb+' MB. Ready.';$('go').disabled=!files.length;};
+function rel(f){let p=f.webkitRelativePath||f.name;
+ if($('drop').checked&&p.includes('/'))p=p.slice(p.indexOf('/')+1);return p;}
+function send(f){return new Promise(res=>{const fd=new FormData();
+ fd.append('category',$('cat').value);fd.append('relpath',rel(f));fd.append('file',f,f.name);
+ const x=new XMLHttpRequest();x.open('POST','/api/upload');
+ x.upload.onprogress=e=>{if(e.lengthComputable)
+   $('stat').textContent=cur+' / '+files.length+'  '+rel(f)+'  '+Math.round(100*e.loaded/e.total)+'%';};
+ x.onload=()=>{try{const j=JSON.parse(x.responseText);
+   res(x.status==200?(j.skipped?'skipped':'saved'):'failed');}catch(e){res('failed');}};
+ x.onerror=()=>res('failed');x.send(fd);});}
+let cur=0;
+$('stop').onclick=()=>{stopped=true;};
+$('go').onclick=async()=>{stopped=false;$('go').disabled=true;$('stop').disabled=false;
+ let saved=0,skipped=0,failed=[];
+ for(cur=1;cur<=files.length&&!stopped;cur++){const f=files[cur-1];
+  let r=await send(f); if(r=='failed'&&!stopped)r=await send(f);
+  if(r=='saved')saved++;else if(r=='skipped')skipped++;else failed.push(rel(f));
+  $('bar').value=Math.round(100*cur/files.length);
+  $('log').textContent=r+'  '+rel(f)+'\n'+$('log').textContent.slice(0,4000);}
+ $('stat').textContent=(stopped?'Stopped. ':'Done. ')+saved+' saved, '+skipped+
+  ' skipped (already there), '+failed.length+' failed.'+
+  (failed.length?' Run it again to retry only the missing ones.':'');
+ if(failed.length)$('log').textContent='FAILED:\n'+failed.join('\n')+'\n'+$('log').textContent;
+ $('go').disabled=false;$('stop').disabled=true;};
+</script></body>)HTML";
+
 // ------------------------------------------------------------ router
 // url: /api/files..., /api/categories, /api/upload, /api/play-info
 bool handleFilesApi(AsyncWebServerRequest* r, const String& url, WebRequestMethod m) {
@@ -432,6 +530,63 @@ bool handleFilesApi(AsyncWebServerRequest* r, const String& url, WebRequestMetho
     listFiles(r, cat); return true;
   }
   if (url == "/api/upload" && m == HTTP_POST) { filesUploadDone(r); return true; }
+  if (url == "/upload-folder" && m == HTTP_GET) { r->send_P(200, "text/html; charset=utf-8", FOLDER_PAGE); return true; }
+#if defined(SHELF_P4)
+  if (url == "/api/speaker" && m == HTTP_GET) {
+    sendJson(r, 200, String("{\"muted\":") + (spkMuted() ? "true" : "false") + ",\"vol\":" + spkVol() +
+             ",\"active\":" + (spkActive() ? "true" : "false") + ",\"title\":\"" + jsonEsc(spkTitle()) + "\"}");
+    return true;
+  }
+  if (url == "/api/speaker" && m == HTTP_POST) {
+    JsonDocument b(&psAlloc); if (!parseBody(r, b)) { sendErr(r, 400, "Invalid request"); return true; }
+    if (b["muted"].is<bool>()) spkSetMuted(b["muted"]);
+    if (b["vol"].is<int>()) spkSetVol(b["vol"]);
+    sendJson(r, 200, String("{\"muted\":") + (spkMuted() ? "true" : "false") + ",\"vol\":" + spkVol() + "}");
+    return true;
+  }
+  if (url == "/speaker" && m == HTTP_GET) {
+    r->send(200, "text/html; charset=utf-8",
+      "<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'><title>The Shelf speaker</title>"
+      "<body style='font:17px/1.5 system-ui,sans-serif;background:#241B2F;color:#F0E9E3;max-width:560px;margin:32px auto;padding:0 16px'>"
+      "<h2 style='font-family:Georgia,serif'>Device speaker</h2>"
+      "<p>Web-page playback plays in your browser. This switch is the board's own speaker "
+      "(Songs / Radio on the touch screen).</p><p id=st>...</p>"
+      "<p><button id=t style='font-size:18px;padding:12px 26px'>Toggle speaker</button></p>"
+      "<p>Volume <input type=range id=v min=0 max=100></p>"
+      "<script>async function load(){const j=await(await fetch('/api/speaker')).json();"
+      "st.textContent='Speaker '+(j.muted?'OFF':'ON')+', volume '+j.vol+'%'+(j.active?', playing: '+j.title:'');v.value=j.vol;}"
+      "t.onclick=async()=>{const j=await(await fetch('/api/speaker')).json();"
+      "await fetch('/api/speaker',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({muted:!j.muted})});load();};"
+      "v.onchange=async()=>{await fetch('/api/speaker',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({vol:+v.value})});load();};"
+      "load();</script></body>");
+    return true;
+  }
+#endif
+  if ((url == "/log" || url == "/api/log") && m == HTTP_GET) {
+    // newest /Logs/shelf-*.txt (serial log on the card, kept 7 days), last 64 KB
+    std::vector<DirEnt> v; listDir("/Logs", v);
+    String best; uint64_t bestMt = 0;
+    for (auto& e : v) if (!e.dir && e.name.startsWith("shelf-") && e.name.endsWith(".txt") && e.mtimeMs >= bestMt) { bestMt = e.mtimeMs; best = e.name; }
+    if (!best.length()) { r->send(404, "text/plain", "No log file yet (needs a microSD card)."); return true; }
+    File f = store->open("/Logs/" + best, FILE_READ);
+    if (!f) { r->send(404, "text/plain", "Log file unreadable."); return true; }
+    size_t size = f.size(), from = size > 65536 ? size - 65536 : 0;
+    f.seek(from);
+    String body; body.reserve(size - from + 128);
+    body += "=== /Logs/" + best + " (" + String((unsigned)size) + " bytes, showing last " + String((unsigned)(size - from)) + ") ===\n";
+    char buf[1024]; int got;
+    while ((got = f.read((uint8_t*)buf, sizeof buf)) > 0) body.concat(buf, got);
+    f.close();
+    if (url == "/api/log") { r->send(200, "text/plain; charset=utf-8", body); return true; }
+    String esc; esc.reserve(body.length() + 512);
+    for (size_t i = 0; i < body.length(); i++) { char c = body[i];
+      if (c == '&') esc += "&amp;"; else if (c == '<') esc += "&lt;"; else esc += c; }
+    r->send(200, "text/html; charset=utf-8",
+      "<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'><title>The Shelf log</title>"
+      "<body style='font:14px/1.45 monospace;background:#1b1426;color:#F0E9E3;margin:16px'>"
+      "<h2 style='font-family:Georgia,serif'>The Shelf log</h2><p><a style='color:#F2B441' href='/api/log'>raw text</a> - reload for newest</p><pre style='white-space:pre-wrap'>" + esc + "</pre></body>");
+    return true;
+  }
   if (url == "/api/play-info" && m == HTTP_GET) { playInfo(r); return true; }
   if (url == "/api/files/move" && m == HTTP_POST) {
     JsonDocument b(&psAlloc);

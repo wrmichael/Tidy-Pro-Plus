@@ -35,6 +35,7 @@ inline bool lastValid = false, blAttached = false, mirrorOn = true;
 inline int blPct = 100;
 inline uint8_t gtAddr = 0;
 inline int gtW = W, gtH = H;
+inline int gtRawX = -1, gtRawY = -1, gtN = 0;   // last GT911 report (for UART touch logging)
 
 // the touch controller and the audio codec share I2C bus 0: one at a time
 inline SemaphoreHandle_t i2cLock()
@@ -74,6 +75,7 @@ inline void mapRaw(int rx, int ry, int & px, int & py)
 
 inline void backlight(int pct)
 {
+  if (pct != blPct) esp_rom_printf("[p4lcd %lu ms] backlight %d -> %d\n", (unsigned long)millis(), blPct, pct);
   blPct = pct;
   if (!blAttached) { blAttached = ledcAttach(PIN_BL, 5000, 10); if (blAttached) ledcOutputInvert(PIN_BL, true); }
   if (blAttached) ledcWrite(PIN_BL, (uint32_t)(1023 * (pct < 0 ? 0 : pct > 100 ? 100 : pct) / 100));
@@ -87,7 +89,11 @@ inline void flush(int x, int y, int w, int h)              // hand a changed are
   if (w <= 0 || h <= 0) return;
   for (int j = y; j < y + h; ++j) esp_cache_msync(fb + (size_t)j * W + x, w * 2, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
 }
-inline void fill(int x, int y, int w, int h, uint16_t c, bool show = true)
+// All frame-buffer drawing is serialized on drawLock: the screen-pages task (core 0,
+// mirror()) and the touch UI (loop task, core 1, fill/text/button) used to write the
+// PSRAM frame buffer and esp_cache_msync the same lines concurrently; a touch redraw
+// colliding with a mirror could leave the panel blank until reboot (seen 3.6.28).
+inline void fillLocked(int x, int y, int w, int h, uint16_t c, bool show = true)
 {
   if (!fb) return;
   for (int j = y < 0 ? 0 : y; j < y + h && j < H; ++j) {
@@ -95,6 +101,11 @@ inline void fill(int x, int y, int w, int h, uint16_t c, bool show = true)
     for (int i = x < 0 ? 0 : x; i < x + w && i < W; ++i) r[i] = c;
   }
   if (show) flush(x, y, w, h);
+}
+inline void fill(int x, int y, int w, int h, uint16_t c, bool show = true)
+{
+  std::lock_guard<std::recursive_mutex> lk(drawLock());
+  fillLocked(x, y, w, h, c, show);
 }
 inline void frameAround()                                  // the dark plate around the OLED picture
 {
@@ -189,6 +200,7 @@ inline int textH(const uint8_t * font, int scale = 1) { pad().setFont(font); ret
 inline int text(int x, int y, const char * t, const uint8_t * font, uint16_t fg, uint16_t bg, int scale = 1, int maxW = 4000)
 {
   if (!fb || !t) return 0;
+  std::lock_guard<std::recursive_mutex> lk(drawLock());
   TextPad & p = pad();
   p.setFont(font);
   const int asc = p.getAscent(), hgt = asc - p.getDescent();
@@ -208,8 +220,9 @@ inline int text(int x, int y, const char * t, const uint8_t * font, uint16_t fg,
     for (int yy = 0; yy < hgt && yy < 64; ++yy)
       for (int xx = 0; xx < w && drawn + xx * scale < maxW; ++xx) {
         bool on = (b[(yy >> 3) * 128 + xx] >> (yy & 7)) & 1;
-        fill(x + drawn + xx * scale, y + yy * scale, scale, scale, on ? fg : bg, false);
+        fillLocked(x + drawn + xx * scale, y + yy * scale, scale, scale, on ? fg : bg, false);
       }
+    if (w <= 0) break;   // a glyph with no width must not spin here forever (blank screen, loop hung)
     drawn += w * scale;
   }
   flush(x, y, drawn < maxW ? drawn : maxW, hgt * scale);
@@ -221,10 +234,11 @@ inline bool inBtn(const Btn & b, int px, int py) { return px >= b.x && px < b.x 
 // a rounded-ish button with its label in the middle
 inline void button(const Btn & b, const char * label, const uint8_t * font, uint16_t face, uint16_t ink, uint16_t edge)
 {
-  fill(b.x, b.y, b.w, b.h, edge, false);
-  fill(b.x + 2, b.y + 2, b.w - 4, b.h - 4, face, false);
-  fill(b.x, b.y, 2, 2, BG, false); fill(b.x + b.w - 2, b.y, 2, 2, BG, false);
-  fill(b.x, b.y + b.h - 2, 2, 2, BG, false); fill(b.x + b.w - 2, b.y + b.h - 2, 2, 2, BG, false);
+  std::lock_guard<std::recursive_mutex> lk(drawLock());
+  fillLocked(b.x, b.y, b.w, b.h, edge, false);
+  fillLocked(b.x + 2, b.y + 2, b.w - 4, b.h - 4, face, false);
+  fillLocked(b.x, b.y, 2, 2, BG, false); fillLocked(b.x + b.w - 2, b.y, 2, 2, BG, false);
+  fillLocked(b.x, b.y + b.h - 2, 2, 2, BG, false); fillLocked(b.x + b.w - 2, b.y + b.h - 2, 2, 2, BG, false);
   flush(b.x, b.y, b.w, b.h);
   int tw = textW(label, font), th = textH(font);
   text(b.x + (b.w - tw) / 2, b.y + (b.h - th) / 2, label, font, ink, face, 1, b.w - 8);
@@ -252,6 +266,9 @@ inline bool touchBegin()
     if (gtRead(0x8140, id, 4) && id[0] >= '0' && id[0] <= '9') {
       calLoad();
       if (gtRead(0x8048, r, 4)) { int w = r[0] | r[1] << 8, h = r[2] | r[3] << 8; if (w >= 100 && h >= 100 && w <= 4096 && h <= 4096) { gtW = w; gtH = h; } }
+      esp_rom_printf("[p4lcd %lu ms] GT911 at 0x%02x, raw range %dx%d, cal %s swap %d x %d..%d y %d..%d\n",
+                     (unsigned long)millis(), gtAddr, gtW, gtH, cal.ok ? "saved" : "none (default map)",
+                     (int)cal.swap, cal.x0, cal.x1, cal.y0, cal.y1);
       return true;
     }
   }
@@ -270,8 +287,8 @@ inline bool touchPanel(int & px, int & py)
   if (b[0] & 0x80) {
     int n = b[0] & 0x0F;
     { I2CGuard g; Wire.beginTransmission(gtAddr); Wire.write(0x81); Wire.write(0x4E); Wire.write(0); Wire.endTransmission(); }
-    down = n > 0;
-    if (down) mapRaw(b[2] | b[3] << 8, b[4] | b[5] << 8, lx, ly);
+    down = n > 0; gtN = n;
+    if (down) { gtRawX = b[2] | b[3] << 8; gtRawY = b[4] | b[5] << 8; mapRaw(gtRawX, gtRawY, lx, ly); }
   }
   px = lx; py = ly;
   return down;

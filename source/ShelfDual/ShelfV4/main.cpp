@@ -800,7 +800,7 @@ class ShelfHandler : public AsyncWebHandler {
   bool canHandle(AsyncWebServerRequest* r) const override {
     const String& u = r->url();
     return u.startsWith("/api/") || u.startsWith("/shared/") || u.startsWith("/play/") || u.startsWith("/data-files/") ||
-           u == "/" || u == "/index.html" || u == "/update" || u == "/smb"
+           u == "/" || u == "/index.html" || u == "/update" || u == "/smb" || u == "/upload-folder" || u == "/log" || u == "/speaker"
 #if defined(SHELF_MMC)
            || u.startsWith("/bigfiles-dl/")
 #endif
@@ -958,8 +958,8 @@ static void handleButton() {
 }
 
 // ------------------------------------------------------------ remote admin (900MHz Coms)
-void screenWake() { lastActivity = millis(); if (!screenOn) { screenOn = true; oledPower(0); } }
-void screenSleep() { if (screenOn) { screenOn = false; oledPower(1); } }
+void screenWake() { lastActivity = millis(); if (!screenOn) { esp_rom_printf("[shelf %lu ms] screenWake: backlight on\n", (unsigned long)millis()); Serial.printf("[shelf] screenWake: backlight on\n"); screenOn = true; oledPower(0); } }
+void screenSleep() { if (screenOn) { esp_rom_printf("[shelf %lu ms] screenSleep: backlight OFF\n", (unsigned long)millis()); Serial.printf("[shelf] screenSleep: backlight OFF\n"); screenOn = false; oledPower(1); } }
 bool screenIsOn() { return screenOn; }
 int batteryPercentNow() { return batteryPercent(); }
 static uint32_t rebootLaterAt = 0;

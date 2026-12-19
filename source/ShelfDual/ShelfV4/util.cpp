@@ -450,8 +450,12 @@ struct StreamGuard {
 static bool lowMem() { return ESP.getPsramSize() == 0; }
 
 void sendFileRanged(AsyncWebServerRequest* r, const String& p, bool download, bool immutable) {
-  File f = store->open(p, FILE_READ);
-  if (!f || f.isDirectory()) { if (f) f.close(); r->send(404, "text/plain", "Not found"); return; }
+  File f;
+  { FsGuard g; f = store->open(p, FILE_READ); }
+  if (!f || f.isDirectory()) { if (f) f.close();
+    Serial.printf("[shelf] play/stream 404: %s\n", p.c_str());
+    esp_rom_printf("[shelf %lu ms] play/stream 404: %s\n", (unsigned long)millis(), p.c_str());
+    r->send(404, "text/plain", "Not found"); return; }
   size_t size = f.size();
   size_t start = 0, end = size ? size - 1 : 0;
   bool ranged = false;
@@ -477,7 +481,7 @@ void sendFileRanged(AsyncWebServerRequest* r, const String& p, bool download, bo
   size_t len = size ? end - start + 1 : 0;
   std::shared_ptr<StreamGuard> guard;
   bool small = lowMem();
-  if (small && len > 256 * 1024) {
+  if (len > 256 * 1024) {   // counted on every board: background scans wait while music streams
     const size_t MAX_STREAMS = 2;
     while (streams.size() >= MAX_STREAMS) {             // the oldest stream gives way
       StreamGuard* old = streams.front();
@@ -496,14 +500,19 @@ void sendFileRanged(AsyncWebServerRequest* r, const String& p, bool download, bo
         size_t cap = ESP.getMaxAllocHeap() < 20 * 1024 ? 1436 : 2872;
         if (want > cap) want = cap;
       }
-      if (fh.position() != base + index) fh.seek(base + index);
-      int got = fh.read(buf, want);
+      int got;
+      { FsGuard g;   // SD/FatFS is not safe against the background scans/uploads without this
+        if (fh.position() != base + index) fh.seek(base + index);
+        got = fh.read(buf, want); }
+      if (got <= 0) Serial.printf("[shelf] play/stream short read at %u of %u\n", (unsigned)index, (unsigned)len);
       return got > 0 ? (size_t)got : 0;
     });
   res->addHeader("Accept-Ranges", "bytes");
   // a versioned picture (?v=...) never changes under the same link: keep it (no reloading every visit)
   res->addHeader("Cache-Control", immutable ? "public, max-age=31536000, immutable" : "no-cache");
   if (ranged) { res->setCode(206); res->addHeader("Content-Range", String("bytes ") + start + "-" + end + "/" + size); }
+  Serial.printf("[shelf] play/stream %s %s range %u-%u/%u mime %s\n", r->methodToString(), p.c_str(),
+                (unsigned)start, (unsigned)end, (unsigned)size, mimeFor(p));
   if (download) {
     String n = p.substring(p.lastIndexOf('/') + 1); n.replace("\"", "'");
     res->addHeader("Content-Disposition", String("attachment; filename=\"") + n + "\"");
