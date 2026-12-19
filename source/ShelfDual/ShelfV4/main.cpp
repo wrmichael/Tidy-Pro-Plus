@@ -958,7 +958,7 @@ static void handleButton() {
 }
 
 // ------------------------------------------------------------ remote admin (900MHz Coms)
-void screenWake() { lastActivity = millis(); if (!screenOn) { esp_rom_printf("[shelf %lu ms] screenWake: backlight on\n", (unsigned long)millis()); Serial.printf("[shelf] screenWake: backlight on\n"); screenOn = true; oledPower(0); } }
+void screenWake() { lastActivity = millis(); if (!screenOn) { esp_rom_printf("[shelf %lu ms] screenWake: backlight on\n", (unsigned long)millis()); Serial.printf("[shelf] screenWake: backlight on\n"); screenOn = true; oledPower(0); } else oledPower(0); }
 void screenSleep() { if (screenOn) { esp_rom_printf("[shelf %lu ms] screenSleep: backlight OFF\n", (unsigned long)millis()); Serial.printf("[shelf] screenSleep: backlight OFF\n"); screenOn = false; oledPower(1); } }
 bool screenIsOn() { return screenOn; }
 int batteryPercentNow() { return batteryPercent(); }
@@ -1187,7 +1187,7 @@ void loop() {
 #if defined(SHELF_P4)
       && !p4UiListOpen()   // never auto-sleep over the Songs/Radio list
 #endif
-     ) { screenOn = false; oledPower(1); }
+     ) { esp_rom_printf("[shelf %lu ms] auto-sleep: idle %lu ms\n", (unsigned long)millis(), (unsigned long)(now - lastActivity)); screenOn = false; oledPower(1); }
   static uint32_t lastDraw = 0;
   static uint32_t lastBatt = 0;
   if (lastBatt == 0 || now - lastBatt > 10000) { readBattery(); lastBatt = now; }

@@ -408,13 +408,13 @@ bool p4UiTick() {
           esp_rom_printf("[shelf touch %lu ms] act %d (%s) begin\n", (unsigned long)millis(), id, idName(id));
           Serial.printf("[shelf touch] act %d (%s) begin\n", id, idName(id));
           act(id);
-          esp_rom_printf("[shelf touch %lu ms] act %d (%s) done, screenOn %d list %d\n",
-                         (unsigned long)millis(), id, idName(id), (int)screenIsOn(), (int)listOpen);
-          Serial.printf("[shelf touch] act %d (%s) done, screenOn %d list %d\n", id, idName(id), (int)screenIsOn(), (int)listOpen);
           if (id != ID_OFF) {                                    // repaint whole screen after every button:
-            screenWake();                                        // a corrupted/black frame buffer recovers at once
+            screenWake(); p4lcd::backlight(100);                 // never end an act asleep (radio blank, 3.6.31)
             if (radioOpen) drawRadio(); else if (listOpen) drawList(); else drawMain();
           }
+          esp_rom_printf("[shelf touch %lu ms] act %d (%s) done, screenOn %d list %d bl %d\n",
+                         (unsigned long)millis(), id, idName(id), (int)screenIsOn(), (int)listOpen, p4lcd::blPct);
+          Serial.printf("[shelf touch] act %d (%s) done, screenOn %d list %d\n", id, idName(id), (int)screenIsOn(), (int)listOpen);
         }
       }
       fingerOnPage = false; swallow = false;
