@@ -3,6 +3,16 @@
 #include <WiFiUdp.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
+#ifdef TIDYOS_P4
+// The ESP32-P4's Wi-Fi is the board's ESP32-C6, reached over SDIO: ESP-NOW doesn't go through that link.
+// Shelf messages still travel over Wi-Fi; the ESP-NOW side just reports "not available".
+#define esp_now_init(...)              ESP_FAIL
+#define esp_now_deinit(...)            ESP_OK
+#define esp_now_send(...)              ESP_FAIL
+#define esp_now_mod_peer(...)          ESP_OK
+#define esp_now_add_peer(...)          ESP_FAIL
+#define esp_now_register_recv_cb(...)  ESP_OK
+#endif
 #include "net.h"
 #include "screen.h"
 #include <Preferences.h>
@@ -705,7 +715,11 @@ static bool nowStart()
   if (!s_ring) s_ring = (NowPkt *)calloc(8, sizeof(NowPkt));
   if (!s_seen || !s_ring) return false;
   if (esp_now_init() != ESP_OK) return false;
+#if ESP_IDF_VERSION_MAJOR >= 5
+  esp_now_register_recv_cb([](const esp_now_recv_info_t * info, const uint8_t * data, int len) { onNowRecv(info ? info->src_addr : nullptr, data, len); });
+#else
   esp_now_register_recv_cb(onNowRecv);
+#endif
   esp_now_peer_info_t peer = {};
   memcpy(peer.peer_addr, BCAST, 6);
   peer.channel = 0;

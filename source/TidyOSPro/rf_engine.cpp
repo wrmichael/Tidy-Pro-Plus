@@ -3,7 +3,7 @@
 #include "config.h"
 #include "rf_engine.h"
 #include <esp_timer.h>
-#ifdef TIDYOS_V4
+#if defined(TIDYOS_V4) && !defined(TIDYOS_NO_RADIO)
 #include <SPI.h>
 #include <RadioLib.h>
 #include <Preferences.h>
@@ -746,4 +746,5 @@ int testOutMin() { return 0; }
 int testOutMax() { return 0; }
 }
 bool gnssPresent() { return false; }
+bool gnssAlreadyFound() { return false; }
 #endif

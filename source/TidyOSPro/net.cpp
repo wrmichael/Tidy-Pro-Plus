@@ -4,6 +4,9 @@
 #include "lwip/dns.h"
 #include <sys/time.h>
 #include <WiFi.h>
+#ifdef TIDYOS_XIAO
+#include "esp_bt.h"
+#endif
 #include <time.h>
 #include "net.h"
 #include "core.h"
@@ -105,6 +108,17 @@ std::string netJoinProblem()
   return std::string(s_gaveUp ? "Gave up: " : "") + reasonText(s_failReason);
 }    // messages were paused to join from the hotspot: back on once settled
 
+// Wi-Fi power saving, set only through here. With Bluetooth running too (the XIAO's keyboard + mouse) the two
+// share one radio and the chip insists on "modem sleep": switching it off there calls abort(), which restarted the
+// XIAO over and over at start-up. So it stays on (the lightest kind) while Bluetooth is up, and off otherwise.
+void netSetSleep(bool nap)
+{
+#ifdef TIDYOS_XIAO
+  if (esp_bt_controller_get_status() != ESP_BT_CONTROLLER_STATUS_IDLE) nap = true;
+#endif
+  WiFi.setSleep(nap ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE);
+}
+
 void netBegin()
 {
   netsLoad();
@@ -114,7 +128,7 @@ void netBegin()
   static std::string host = boardHost();      // unique, so several TidyOS boards can share a Wi-Fi
   WiFi.setHostname(host.c_str());
 #ifdef TIDYOS_HTML5
-  WiFi.setSleep(false);       // power saving makes the hotspot drop joins (and the browser view laggy)
+  netSetSleep(false);         // power saving makes the hotspot drop joins (and the browser view laggy)
 #endif
   WiFi.onEvent([](arduino_event_id_t e, arduino_event_info_t info) {
     static int lastR = -1;
@@ -123,8 +137,9 @@ void netBegin()
       int r = info.wifi_sta_disconnected.reason;
       s_failReason = r;
       if (r != lastR || millis() - lastAt > 10000) {          // (it retries every few seconds: don't flood the log)
-        Serial.printf("[TidyOS] Wi-Fi \"%.32s\": not joined - reason %d (%s), free RAM %uK\n",
-                      (const char *)info.wifi_sta_disconnected.ssid, r, reasonText(r), (unsigned)(ESP.getFreeHeap() / 1024));
+        Serial.printf("[TidyOS] Wi-Fi \"%.32s\": not joined - reason %d (%s), signal %d dBm, chip RAM %uK\n",
+                      (const char *)info.wifi_sta_disconnected.ssid, r, reasonText(r),
+                      (int)info.wifi_sta_disconnected.rssi, (unsigned)(ramInternal() / 1024));
         lastR = r; lastAt = millis();
       }
     } else if (e == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
@@ -152,18 +167,32 @@ void netConnect(const char * ssid, const char * pass)
   netsRemember(ssid, pass);
   s_tryIdx = 0; s_tryAt = millis();
   s_failReason = 0; s_gaveUp = false; s_joinAt = 0;
+  if (screenApOn()) {
+    // (noted before anything that takes time: the hotspot's "someone is on it, stop looking for Wi-Fi" rule runs
+    // once a second in another task, and up to 3.6.23 it cancelled the join a second after Connect was clicked)
+    uint32_t t = millis(); s_joinAt = t ? t : 1;
+    screenStaResume();
+  }
   if (screenApOn() && WiFi.status() != WL_CONNECTED) {
     bool was = ramFreeForJoin();
     if (was || (msgPaused() && msgWanted())) s_resumeMsgs = true;   // (opening Settings may have paused them already)
-    s_joinAt = millis();
   }
+  Serial.printf("[TidyOS] joining \"%s\" (hotspot %s): leaving the old network\n", ssid, screenApOn() ? "up" : "off");
   WiFi.setAutoReconnect(true);
   WiFi.disconnect();
   delay(50);
+  Serial.println("[TidyOS] joining: starting");
   WiFi.begin(ssid, pass);
+  Serial.println("[TidyOS] joining: started (it says when it's in)");
 }
 
+bool netJoining() { return s_joinAt != 0; }
 bool netConnected() { return WiFi.status() == WL_CONNECTED; }
+// the home network's name, noted once when it joins: asking the Wi-Fi chip every second from other tasks
+// (the P4 asks its C6 over a link that isn't safe from two tasks at once) crashed the P4
+static char s_curSsid[33] = "";
+const char * netSsid() { return s_curSsid; }
+
 bool netReachable() { return WiFi.status() == WL_CONNECTED || screenApOn(); }
 
 std::string netStatus()
@@ -173,7 +202,7 @@ std::string netStatus()
   if (!gSet.ssid.length())
     return "Wi-Fi not set up";
   if (WiFi.status() == WL_CONNECTED) {
-    String s = WiFi.SSID() + "  " + WiFi.localIP().toString();
+    String s = String(s_curSsid[0] ? s_curSsid : gSet.ssid.c_str()) + "  " + WiFi.localIP().toString();
     return s.c_str();
   }
   const char * trying = s_nets.empty() ? gSet.ssid.c_str() : s_nets[s_tryIdx % s_nets.size()].ssid.c_str();
@@ -218,6 +247,8 @@ int netScanResults(std::vector<std::string> & out)
   out.clear();
   for (int i = 0; i < n; ++i) {
     String s = WiFi.SSID(i);
+    if (i < 8) Serial.printf("[TidyOS]   \"%.32s\" %d dBm, channel %d%s\n", s.c_str(), (int)WiFi.RSSI(i), (int)WiFi.channel(i),
+                             WiFi.RSSI(i) < -80 ? " - very weak (is the Wi-Fi antenna on?)" : "");
     if (!s.length()) continue;
     bool dup = false;
     for (auto & e : out) if (e == s.c_str()) dup = true;
@@ -270,7 +301,7 @@ void netTick()
   static uint32_t retryAt = 0;
   static int retries = 0;
   if (now) { s_tryAt = millis(); s_joinAt = 0; retries = 0; }
-  else if (s_nets.size() <= 1 && gSet.ssid.length() && !gSet.hotspot && !s_gaveUp && s_failReason && !screenStaPaused() &&
+  else if (!s_joinAt && s_nets.size() <= 1 && gSet.ssid.length() && !gSet.hotspot && !s_gaveUp && s_failReason && !screenStaPaused() &&
            millis() - retryAt > (screenApOn() && WiFi.softAPgetStationNum() > 0 ? 120000u : (uint32_t)std::min(60000, 10000 << std::min(retries, 3)))) {
     // The Wi-Fi library gives up for good on some refusals (202 "wrong password" among them) - and routers
     // refuse the first tries after a power-up now and then (3.0.1 log: 203, 202, then never again).
@@ -290,7 +321,7 @@ void netTick()
     WiFi.disconnect(false);
     Serial.printf("[TidyOS] Wi-Fi \"%s\": gave up after 45 s (%s) - the hotspot stays on\n", gSet.ssid.c_str(), reasonText(s_failReason));
   }
-  else if (s_nets.size() > 1 && !gSet.hotspot && !screenStaPaused() && millis() - s_tryAt > 20000) {
+  else if (!s_joinAt && s_nets.size() > 1 && !gSet.hotspot && !screenStaPaused() && millis() - s_tryAt > 20000) {
     s_tryIdx = (s_tryIdx + 1) % s_nets.size();
     s_tryAt = millis();
     Serial.printf("[TidyOS] trying saved Wi-Fi \"%s\"\n", s_nets[s_tryIdx].ssid.c_str());
@@ -301,6 +332,7 @@ void netTick()
   if (now && !was) {
     // joined: this network goes first next time
     String cur = WiFi.SSID();
+    strlcpy(s_curSsid, cur.length() ? cur.c_str() : gSet.ssid.c_str(), sizeof(s_curSsid));
     if (cur.length() && cur != gSet.ssid) {
       for (auto & e : s_nets) if (e.ssid == cur) {
         SavedNet c = e;                          // (a copy: netsRemember reorders the list)
@@ -314,6 +346,7 @@ void netTick()
   else if (now && !netClockSet() && millis() - lastTry > 30000) { netFixDns(); netApplyClock(); lastTry = millis(); }
   // on the hotspot (at work, in the car) with Wi-Fi set up before: Messages and the Coms mesh start anyway
   if (!now && screenApOn() && gSet.ssid.length() && msgWanted() && !msgStarted()) msgBegin();
+  if (!now && was) s_curSsid[0] = 0;
   was = now;
 }
 

@@ -19,7 +19,9 @@
 #include <SD.h>
 #include <SD_MMC.h>
 #include "driver/gpio.h"
+#if !defined(TIDYOS_P4)
 #include "esp_bt.h"
+#endif
 #include "esp_freertos_hooks.h"
 #include "core.h"
 #include "stream.h"
@@ -29,6 +31,9 @@
 #include "spell.h"
 #include "shelfmsg.h"
 #include "fileserver.h"
+#ifdef TIDYOS_P4
+#include "p4_board.h"
+#endif
 
 using namespace fabgl;
 
@@ -67,17 +72,24 @@ void settingsLoad()
   gSet.sdOn      = s_prefs.getBool("sdon", false);
   gSet.meshOn    = s_prefs.getBool("mesh", false);
   gSet.mesh900   = s_prefs.getBool("m900", true);
-  gSet.ledOn     = s_prefs.getBool("led", false);
+  gSet.ledOn     = s_prefs.getBool("led", true);
   gSet.newsOn    = s_prefs.getBool("newson", true);
   gSet.cpuGraph  = s_prefs.getBool("cpugraph", true);
+  gSet.eco       = s_prefs.getBool("eco", false);
   gSet.tidyPanel = s_prefs.getBool("tidypanel", false);
   gSet.shotFlash = s_prefs.getBool("shotflash", false);
   gSet.shelfOn   = s_prefs.getBool("shelf", false);
   gSet.gpsOn     = s_prefs.getBool("gps", true);
   gSet.oledSleep = s_prefs.getBool("oledslp", true);
   gSet.oledOn    = s_prefs.getBool("oledon", true);
+  gSet.btOn      = s_prefs.getBool("bton", true);
 #ifdef TIDYOS_VGA_OUT
   gSet.vgaOn     = s_prefs.getBool("vga", true);
+#endif
+#ifdef TIDYOS_XIAO
+  gSet.oledPins  = s_prefs.getInt("opins", 0);        // (TidyBoot reads this too)
+  if (gSet.oledPins < 0 || gSet.oledPins > 2) gSet.oledPins = 0;
+  if (gSet.oledOn && gSet.oledPins) gSet.vgaOn = false;
 #endif
   gSet.tidyBands = s_prefs.getBool("tbands", false);
   gSet.tidyFreeze = s_prefs.getBool("tfreeze", false);
@@ -94,7 +106,13 @@ void settingsLoad()
 
 void settingsReset()                // every setting back to how it came (PRG held 12 s)
 {
+#ifdef TIDYOS_XIAO
+  int pins = gSet.oledPins; bool on = gSet.oledOn, vga = gSet.vgaOn;     // what's wired to the board hasn't changed:
+  s_prefs.clear();                                                       // VGA must not come on with an inline OLED fitted
+  s_prefs.putInt("opins", pins); s_prefs.putBool("oledon", on); s_prefs.putBool("vga", vga);
+#else
   s_prefs.clear();
+#endif
 }
 
 void settingsSave()
@@ -115,14 +133,19 @@ void settingsSave()
   s_prefs.putBool("led", gSet.ledOn);
   s_prefs.putBool("newson", gSet.newsOn);
   s_prefs.putBool("cpugraph", gSet.cpuGraph);
+  s_prefs.putBool("eco", gSet.eco);
   s_prefs.putBool("tidypanel", gSet.tidyPanel);
   s_prefs.putBool("shotflash", gSet.shotFlash);
   s_prefs.putBool("shelf", gSet.shelfOn);
   s_prefs.putBool("gps", gSet.gpsOn);
   s_prefs.putBool("oledslp", gSet.oledSleep);
   s_prefs.putBool("oledon", gSet.oledOn);
+  s_prefs.putBool("bton", gSet.btOn);
 #ifdef TIDYOS_VGA_OUT
   s_prefs.putBool("vga", gSet.vgaOn);
+#endif
+#ifdef TIDYOS_XIAO
+  s_prefs.putInt("opins", gSet.oledPins);
 #endif
   s_prefs.putBool("tbands", gSet.tidyBands);
   s_prefs.putBool("tfreeze", gSet.tidyFreeze);
@@ -236,6 +259,31 @@ static void moveOldFlash()
   p.end();
 }
 #endif
+#include "seed_files.h"
+// The first time the board's storage is there: a few songs for Music and a picture for Pictures (made by
+// tools/mkseed.py from tools/seed/, the same ones TidyOS gets). Once only, remembered in the settings -
+// delete them and they stay gone.
+static void seedFlashFiles()
+{
+  Preferences p;
+  p.begin("tidyos", false);
+  if (p.getUChar("seeded", 0) >= 1) { p.end(); return; }
+  int made = 0;
+  for (const SeedFile & f : SEED_FILES) {
+    std::string path = flashFolder(f.folder) + "/" + f.name;
+    if (fileSize(path.c_str()) >= 0) continue;                    // already there (yours wins)
+    if ((int64_t)(FFat.totalBytes() - FFat.usedBytes()) < (int64_t)f.size + 64 * 1024) break;   // keep room for your own files
+    FILE * o = fopen(path.c_str(), "wb");
+    if (!o) continue;
+    bool ok = fwrite(f.data, 1, f.size, o) == f.size;
+    ok = (fclose(o) == 0) && ok;
+    if (ok) ++made; else remove(path.c_str());
+  }
+  p.putUChar("seeded", 1);
+  p.end();
+  if (made) Serial.printf("[TidyOS] first start: put %d songs and pictures in the board's storage\n", made);
+}
+
 bool mountInternal()
 {
 #ifdef TIDYOS_V4
@@ -250,6 +298,7 @@ bool mountInternal()
     mkdir(FLASH_HOME "/Music", 0777);       // ready for songs dropped on the desktop (the Music app looks here
     mkdir(FLASH_HOME "/Pictures", 0777);    // when there's no SD card) and photos
     moveOldFlash();
+    seedFlashFiles();
     Serial.printf("[TidyOS] board storage: %u KB free of %u KB (%s)\n", (unsigned)((FFat.totalBytes() - FFat.usedBytes()) / 1024), (unsigned)(FFat.totalBytes() / 1024),
                   esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_1, "shelf") ? "shared with The Shelf" : "TidyOS Pro only");
     return true;
@@ -342,6 +391,7 @@ std::string fmtMoney(double v)
 struct V8  : public VGA8Controller  { void lut() { updateRGB2PaletteLUT(); } };
 struct V2  : public VGA2Controller  { void lut() { updateRGB2PaletteLUT(); } };
 struct V4  : public VGA4Controller  { void lut() { updateRGB2PaletteLUT(); } };
+struct V16 : public VGA16Controller { void lut() { updateRGB2PaletteLUT(); } };
 
 RGB888 themePal(int i);
 static const RGB888 PAL[16] = {
@@ -354,6 +404,7 @@ static const RGB888 PAL[16] = {
 void themeSetup(BitmappedDisplayController * dc, int colors)
 {
   gColors = colors;
+  if (colors == 16) { auto c = (V16*)dc; for (int i = 0; i < 16; ++i) c->setPaletteItem(i, PAL[i]); c->lut(); }
   if (colors == 8)  { auto c = (V8*)dc;  for (int i = 0; i < 8; ++i)  c->setPaletteItem(i, PAL[i]); c->lut(); }
   if (colors == 4)  { auto c = (V4*)dc;  for (int i = 0; i < 4; ++i)  c->setPaletteItem(i, PAL[i]); c->lut(); }
   if (colors == 2)  { auto c = (V2*)dc;  for (int i = 0; i < 2; ++i)  c->setPaletteItem(i, PAL[i]); c->lut(); }
@@ -446,6 +497,53 @@ static void cpuSample()                         // once a second
   s_cpuHist[CPU_HIST - 1] = (uint8_t)imax(0, imin(100, (int)(sum / 2 + 0.5f)));
 }
 
+// ---- power saving (from TidyOS 3.5.18) -------------------------------------------------------------
+// After 2 quiet minutes (no key, click, touch or mouse move, and the CPU not busy) the board rests: the CPU
+// drops from 240 to 80 MHz, and the Wi-Fi radio naps between the router's beacons when nothing needs it awake
+// (not with the hotspot or the mesh, which must listen all the time). Any input wakes it at once. Everything
+// is switched from one place, the screen task, so nothing races. (Not on the P4: its screen needs the speed.
+// Not on the XIAO while its VGA output is on, for the same reason.)
+#if defined(TIDYOS_HTML5) && !defined(TIDYOS_P4)
+bool comsUp();
+static volatile uint32_t s_ecoTouch = 0;      // millis() of the last input
+static bool s_eco = false, s_ecoNap = false;
+void ecoTouch() { s_ecoTouch = millis(); }
+bool ecoActive() { return s_eco; }
+bool ecoWifiNaps() { return s_ecoNap; }
+static void ecoSet(bool on)
+{
+  if (on == s_eco) return;
+  s_eco = on;
+  setCpuFrequencyMhz(on ? 80 : 240);
+  bool nap = on && WiFi.status() == WL_CONNECTED && !screenApOn() && !comsUp();
+  if (nap != s_ecoNap) { s_ecoNap = nap; netSetSleep(nap); }
+  Serial.printf("[TidyOS] power saving: %s\n", on ? (nap ? "resting (CPU 80 MHz, Wi-Fi naps)" : "resting (CPU 80 MHz)") : "awake (CPU 240 MHz)");
+}
+void ecoPoll()
+{
+  static uint32_t last = 0, busyAt = 0;
+  uint32_t now = millis();
+  if (now - last < 250) return;
+  last = now;
+  int load = s_cpuHist[CPU_HIST - 1];                      // (0 when the CPU graph is off: input alone decides)
+  if (!s_eco && load > 30) busyAt = now;                   // a game running, a picture opening: not quiet
+  if (s_eco && load > 75) busyAt = now;                    // work turned up while resting: back to full speed
+  bool allowed = gSet.eco;
+#ifdef TIDYOS_XIAO
+  if (gSet.vgaOn) allowed = false;
+#endif
+  bool quiet = allowed && now - s_ecoTouch > 120000 && now - busyAt > (s_eco ? 0u : 15000u) && now > 180000;
+  if (s_eco && (now - s_ecoTouch < 1000 || !allowed || now - busyAt < 500)) ecoSet(false);
+  else if (!s_eco && quiet) ecoSet(true);
+  else if (s_eco && s_ecoNap && (screenApOn() || comsUp())) { s_ecoNap = false; netSetSleep(false); }   // the hotspot or mesh came up
+}
+#else
+void ecoTouch() {}
+void ecoPoll() {}
+bool ecoActive() { return false; }
+bool ecoWifiNaps() { return false; }
+#endif
+
 static int s_clockX = 0;                  // where the bar's clock starts (it moves with the seconds)
 static Rect s_optBtn;             // the Optimize button (before the RAM text)
 static int s_ramEnd = 0;          // where the RAM text ends
@@ -497,7 +595,7 @@ bool ramFreeForJoin()
   bool msgs = msgPause();
   fileServerPause();
   vTaskDelay(pdMS_TO_TICKS(300));
-  Serial.printf("[TidyOS] joining Wi-Fi: freed %dK first, RAM %uK\n", ((int)ramFree() - (int)before) / 1024, (unsigned)(ramFree() / 1024));
+  Serial.printf("[TidyOS] joining Wi-Fi: freed %dK first, RAM %uK, chip RAM %uK\n", ((int)ramFree() - (int)before) / 1024, (unsigned)(ramFree() / 1024), (unsigned)(ramInternal() / 1024));
   return msgs;
 }
 static void taskbarRepaint() { if (s_deskCtl) s_deskCtl->repaint(Rect(0, SCREEN_H - 20, SCREEN_W - 1, SCREEN_H - 1)); }
@@ -621,6 +719,26 @@ static const char * const ART_MUSIC[16] = {
   "................", "......#######...", "......#aaaaa#...", "......#######...", "......#.....#...", "......#.....#...",
   "......#.....#...", "......#.....#...", "....###...###...", "...####..####...", "...####..####...", "....##....##....",
   "................", "................", "................", "................" };
+
+#ifdef TIDYOS_P4
+static const char * const ART_SPEAKER[16] = {
+  "................", "......#.........", ".....##...a.....", "....#w#....a....", "####ww#..a..a...", "#ggwww#...a.a...",
+  "#ggwww#...a..a..", "#ggwww#...a..a..", "#ggwww#...a.a...", "####ww#..a..a...", "....#w#....a....", ".....##...a.....",
+  "......#.........", "................", "................", "................" };
+void openSpeaker();     // apps.cpp: the ESP32-P4 board's speaker and its built-in songs
+static const char * const ART_TOUCH[16] = {
+  "................", ".......#........", ".....#####......", "....#.....#.....", "...#...#...#....", "...#..###..#....",
+  "..####.#.####...", "...#..###..#....", "...#...#...#....", "....#.....#.....", ".....#####......", ".......#........",
+  "................", "................", "................", "................" };
+static void openTouchSetup() { p4TouchCalibrate(); }
+#endif
+#ifndef TIDYOS_V3
+void openBuilder();     // apps.cpp (builder_app.h): make your own apps, the Visual Basic way
+static const char * const ART_BUILDER[16] = {
+  "................", ".##############.", ".#aaaaaaaaaa#a#.", ".##############.", ".#wwwwwwwwwwww#.", ".#w########www#.",
+  ".#w#wwwwww#www#.", ".#w########www#.", ".#wwwwwwwwwwww#.", ".#ww#######www#.", ".#ww#ggggg#www#.", ".#ww#######www#.",
+  ".#wwwwwwwwwwww#.", ".##############.", "................", "................" };
+#endif
 
 static const char * const ART_SHOT[16] = {
   "................",
@@ -786,7 +904,7 @@ static int appNeedKB(const char * label)
 {
   static const struct { const char * n; int kb; } T_[] = {
     { "Task Manager", 18 }, { "Files", 14 }, { "Neat", 22 }, { "Tidy", 20 }, { "Doodle", 18 }, { "Browser", 30 },
-    { "Rugged", 18 }, { "Pictures", 24 }, { "Music", 14 }, { "Nic Sweep", 12 }, { "Screenshot", 6 }, { "Clock", 10 }, { "Latch", 24 }, { "HTML Games", 8 }, { "HTML Programs", 8 }, { "Git-Store", 12 }, { "Settings", 16 }, { "Messages", 16 }, { "Ping", 14 }, { "Games", 6 }, { "Steady", 14 }, { "RF Sweep", 16 }, { "Meter Traffic", 14 }, { "Site Survey", 16 }, { "RF Exposure", 10 }, { "Band Watch", 22 }, { "Test Signal", 8 }, { "GPS", 10 }, { "Clone", 10 }, { "Wi-Fi Scan", 10 }, { "The Shelf", 1 },
+    { "Rugged", 18 }, { "Pictures", 24 }, { "Music", 14 }, { "Nic Sweep", 12 }, { "Screenshot", 6 }, { "Clock", 10 }, { "Latch", 24 }, { "HTML Games", 8 }, { "HTML Programs", 8 }, { "Git-Store", 12 }, { "Settings", 16 }, { "Messages", 16 }, { "Ping", 14 }, { "Games", 6 }, { "Steady", 14 }, { "RF Sweep", 16 }, { "Meter Traffic", 14 }, { "Site Survey", 16 }, { "RF Exposure", 10 }, { "Band Watch", 22 }, { "Test Signal", 8 }, { "GPS", 10 }, { "Clone", 10 }, { "Wi-Fi Scan", 10 }, { "The Shelf", 1 }, { "Speaker", 6 }, { "Touch Setup", 2 }, { "Builder", 40 },
   };
   for (auto & e : T_) if (!strcmp(e.n, label)) return e.kb;
   return 10;
@@ -806,6 +924,7 @@ static bool appIsOpen(const char * label)
 #define TIDY_ALL_APPS 0
 #endif
 static const DeskIcon ALL_ICONS[] = {
+#ifndef TIDYOS_NO_RADIO          // (the ESP32-P4 board has no 900 MHz radio or GPS header)
   { "RF Sweep",   ART_RFSWEEP, nullptr, openRfSweep, 0 },
   { "Meter Traffic", ART_AMI,  nullptr, openMeterTraffic, 1 },
   { "Site Survey", ART_SURVEY, nullptr, openSiteSurvey, 2 },
@@ -813,6 +932,14 @@ static const DeskIcon ALL_ICONS[] = {
   { "Band Watch", ART_BAND,  nullptr, openBandWatch, 32 },
   { "Test Signal", ART_TSIG, nullptr, openTestSignal, 33 },
   { "GPS",        ART_GPS,   nullptr, openGps, 4 },
+#endif
+#ifdef TIDYOS_P4
+  { "Speaker",    ART_SPEAKER, nullptr, openSpeaker, 34 },
+  { "Touch Setup", ART_TOUCH, nullptr, openTouchSetup, 35 },
+#endif
+#ifndef TIDYOS_V3
+  { "Builder",    ART_BUILDER, nullptr, openBuilder, 36 },
+#endif
   { "Clone",      ART_CLONE, nullptr, openClone, 5 },
   { "Wi-Fi Scan", nullptr,   "WiFi",  openWifiScan, 6 },
   { "Nic Sweep",  ART_NIC,   nullptr, openScan, 7 },
@@ -857,6 +984,42 @@ static const DeskIcon ALL_ICONS[] = {
 // apps2 holds bits 32-63 (Band Watch is 32); a flasher from before it leaves apps2 as it is, so they show.
 struct TidyAppList { char magic[16]; uint32_t apps; uint32_t set; uint32_t apps2; };
 extern "C" __attribute__((used)) const volatile TidyAppList TIDY_APP_LIST = { "TIDYPLUS-APPS-1", 0xFFFFFFFFu, 0, 0xFFFFFFFFu };
+
+// Start-up switch defaults from the web flasher ("Start-up switches" section). The flasher finds this by its name,
+// writes the ticked switches in and a new "stamp" (then fixes the image's checksum and hash). They're applied once
+// per stamp, so switches changed on the board afterwards stay changed until the next install that sets them.
+// bits: 0 SD card, 1 mesh, 2 status light, 3 Shelf messages, 4 GPS search, 5 OLED screen, 6 power saving, 7 VGA
+// (XIAO), 8-9 how the XIAO's OLED is connected (Settings::oledPins), 10 Bluetooth (XIAO); "mask" says which bits the
+// flasher set. colors: 0 auto, 2 B&W, 4, 8, or -1 = leave it.
+struct TidySwitches { char magic[16]; uint32_t stamp; uint32_t bits; uint32_t mask; int32_t colors; };
+extern "C" __attribute__((used)) const volatile TidySwitches TIDY_SWITCHES = { "TIDYPLUS-SWCH-1", 0, 0, 0, -1 };
+
+static void applyFlasherSwitches()
+{
+  uint32_t stamp = TIDY_SWITCHES.stamp;
+  if (!stamp) return;                              // installed without the switch section: leave the board's own
+  Preferences p;
+  if (!p.begin("tidyplus", false)) return;
+  if (p.getUInt("swstamp", 0) != stamp) {
+    uint32_t b = TIDY_SWITCHES.bits, m = TIDY_SWITCHES.mask;
+    auto pick = [&](int bit, bool & v) { if (m & (1u << bit)) v = (b >> bit) & 1; };
+    pick(0, gSet.sdOn); pick(1, gSet.meshOn); pick(2, gSet.ledOn); pick(3, gSet.shelfOn);
+    pick(4, gSet.gpsOn); pick(5, gSet.oledOn); pick(6, gSet.eco);
+#ifdef TIDYOS_VGA_OUT
+    pick(7, gSet.vgaOn); pick(10, gSet.btOn);
+#endif
+#ifdef TIDYOS_XIAO
+    if ((m >> 8) & 3) { gSet.oledPins = (b >> 8) & 3; if (gSet.oledPins > 2) gSet.oledPins = 0; }
+    if (gSet.oledOn && gSet.oledPins) gSet.vgaOn = false;     // (they share D2 + D3)
+#endif
+    int c = TIDY_SWITCHES.colors;
+    if (c == 0 || c == 2 || c == 4 || c == 8) gSet.colors = c;
+    settingsSave();
+    p.putUInt("swstamp", stamp);
+    Serial.printf("[TidyOS] start-up switches set by the web flasher (%08x)\n", (unsigned)b);
+  }
+  p.end();
+}
 
 static DeskIcon ICONS[sizeof(ALL_ICONS) / sizeof(ALL_ICONS[0])];
 static int NICONS = 0;
@@ -1007,6 +1170,14 @@ public:
         }
         break;
       case UIEVT_TIMER:
+#ifdef TIDYOS_P4
+        {   // the on-screen keyboard: comes up when a box you type in gets the focus from a touch
+          uiWindow * f = gApp->focusedWindow();
+          bool text = f && f->objectType().uiTextEdit;
+          Rect r = text ? f->rect(uiOrigin::Screen) : Rect(0, 0, 0, 0);
+          p4KbdFocus((uintptr_t)f, text, r.Y1, r.Y2);
+        }
+#endif
         if (m_pendingOpen >= 0 && millis() - m_pendingAt >= 350) {
           int i = m_pendingOpen;
           m_pendingOpen = -1;
@@ -1050,7 +1221,12 @@ public:
           rf::powerDown();                          // radio, its amplifier, GPS and the OLED's power off too
           rtc_gpio_pullup_en(GPIO_NUM_0);           // PRG reads high until pressed
 #endif
+#ifdef TIDYOS_P4
+          vgaS3SetOn(false);                        // screen and backlight off; the P4's BOOT button (GPIO 35) can't
+          Serial.println("[TidyOS] (ESP32-P4: press RST to wake)");   // wake it, so the RST button does
+#else
           esp_sleep_enable_ext0_wakeup(GPIO_NUM_0, 0);   // the BOOT (PRG) button wakes it
+#endif
           esp_deep_sleep_start();
         }
 #endif
@@ -1081,11 +1257,11 @@ public:
         netTick();
         cpuSample();
         gHeapSnap = ramFree(); gMinHeapSnap = ramLowest();
-        if (m_tick % 300 == 0) Serial.printf("[TidyOS] still running: up %us, free RAM %uK (biggest %uK), %s, hotspot devices %d, browser %s\n",
+        if (m_tick % 300 == 0) Serial.printf("[TidyOS] still running: up %us, free RAM %uK (biggest %uK), chip RAM %uK (lowest %uK), %s, hotspot devices %d, browser %s\n",
                                              (unsigned)(millis() / 1000), (unsigned)(gHeapSnap / 1024), (unsigned)(ramBiggest() / 1024),
+                                             (unsigned)(ramInternal() / 1024), (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024),
                                              WiFi.status() == WL_CONNECTED ? "on home Wi-Fi" : "not on home Wi-Fi",
                                              screenApOn() ? WiFi.softAPgetStationNum() : 0, screenViewer() ? "on" : "off");
-        if (m_tick % 300 == 120) logStacks();
         if (m_tick % 50 == 0) repaint(Rect(0, SCREEN_H - BAR_H, SCREEN_W - 1, SCREEN_H - 1));   // the whole bar every 5 s
         {
           // refresh the welcome / pairing hint only when something changed
@@ -1492,6 +1668,9 @@ static void startDisplay()
 #ifdef TIDYOS_V3
   if (want == 0) want = 2;  // V3 (no PSRAM): black & white unless asked - the 4-colour screen leaves too little for the hotspot's web page
 #endif
+#ifdef TIDYOS_P4
+  if (want == 0) want = 16;                                // the P4: 32 MB of PSRAM, so 16 colours
+#endif
 #ifdef TIDYOS_HTML5
 #ifdef TIDYOS_V4
   if (want == 0) want = heap_caps_get_free_size(MALLOC_CAP_SPIRAM) > 200000 ? 8 : 4;   // V4: PSRAM holds the screen, so 8 colours cost nothing
@@ -1502,6 +1681,9 @@ static void startDisplay()
   int got = 0;
   // 8 colours only when it still leaves plenty for Wi-Fi and apps (asked for explicitly = smaller margin)
   if (want == 2) { dc = tryMode<V2>(640 * 480 / 8, 0); got = 2; }      // black & white: half the screen memory
+#ifdef TIDYOS_P4
+  if (!dc && want >= 16) { dc = tryMode<V16>(640 * 480 / 2, 0); got = 16; }
+#endif
   if (!dc && (want == 0 || want >= 8))  { dc = tryMode<V8>(640 * 480 * 3 / 8, want >= 8 ? 60000 : 100000); got = 8; }
   if (!dc)                              { dc = tryMode<V4>(640 * 480 / 4);     got = 4; }
   if (!dc) {
@@ -1528,7 +1710,9 @@ static float s_battV = -1;
 int batteryPct() { return s_batPct; }
 void batteryRead()                           // every ~10 s (the OLED task)
 {
-#if defined(TIDYOS_XIAO)
+#if defined(TIDYOS_P4)
+  s_batPct = -1;                             // the ESP32-P4 board runs from USB-C: no battery reading
+#elif defined(TIDYOS_XIAO)
   s_batPct = -1;                             // the XIAO has no battery divider on a pin
 #elif defined(TIDYOS_V4)
   uint32_t mv = 0;
@@ -1584,7 +1768,11 @@ static bool mountSD(int miso, int mosi, int clk, int cs, const char * name)
 {
   s_sdSpi.begin(clk, miso, mosi, cs);
   for (int pin : { miso, mosi, cs }) gpio_pullup_en((gpio_num_t)pin);      // SD lines need pull-ups
-  for (uint32_t hz : { 10000000u, 4000000u, 1000000u }) {
+  // 4 MHz first (was 10): on hand-wired in-line card readers 10 MHz gave bad reads and failed writes once Wi-Fi
+  // was busy - songs arrived with damaged pieces (the browser stopped them: "malformed stream"), uploads failed
+  // with error 5 part way, and once the card dropped out altogether. 4 MHz still reads ~400 KB/s, more than Wi-Fi
+  // moves here, and it has been steady.
+  for (uint32_t hz : { 4000000u, 1000000u }) {
     if (SD.begin(cs, s_sdSpi, hz, SD_MOUNT, 2)) {     // 2 open files at once: each one reserves a 4 KB buffer up front
       gSDWiring = name;
       Serial.printf("[TidyOS] SD card found on %s wiring at %u MHz (%llu MB)\n", name, (unsigned)(hz / 1000000), SD.cardSize() >> 20);
@@ -1605,7 +1793,27 @@ bool gnssAlreadyFound();   // rf_engine.cpp: a GPS is already running on 39-42
 static bool s_sdMmc = false;
 static bool mountMMC()
 {
-#if defined(TIDYOS_V4) && !defined(TIDYOS_V3) && !defined(TIDYOS_XIAO) && !CONFIG_SPIRAM_MODE_OCT
+#if defined(TIDYOS_P4)
+  // ESP32-P4-WIFI6-Touch-LCD-7B: the board's own microSD slot, 4-bit SD/MMC on the P4's fixed pins
+  // (the core switches the card's power on through GPIO 45 / the P4's LDO channel 4 by itself)
+  SD_MMC.setPins(SDMMC_CLK, SDMMC_CMD, SDMMC_D0, SDMMC_D1, SDMMC_D2, SDMMC_D3);
+  struct { bool oneBit; int khz; const char * what; } tries[] = {
+    { false, SDMMC_FREQ_HIGHSPEED, "the board's microSD slot (4-bit SD/MMC, 40 MHz)" },
+    { false, SDMMC_FREQ_DEFAULT,   "the board's microSD slot (4-bit SD/MMC, 20 MHz)" },
+    { true,  SDMMC_FREQ_DEFAULT,   "the board's microSD slot (1-bit SD/MMC)" } };
+  for (auto & t : tries) {
+    if (SD_MMC.begin(SD_MOUNT, t.oneBit, false, t.khz, 2) && SD_MMC.cardType() != CARD_NONE) {
+      gSDWiring = t.what; s_sdMmc = true;
+      Serial.printf("[TidyOS] SD card found in %s (%llu MB)\n", t.what, SD_MMC.cardSize() >> 20);
+#ifdef TIDYOS_P4
+      logBegin("tidyos", SD_MOUNT);          // from here the serial port also goes into /SD/Logs
+#endif
+      return true;
+    }
+    SD_MMC.end();
+  }
+  Serial.println("[TidyOS] no card in the microSD slot");
+#elif defined(TIDYOS_V4) && !defined(TIDYOS_V3) && !defined(TIDYOS_XIAO) && !CONFIG_SPIRAM_MODE_OCT
   static const int pins[] = { 40, 41, 42, 4, 38, 39 };
   SD_MMC.setPins(40, 41, 42, 4, 38, 39);
   struct { bool oneBit; int khz; const char * what; } tries[] = {
@@ -1629,7 +1837,9 @@ static bool mountMMC()
 
 static bool mountAnySD()
 {
-#if defined(TIDYOS_XIAO)
+#if defined(TIDYOS_P4)
+  return mountMMC();
+#elif defined(TIDYOS_XIAO)
   pinMode(LORA_NSS, OUTPUT); digitalWrite(LORA_NSS, HIGH);    // the radio keeps off the shared bus while the card is looked for
   return mountSD(SD_MISO, SD_MOSI, SD_CLK, SD_CS, "XIAO (CS D7, shares D8 / D9 / D10 with the radio)");
 #elif defined(TIDYOS_V3)
@@ -1975,10 +2185,15 @@ static void memLog(const char * step)
 // for this boot. Boots by itself after a countdown, so a restart with nobody watching still
 // comes up. Click anything (or press a key) to stop the countdown.
 static const int BW_X = 130, BW_Y = 12, BW_W = 380, BW_H = 452;
+#ifdef TIDYOS_XIAO
+static const int BOOT_ROWS = 7, BOOT_PITCH = 48;      // (7th: Bluetooth)
+#else
+static const int BOOT_ROWS = 6, BOOT_PITCH = 50;
+#endif
 
 static void bootRow(Canvas & cv, int i, const char * name, const char * note, bool on, const char * valText = nullptr)
 {
-  int y = BW_Y + 40 + i * 50;
+  int y = BW_Y + 40 + i * BOOT_PITCH;
   cv.setBrushColor(T.win);
   cv.fillRectangle(BW_X + 1, y - 4, BW_X + BW_W - 2, y + 44);
   cv.setPenColor(T.text);
@@ -2013,16 +2228,52 @@ static void bootScreenRow(Canvas & cv)
           c != 0, c == 0 ? "Auto" : c == 8 ? "8 col" : c == 2 ? "B&W" : "4 col");
 }
 
+#ifdef TIDYOS_XIAO
+bool oledInlineLive();     // oled.cpp: D2 + D3 are powering the OLED right now
+const char * vgaBlocked()
+{
+  if (gSet.oledOn && gSet.oledPins) return "The OLED is inline on D2 + D3. Set it to Wired or OFF first.";
+  if (oledInlineLive()) return "Unplug the inline OLED and restart first: it's on D2 + D3.";
+  return nullptr;
+}
+static int oledWiring() { return gSet.oledOn ? gSet.oledPins + 1 : 0; }     // 0 off, 1 wired, 2 inline, 3 inline V
+void oledCycle()
+{
+  int s = oledWiring() + 1;
+  if (s > 3 || (s > 1 && gSet.vgaOn)) s = 0;         // the inline ones need VGA off
+  gSet.oledOn = s > 0;
+  if (s > 0) gSet.oledPins = s - 1;
+}
+const char * oledChoice() { static const char * n[] = { "OFF", "Wired", "Inline", "Inline V" }; return n[oledWiring()]; }
+const char * oledChoiceNote()
+{
+  static const char * n[] = { "Off: no OLED. Saves ~10 KB",
+                              "On 3V3, GND, SDA D4, SCL D5",
+                              "On D2-D5: GND VCC SCL SDA. No VGA",
+                              "On D2-D5: VCC GND SCL SDA. No VGA" };
+  return oledWiring() == 1 && gSet.vgaOn ? "3V3 GND D4 D5 (inline needs VGA off)" : n[oledWiring()];
+}
+#endif
+
 // the sixth start-up switch: the GPS search on a V4, the board's OLED screen on a V3 (no GPS header there, and
 // every KB counts without PSRAM)
 static void bootRow6(Canvas & cv)
 {
-#if defined(TIDYOS_V3) || defined(TIDYOS_XIAO)
+#if defined(TIDYOS_XIAO)
+  bootRow(cv, 5, "OLED screen", oledChoiceNote(), gSet.oledOn, oledChoice());
+#elif defined(TIDYOS_V3)
   bootRow(cv, 5, "OLED screen", "~10 KB. Off: the board's own screen stays dark", gSet.oledOn);
 #else
   bootRow(cv, 5, "GPS module", "Off: no GPS search (pins 39-42 left alone)", gSet.gpsOn);
 #endif
 }
+
+#ifdef TIDYOS_XIAO
+static void bootRow7(Canvas & cv)
+{
+  bootRow(cv, 6, "Bluetooth", "Keyboard + mouse. Off: more memory for Wi-Fi", gSet.btOn);
+}
+#endif
 
 static void bootDraw(Canvas & cv)
 {
@@ -2049,6 +2300,9 @@ static void bootDraw(Canvas & cv)
   bootRow(cv, 4, "Shelf messages", "~9 KB. Chat with your Shelves on Wi-Fi", gSet.shelfOn);
 #ifdef TIDYOS_V4
   bootRow6(cv);
+#endif
+#ifdef TIDYOS_XIAO
+  bootRow7(cv);
 #endif
   // Boot button, and Update next to it
   int bx = BW_X + BW_W / 2 - 80, by = BW_Y + BW_H - 70;
@@ -2077,6 +2331,9 @@ static void bootChooser()
 {
   if (s_skipChooser == 0x5EED) { s_skipChooser = 0; return; }
   const int startColors = gSet.colors;
+#ifdef TIDYOS_XIAO
+  const int startWiring = oledWiring();
+#endif
   inputBootGrab(true);
   screenBegin();                         // the browser can show this window right away
   Canvas cv(s_dc);
@@ -2098,8 +2355,8 @@ static void bootChooser()
     int x, y;
     if (inputBootClick(x, y)) {
       timer = false;
-      for (int i = 0; i < 6; ++i) {
-        int ry = BW_Y + 40 + i * 50;
+      for (int i = 0; i < BOOT_ROWS; ++i) {
+        int ry = BW_Y + 40 + i * BOOT_PITCH;
         if (x >= BW_X && x < BW_X + BW_W && y >= ry - 4 && y < ry + 44) toggled = i;
       }
       int bx = BW_X + BW_W / 2 - 80, by = BW_Y + BW_H - 70;
@@ -2117,7 +2374,7 @@ static void bootChooser()
     int k;
     while ((k = inputBootKey()) >= 0) {
       timer = false;
-      if (k >= 0x1E && k <= 0x23) toggled = k - 0x1E;        // keys 1 to 6
+      if (k >= 0x1E && k < 0x1E + BOOT_ROWS) toggled = k - 0x1E;        // keys 1 to 6 (7)
       if (k == 0x28 || k == 0x58) boot = true;                // Enter
     }
     if (toggled == 3) {                          // Auto -> 4 colours -> 8 colours -> black & white -> Auto
@@ -2130,7 +2387,11 @@ static void bootChooser()
     }
     if (toggled == 5) {
 #if defined(TIDYOS_V3) || defined(TIDYOS_XIAO)
+#ifdef TIDYOS_XIAO
+      oledCycle();
+#else
       gSet.oledOn = !gSet.oledOn;
+#endif
       settingsSave();
       bootRow6(cv);
       shown = -2;
@@ -2150,12 +2411,26 @@ static void bootChooser()
       toggled = -1;
     }
 #ifdef TIDYOS_XIAO
-    if (toggled == 2) {
-      gSet.vgaOn = !gSet.vgaOn;
+    if (toggled == 6) {
+      gSet.btOn = !gSet.btOn;
       settingsSave();
-      vgaS3SetOn(gSet.vgaOn);
-      bootRow(cv, 2, "VGA monitor", "D0-D3 + D6. Off: the browser only", gSet.vgaOn);
+      bootRow7(cv);
       shown = -2;
+      toggled = -1;
+    }
+    if (toggled == 2) {
+      const char * no = gSet.vgaOn ? nullptr : vgaBlocked();
+      if (no) {                                  // the OLED has its pins: say so, and leave it off
+        bootStatus(cv, no);
+        shown = -1;                              // (keep the message up: the timer has stopped)
+      } else {
+        gSet.vgaOn = !gSet.vgaOn;
+        settingsSave();
+        vgaS3SetOn(gSet.vgaOn);
+        bootRow(cv, 2, "VGA monitor", "D0-D3 + D6. Off: the browser only", gSet.vgaOn);
+        bootRow6(cv);
+        shown = -2;
+      }
       toggled = -1;
     }
 #endif
@@ -2186,14 +2461,19 @@ static void bootChooser()
     delay(50);
   }
   inputBootGrab(false);
-  if (gSet.colors != startColors) {   // screen mode changed here: set up at power-on
+  bool again = gSet.colors != startColors;     // screen mode changed here: set up at power-on
+#ifdef TIDYOS_XIAO
+  again = again || (oledWiring() != startWiring && (oledWiring() > 1 || startWiring > 1));   // the OLED's pins too
+  again = again || gSet.btOn != inputBluetoothOn();   // Bluetooth starts (or not) at power-on
+#endif
+  if (again) {
     s_skipChooser = 0x5EED;
-    bootStatus(cv, "Restarting with the new screen...");
+    bootStatus(cv, gSet.colors != startColors ? "Restarting with the new screen..." : "Restarting to apply the switches...");
     cv.waitCompletion();
     delay(600);
     ESP.restart();
   }
-  Serial.printf("[TidyOS] start-up switches: SD %s, mesh %s, light %s, shelf %s, GPS %s, OLED %s, colours %d\n", gSet.sdOn ? "on" : "off", gSet.meshOn ? "on" : "off", gSet.ledOn ? "on" : "off", gSet.shelfOn ? "on" : "off", gSet.gpsOn ? "on" : "off", gSet.oledOn ? "on" : "off", gSet.colors);
+  Serial.printf("[TidyOS] start-up switches: SD %s, mesh %s, light %s, shelf %s, GPS %s, OLED %s, Bluetooth %s, colours %d\n", gSet.sdOn ? "on" : "off", gSet.meshOn ? "on" : "off", gSet.ledOn ? "on" : "off", gSet.shelfOn ? "on" : "off", gSet.gpsOn ? "on" : "off", gSet.oledOn ? "on" : "off", inputBluetoothOn() ? "on" : "off", gSet.colors);
 }
 #endif
 
@@ -2263,35 +2543,10 @@ static void checkUpdateNote()
   remove(SD_MOUNT "/tidyos/update.ver");
 }
 
-// Stack watch (Tidy Pro Plus): every few seconds, look at how much stack each task has never used.
-// Prints a warning on the serial port when a task gets close to the end of its stack, so a crash
-// like "Stack canary watchpoint triggered" can be traced to the task. Also a full table once,
-// half a minute after start-up. Runs on core 1 with a small stack of its own.
+// (The stack watch task and the stack line in the log are gone, as in TidyOS 3.5.15: they had done their job,
+// and a task that ended between the list of tasks and the look at its stack crashed the board inside them -
+// Nic Sweep's scan task on the P4.)
 #include "freertos/task_snapshot.h"
-static void stackWatchTask(void *)
-{
-  uint32_t t0 = millis(); bool told = false;
-  for (;;) {
-    vTaskDelay(pdMS_TO_TICKS(5000));
-    UBaseType_t n = uxTaskGetNumberOfTasks(), tcb = 0;
-    TaskSnapshot_t * snap = (TaskSnapshot_t *)malloc(sizeof(TaskSnapshot_t) * (n + 4));
-    if (!snap) continue;
-    n = uxTaskGetSnapshotAll(snap, n + 4, &tcb);
-    bool all = !told && millis() - t0 > 30000;
-    if (all) { told = true; Serial.println("[TidyOS] stack headroom (bytes never used) per task:"); }
-    for (UBaseType_t i = 0; i < n; ++i) {
-      TaskHandle_t h = (TaskHandle_t)snap[i].pxTCB;
-      uint32_t free_ = (uint32_t)uxTaskGetStackHighWaterMark(h);
-      if (all) Serial.printf("  %-16s %6u\n", pcTaskGetName(h)[0] ? pcTaskGetName(h) : "(no name)", (unsigned)free_);
-      else if (free_ < 600) {
-        const char * nm = pcTaskGetName(h);                 // ESP-IDF's own idle / ipc tasks always run this tight
-        if (strncmp(nm, "IDLE", 4) && strncmp(nm, "ipc", 3))
-          Serial.printf("[TidyOS] stack low: task %s has only %u bytes spare\n", nm[0] ? nm : "(no name)", (unsigned)free_);
-      }
-    }
-    free(snap);
-  }
-}
 
 void oledStatus(const char * msg, int pct);     // oled.cpp
 static void updStatus(const char * msg, int pct)  // update mode: the browser screen, the OLED and the serial port
@@ -2301,17 +2556,30 @@ static void updStatus(const char * msg, int pct)  // update mode: the browser sc
   splash(msg, pct);
 }
 
+#if defined(TIDYOS_P4)
+SET_LOOP_TASK_STACK_SIZE(48 * 1024);   // the P4 has room: Builder's BASIC and SQLite run in this task too
+#elif defined(TIDYOS_XIAO)
+SET_LOOP_TASK_STACK_SIZE(32 * 1024);   // Builder's BASIC and SQLite run in this task too
+#elif !defined(TIDYOS_V3)
+SET_LOOP_TASK_STACK_SIZE(24 * 1024);   // Builder's BASIC runs in this task too
+#else
 SET_LOOP_TASK_STACK_SIZE(16 * 1024);   // the desktop and every app run in the loop task: 8 KB was the classic ESP32's size
+#endif
 
 void setup()
 {
 #if defined(TIDYOS_HTML5) && !defined(TIDYOS_XIAO)
+#ifndef TIDYOS_P4
   esp_bt_controller_mem_release(ESP_BT_MODE_BTDM);   // no Bluetooth in this edition: give its RAM to apps
+#endif
 #endif                                               // (XIAO: Bluetooth keyboard + mouse for its VGA monitor)
   Serial.setRxBufferSize(6144);   // room for a whole line from the flasher's "Copy files over USB" (256 drops bytes)
   Serial.begin(115200);
   delay(200);
   crashBegin();     // did the last run crash? (Task Manager shows it)
+#ifdef TIDYOS_P4
+  p4BoardBegin();   // ESP32-P4 board: touch, USB keyboard + mouse, the speaker (its screen starts with the desktop)
+#endif
   {                 // why it really started: on a dual-boot V4 the boot menu always starts TidyOS with a restart,
     gResetReason = (int)esp_reset_reason();        // so the menu notes the chip's own reason for us
     Preferences p;
@@ -2331,9 +2599,7 @@ void setup()
 
   settingsLoad();
   chooseDeskApps();       // which apps go on the desktop (picked in the web flasher)
-#ifndef TIDYOS_V3                       // (a log line for developers: a V3 can't spare the 3 KB)
-  xTaskCreatePinnedToCore(stackWatchTask, "stackwatch", 3072, nullptr, 1, nullptr, 1);
-#endif
+  applyFlasherSwitches(); // start-up switch defaults picked in the web flasher (once per install)
   ledSetOn(gSet.ledOn);   // ledBegin ran before the settings were read, so the switch looked "off" to it
 
   bool updMode = updateModeRequested();

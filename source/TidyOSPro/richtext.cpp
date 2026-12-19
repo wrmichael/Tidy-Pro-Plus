@@ -82,6 +82,7 @@ static int drawGlyphScaled(Canvas * cv, const FontInfo * f, int s, int x, int y,
 RichText::RichText(uiWindow * parent, const Point & pos, const Size & size)
   : uiControl(parent, pos, size, true, 0)
 {
+  objectType().uiTextEdit = true;     // (takes typing: the P4's on-screen keyboard comes up for it)
   windowStyle().borderSize         = 1;
   windowStyle().focusedBorderSize  = 1;
   windowStyle().borderColor        = T.shadow;

@@ -46,6 +46,7 @@ static inline int fbGet(int x, int y)
   const uint8_t * r = (const uint8_t *)fabgl::VGAPalettedController::sgetScanline(y);
   if (gColors == 2) return r[x >> 3] >> (7 - (x & 7)) & 1;
   if (gColors == 8) { const uint8_t * q = r + (x >> 3) * 3; uint32_t v = q[0] | q[1] << 8 | q[2] << 16; return v >> (21 - 3 * (x & 7)) & 7; }
+  if (gColors == 16) return (x & 1) ? (r[x >> 1] & 15) : (r[x >> 1] >> 4);
   return r[x >> 2] >> (6 - 2 * (x & 3)) & 3;
 }
 static inline void fbSet(int x, int y, int idx)
@@ -57,6 +58,8 @@ static inline void fbSet(int x, int y, int idx)
     int sh = 21 - 3 * (x & 7);
     v = (v & ~(7u << sh)) | ((uint32_t)idx << sh);
     q[0] = v; q[1] = v >> 8; q[2] = v >> 16;
+  } else if (gColors == 16) {
+    r[x >> 1] = (x & 1) ? ((r[x >> 1] & 0xF0) | idx) : ((r[x >> 1] & 0x0F) | idx << 4);
   } else {
     int sh = 6 - 2 * (x & 3);
     r[x >> 2] = (r[x >> 2] & ~(3 << sh)) | (idx << sh);
@@ -409,7 +412,7 @@ private:
 
   // paint bucket: scanline fill straight in the screen memory, then commit what's visible
   void floodFill(Point p) {
-    if (gColors != 2 && gColors != 4 && gColors != 8) return;
+    if (gColors != 2 && gColors != 4 && gColors != 8 && gColors != 16) return;
     Rect v = visible();
     if (!v.contains(p)) return;
     Rect s = clientRect(uiOrigin::Screen);

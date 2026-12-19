@@ -1,0 +1,17 @@
+# TidyOS Pro (Waveshare ESP32-P4-WIFI6-Touch-LCD-7B, 32 MB flash + 32 MB PSRAM): dual boot with The Shelf, plus a
+# third slot ("extra") for any ESP32-P4 firmware picked from the Boot folder on the microSD card in the boot menu.
+# Same names as the V4 table, so the same boot menu, updaters and "switch to" buttons work. The boot menu
+# (TidyBoot) shows them on the 7" screen (tap one). The P4's bootloader sits at 0x2000.
+# TidyOS Pro 6 MB, The Shelf 3 MB, extra 3.7 MB, The Shelf's web app 2 MB (the V4's size), and 16 MB for files.
+# Every app slot and the crash dump sit below 16 MB: the flash cache only reaches the first 16 MB
+# (files are read and written directly, so they can go above it).
+# Name,   Type, SubType,  Offset,    Size
+nvs,      data, nvs,      0x9000,    0x5000
+otadata,  data, ota,      0xe000,    0x2000
+menu,     app,  factory,  0x10000,   0x100000
+tidyos,   app,  ota_0,    0x110000,  0x600000
+shelf,    app,  ota_1,    0x710000,  0x300000
+extra,    app,  ota_2,    0xA10000,  0x3B0000
+coredump, data, coredump, 0xDC0000,  0x40000
+www,      data, spiffs,   0xE00000,  0x200000
+ffat,     data, fat,      0x1000000, 0x1000000

@@ -12,6 +12,7 @@
 void        screenBegin();       // start the web screen server (+ setup hotspot when needed)
 bool        screenViewer();      // a browser is connected
 bool        screenApOn();        // the TidyOS-Setup hotspot is running
+void        screenStaResume();   // Connect was clicked: forget that pause
 bool        screenStaPaused();   // not looking for home Wi-Fi while devices use the hotspot
 // a file fetched by the browser showing the screen, over its own internet: HTTP status, or < 0
 int         screenRelayGet(const char * url, const std::function<bool(const uint8_t *, size_t, size_t)> & sink);

@@ -11,8 +11,10 @@
 #include <functional>
 #ifdef OFFICE_HOST_TEST
   #include <zlib.h>
-#else
+#elif __has_include("rom/miniz.h")
   #include "rom/miniz.h"
+#else
+  #include "miniz.h"              // ESP32-P4 / IDF 5: the ROM's miniz header has moved
 #endif
 
 namespace office {

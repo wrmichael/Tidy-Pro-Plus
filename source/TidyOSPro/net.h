@@ -4,11 +4,14 @@
 #include <vector>
 
 void netBegin();                                  // radio on + connect to saved network
+void netSetSleep(bool nap);                         // Wi-Fi power saving (stays on while Bluetooth is up: the XIAO)
 void netConnect(const char * ssid, const char * pass);   // also remembers it (up to 5 networks)
 void netSavedList(std::vector<std::string> & out);      // remembered networks, most recent first
 bool netSavedPassword(const std::string & ssid, std::string & pass);
 void netForget(const std::string & ssid);
 bool netConnected();
+bool netJoining();       // a join asked for from the hotspot is under way (up to 45 s)
+const char * netSsid();  // the home Wi-Fi's name while joined ("" when not)
 bool netReachable();     // a browser can reach the board: home Wi-Fi, or its own hotspot
 std::string netJoinProblem();       // why the last join failed, short ("Wrong password?"), or ""
 bool netClockSet();                 // true once the clock has a real time

@@ -20,7 +20,7 @@
 // The mouse pointer is drawn on top of each line here, so it shows on the monitor but never in the
 // browser's copy of the screen.
 #include "config.h"
-#ifdef TIDYOS_VGA_OUT
+#if defined(TIDYOS_VGA_OUT) && !defined(TIDYOS_P4)   // (the ESP32-P4 board has its own screen: p4_board.cpp)
 #include <Arduino.h>
 #include <string.h>
 #include "esp_heap_caps.h"

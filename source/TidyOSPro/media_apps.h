@@ -12,7 +12,11 @@
 // Music: the ESP32 has no speaker, so in the HTML5 edition the browser plays the music:
 // TidyOS streams the file from the card and tells the page what to play.
 
+#if __has_include("esp32/rom/tjpgd.h")
 #include "esp32/rom/tjpgd.h"
+#else
+#include "tjpgd_p4.h"          // ESP32-P4: no TJpgDec in its ROM, so a copy is built in
+#endif
 #include "png_read.h"
 #include "screen.h"
 #include "fileserver.h"
@@ -239,6 +243,9 @@ static std::string pvDecode(const std::string & path, int & outW, int & outH, in
       pvCloseOut(j.out); j.out = nullptr;
       free(j.stripe);
     }
+#ifndef __XTENSA__
+    free(jd.data);                                 // (P4 shim: the file it read, if jd_decomp didn't run)
+#endif
     free(work);
   } else if (!strcmp(e, "png")) {                   // PNG: row by row, shrunk to fit and dithered like the rest
     float sc = 1; int W = 0, H = 0, ow = 0, oh = 0, next = 0;
@@ -544,7 +551,7 @@ public:
   float vol = s_qVol;
   bool paused = false;
   int lastState = -1;
-  uint32_t startAt = 0, stuckSince = 0;   // when this song was asked for; since when it hasn't moved
+  uint32_t startAt = 0, stuckSince = 0, loadSince = 0;   // when this song was asked for; since when it hasn't moved / has been loading
   int lastPos = -1, tries = 0;
 
   uiButton * tabMp3, * tabMidi;
@@ -603,13 +610,17 @@ public:
   void play(const std::string & p) {
     if (!netReachable()) { gApp->messageBox("Music", "Music plays over Wi-Fi: join your home Wi-Fi in Settings, or use the TidyOS hotspot.", "OK", nullptr, nullptr, uiMessageBoxIcon::Info); return; }
     if (!ramForMedia()) { gApp->messageBox("Music", "Not enough memory to play music. Close an app (a game, say) and try again.", "OK", nullptr, nullptr, uiMessageBoxIcon::Warning); return; }
-    fileServerMediaReady();
+    if (!fileServerMediaReady()) {          // the link the browser fetches the song over couldn't start: say so
+      Serial.printf("[TidyOS] music: the file link didn't start (%uK free, biggest piece %uK)\n", (unsigned)(ramFree() / 1024), (unsigned)(ramBiggest() / 1024));
+      now->setText("Couldn't start the music link. Press Optimize on the taskbar, then try again."); now->repaint();
+      return;
+    }
     playing = p; paused = false;
     lastState = 2;           // ignore "ended" until the browser has started this song (its last report may be the old song's)
-    startAt = millis(); stuckSince = 0; lastPos = -1;
+    startAt = millis(); stuckSince = 0; loadSince = 0; lastPos = -1;
     char v[24]; snprintf(v, sizeof(v), "v %.2f", vol);
     screenMedia(v);
-    screenMedia((isMidiFile(p.c_str()) ? "m " : "a ") + fileServerMediaPath(p));
+    screenMedia(isMidiFile(p.c_str()) ? "m " + fileServerMediaPath(p) : "a " + fileServerMediaPath(p) + "&a=1");   // (a=1: the song without its tag)
     now->setText(("Playing: " + toLatin1(baseName(p).c_str())).c_str()); now->repaint();
     playBtn->setText("Pause"); playBtn->repaint();
     list->selectName(dirOf(p) == list->dir ? baseName(p) : std::string());   // the list follows Next / Prev / the next song
@@ -682,6 +693,10 @@ public:
     // on to the next one instead of sitting silent, up to 3 in a row
     bool stuck = false;
     if (!paused && st == 2 && lastState == 2 && millis() - startAt > 10000) stuck = true;        // never started
+    if (!paused && st == 3) {                     // the browser is still loading it: give it up to a minute
+      if (!loadSince) loadSince = millis();
+      else if (millis() - loadSince > 60000) stuck = true;
+    } else loadSince = 0;
     if (!paused && st == 1) {                     // (paused from the phone's controls reports 0: not stuck)
       if (pos != lastPos || !stuckSince) { lastPos = pos; stuckSince = millis(); }
       else if (millis() - stuckSince > 15000) stuck = true;                          // stopped moving
@@ -732,7 +747,7 @@ static bool quickPlayFile(const std::string & p)
   Serial.printf("[music] game music: %s\n", p.c_str());
   char v[24]; snprintf(v, sizeof(v), "v %.2f", s_qVol);
   screenMedia(v);
-  screenMedia((isMidiFile(p.c_str()) ? "m " : "a ") + fileServerMediaPath(p));
+  screenMedia(isMidiFile(p.c_str()) ? "m " + fileServerMediaPath(p) : "a " + fileServerMediaPath(p) + "&a=1");   // (a=1: the song without its tag)
   return true;
 }
 

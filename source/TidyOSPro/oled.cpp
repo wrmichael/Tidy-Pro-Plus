@@ -8,7 +8,7 @@
 //   hold 3 s        stopwatch page: reset
 // After 30 minutes without a press it dims; any press brightens it again (that press does nothing else).
 #include "config.h"
-#ifdef TIDYOS_V4
+#if defined(TIDYOS_V4) && !defined(TIDYOS_NO_OLED)
 #include <Arduino.h>
 #include <Wire.h>
 #include <WiFi.h>
@@ -504,6 +504,31 @@ static void oledTask(void *)
 
 // update mode: no pages, just what the updater is doing (so it can be seen without a browser)
 static bool s_statusInit = false;
+#ifdef TIDYOS_XIAO
+static bool s_inline = false;
+bool oledInlineLive() { return s_inline; }
+// An inline OLED sits on D2-D5: point the I2C at D4 / D5 the other way round and power it from D2 + D3.
+// Only when it's switched on and VGA is off (the same pins).
+static void oledPower()
+{
+  static bool done = false;
+  if (done) return;
+  done = true;
+  if (!gSet.oledOn || !gSet.oledPins || gSet.vgaOn || vgaS3On()) return;
+  int gnd = gSet.oledPins == 2 ? OLED_IN_B : OLED_IN_A, vcc = gSet.oledPins == 2 ? OLED_IN_A : OLED_IN_B;
+  for (int p : { gnd, vcc }) {
+    digitalWrite(p, LOW);
+    pinMode(p, OUTPUT);
+    digitalWrite(p, LOW);
+    gpio_set_drive_capability((gpio_num_t)p, GPIO_DRIVE_CAP_3);
+  }
+  digitalWrite(vcc, HIGH);
+  u8x8_SetPin_HW_I2C(s_oled.getU8x8(), OLED_RST, OLED_IN_SCL, OLED_IN_SDA);
+  s_inline = true;
+  Serial.printf("[TidyOS] OLED inline on D2-D5 (%s first)\n", gSet.oledPins == 2 ? "VCC" : "GND");
+  delay(100);                                    // its charge pump and reset need a moment
+}
+#endif
 static volatile bool s_pagesOn = false;     // the page task has the screen
 static void oledProgress(const char * title, const char * msg, int pct);
 static bool s_updating = false;
@@ -514,7 +539,7 @@ static void oledProgress(const char * title, const char * msg, int pct)
 {
   if (!s_statusInit) {
 #if defined(TIDYOS_XIAO)
-    // (no Vext switch: a plug-in OLED is powered from 3V3)
+    oledPower();      // (no Vext switch: a wired OLED is powered from 3V3, an inline one from D2 + D3)
 #elif CONFIG_SPIRAM_MODE_OCT
     pinMode(PIN_VEXT_R8, OUTPUT); digitalWrite(PIN_VEXT_R8, LOW);
 #else
@@ -549,6 +574,7 @@ void oledBegin()
 {
 #if defined(TIDYOS_XIAO)
   pinMode(PIN_PRG2, INPUT_PULLUP);
+  oledPower();
 #elif CONFIG_SPIRAM_MODE_OCT
   pinMode(PIN_VEXT_R8, OUTPUT); digitalWrite(PIN_VEXT_R8, LOW);
 #else

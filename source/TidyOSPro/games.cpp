@@ -1149,15 +1149,18 @@ public:
     if (i == 3) {                                   // Realm's Hold: Save game / Load game, the same way
       auto rb = (RealmBoard *)board;
       int bx = o.X + w - 2 * o.X - 6 - 2 * 92 - 4, by = y - 20 - 2;
-      gApp->resizeWindow(info, Size(imax(60, bx - infoX - 8), 18));
+      gApp->resizeWindow(info, Size(imax(60, bx - 96 - infoX - 8), 18));
+      auto hp = S(new uiButton(this, "How to play", Point(bx - 96, by), Size(92, 20)));
       auto sv = S(new uiButton(this, "Save game", Point(bx, by), Size(92, 20)));
       auto ld = S(new uiButton(this, "Load game", Point(bx + 96, by), Size(92, 20)));
-      sv->setFocusIndex(-1); ld->setFocusIndex(-1);
+      sv->setFocusIndex(-1); ld->setFocusIndex(-1); hp->setFocusIndex(-1);
+      hp->onClick = [this, rb]() { rb->showHelp(!rb->help); gApp->setFocusedWindow(board); };
       sv->onClick = [this, rb]() {
         info->setText(rb->saveGame() ? "Game saved - Load game picks up from here." : "Couldn't save (game over, or storage full?)"); info->repaint();
         gApp->setFocusedWindow(board);
       };
       ld->onClick = [this, rb]() {
+        rb->showHelp(false);
         board->paused = false;
         if (pauseBtn) { pauseBtn->setText("Pause"); pauseBtn->repaint(); }
         info->setText(!RealmBoard::haveSave() ? "No saved game yet - press Save game first." : rb->loadGame() ? "Saved game loaded." : "The saved game couldn't be read."); info->repaint();
@@ -1185,10 +1188,12 @@ public:
         else if (r == uiMessageBoxResult::Button2) rb->level = 1;
         else if (r == uiMessageBoxResult::Button3) rb->level = 2;
         else { gApp->setFocusedWindow(board); return; }      // closed the box: carry on with this game
+        rb->showHelp(false);
       }
       board->newGame(); gApp->setFocusedWindow(board);
     };
     board->newGame();
+    if (i == 3) ((RealmBoard *)board)->help = true;   // opens on the How to play page; the game waits behind it
     if (i == 3 && RealmBoard::haveSave()) { info->setText("You have a saved game - press Load game to carry on."); info->repaint(); }
   }
 

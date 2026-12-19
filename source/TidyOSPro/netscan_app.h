@@ -73,7 +73,7 @@ static void scanTaskBody(void * arg)
     std::lock_guard<std::mutex> lk(s_scanMx);
     s_scan.clear();
     ScanHost self = { me, { 0 }, 0 };
-    WiFi.macAddress(self.mac);
+    if (!en || esp_netif_get_mac(en, self.mac) != ESP_OK) memset(self.mac, 0, sizeof(self.mac));   // (from the network layer: asking the Wi-Fi chip from this task isn't safe on the P4)
     s_scan.push_back(self);
   }
   s_scanVer++;

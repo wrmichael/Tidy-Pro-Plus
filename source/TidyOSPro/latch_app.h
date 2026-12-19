@@ -243,7 +243,11 @@ static void kdfTaskBody(void * arg)
   mbedtls_md_context_t md;
   mbedtls_md_init(&md);
   j->err = mbedtls_md_setup(&md, mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), 1);
+#if ESP_IDF_VERSION_MAJOR >= 5       // mbedTLS 3: the context version is gone
+  if (!j->err) j->err = mbedtls_pkcs5_pbkdf2_hmac_ext(MBEDTLS_MD_SHA256, (const unsigned char *)j->pw.data(), j->pw.size(), j->salt, j->saltLen, j->iter, 32, j->key);
+#else
   if (!j->err) j->err = mbedtls_pkcs5_pbkdf2_hmac(&md, (const unsigned char *)j->pw.data(), j->pw.size(), j->salt, j->saltLen, j->iter, 32, j->key);
+#endif
   mbedtls_md_free(&md);
   j->done = 1;
   return;

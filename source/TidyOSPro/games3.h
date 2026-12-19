@@ -44,6 +44,8 @@ class RealmBoard : public Board {
   uint16_t fq[MW * MH];                                   // the search queue (part of the game, not kept when it's closed)
 public:
   int level = 1;                                      // the Skarn: 0 easy, 1 medium, 2 hard (New game asks)
+  bool help = false;                                  // the "How to play" page is up (the game waits behind it)
+  void showHelp(bool on) { if (help == on) return; help = on; dragging = false; moveOnUp = false; panelSig = -1; repaint(); if (!on) report(""); }
 private:
   int gold[2], wood[2], ticks = 0, kills = 0, raidAt = 0, wave = 0, aiTick = 0, wildAt = 0, wildN = 0;
   bool over = false;
@@ -661,7 +663,7 @@ public:
   }
 
   void tick() override {
-    if (over) return;
+    if (over || help) return;
     ++ticks;
     for (int i = 0; i < NU; ++i) if (u[i].alive) think(i);
     for (int i = 0; i < NB; ++i) if (b[i].alive) bThink(i);
@@ -682,10 +684,47 @@ public:
   void dirtyTile(int x, int y) { dirty(Rect(x * TS, y * TS, x * TS + TS - 1, y * TS + TS - 1)); }
 
   // ---- drawing
+  // the "How to play" page: shown when the game opens, and from its button. A click or a key starts.
+  void paintHelp(Canvas * cv, int ox, int oy) {
+    cv->setBrushColor(T.win); cv->fillRectangle(ox, oy, ox + FW + PW - 1, oy + FH - 1);
+    cv->setPenColor(T.text);
+    cv->drawText(&FONT_std_16, ox + 14, oy + 8, "Realm's Hold - how to play");
+    cv->setPenColor(T.accent); cv->drawLine(ox + 14, oy + 28, ox + FW + PW - 15, oy + 28);
+    static const char * const L[] = {
+      "#The goal",
+      "Destroy the Skarn town hall (top right) before they destroy yours (bottom left).",
+      "#Who is who",
+      "P peasant: mines, chops wood, builds.   F footman: sword.   A archer: shoots far.",
+      "HALL: peasants.   BARR: footmen, archers.   FARM: food for 4 more.   TWR: shoots.",
+      "#Giving orders",
+      "Click one of your people to pick it, or drag a box around several.",
+      "Then click where to go: ground to walk, the gold mine or a tree to gather,",
+      "a Skarn or a Skarn building to attack.",
+      "#Getting stronger",
+      "Click your HALL, then Peasant (right side). Send peasants to the gold and trees.",
+      "Pick a peasant, choose Farm, Barracks or Tower on the right, click clear grass.",
+      "Click your BARR to train footmen and archers. No food left? Build a farm.",
+      "#Watch out",
+      "The right side counts down to the next Skarn raid. Wild ogres (O) hit both sides.",
+      "A tower can fire an ICBM for 1900 gold: click the tower, ICBM, aim, click.",
+      "Esc: cancel.   H: pick your hall.   C: +1000 gold and wood.",
+    };
+    int y = oy + 34;
+    for (const char * t : L) {
+      if (*t == '#') { y += 3; cv->setPenColor(T.accent); cv->drawText(&FONT_std_14, ox + 14, y, t + 1); y += 16; }
+      else { cv->setPenColor(T.text); cv->drawText(&FONT_std_12, ox + 22, y, t); y += 14; }
+    }
+    Rect br(ox + (FW + PW) / 2 - 110, oy + FH - 26, ox + (FW + PW) / 2 + 110, oy + FH - 6);
+    cv->setBrushColor(T.accent); cv->fillRectangle(br);
+    cv->setPenColor(T.win); cv->setBrushColor(T.accent);
+    cv->drawText(&FONT_std_14, br.X1 + 22, br.Y1 + 3, "Click or press a key to play");
+    cv->setBrushColor(T.win); cv->setPenColor(T.text);
+  }
   void paint(Rect const & clip) override {
     auto cv = canvas();
     Rect r = cr();
     int ox = r.X1, oy = r.Y1;
+    if (help) { paintHelp(cv, ox, oy); return; }
     cv->setBrushColor(T.win);
     cv->fillRectangle(clip.intersection(Rect(ox, oy, ox + FW - 1, oy + FH - 1)));
     int ty1 = imax(0, (clip.Y1 - oy) / TS), ty2 = imin(MH - 1, (clip.Y2 - oy) / TS), tx1 = imax(0, (clip.X1 - ox) / TS), tx2 = imin(MW - 1, (clip.X2 - ox) / TS);
@@ -897,6 +936,7 @@ public:
     }
   }
   void click(int x, int y, int btn) override {
+    if (help) { showHelp(false); return; }
     if (over) return;
     if (x >= FW) {                                    // the panel
       for (int k = 0; k < nbtn; ++k) if (btns[k].r.X1 - cr().X1 <= x && x <= btns[k].r.X2 - cr().X1 && btns[k].r.Y1 - cr().Y1 <= y && y <= btns[k].r.Y2 - cr().Y1) {
@@ -958,6 +998,7 @@ public:
     flushDirty();
   }
   void mouseMove(int x, int y) override {
+    if (help) return;
     if (nukeAim >= 0) {
       dirty(aimRect());
       aimX = imax(0, imin(FW - 1, x)); aimY = imax(0, imin(FH - 1, y));
@@ -990,6 +1031,7 @@ public:
     Board::processEvent(e);
   }
   void key(uiKeyEventInfo const & k) override {
+    if (help) { showHelp(false); return; }
     if (k.VK == VK_ESCAPE) { if (nukeAim >= 0) dirty(aimRect()); nukeAim = -1; placing = -1; clearSel(); }
     if ((k.VK == VK_c || k.VK == VK_C) && !over) { gold[0] += 1000; wood[0] += 1000; report("+1000 gold, +1000 wood"); }
     if (k.VK == VK_h || k.VK == VK_H) { clearSel(); for (int i = 0; i < NB; ++i) if (b[i].alive && b[i].side == 0 && b[i].type == HALL) { b[i].sel = 1; dirtyB(i); break; } }

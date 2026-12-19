@@ -11,7 +11,9 @@
 #include "crashlog.h"
 #include "core.h"
 #include "config.h"
-#if defined(TIDYOS_XIAO)
+#if defined(TIDYOS_P4)
+  #define LED_PIN -1              // ESP32-P4-WIFI6-Touch-LCD-7B: no LED of its own
+#elif defined(TIDYOS_XIAO)
   #define LED_PIN -1              // XIAO: its LED (GPIO 21) is wired to the Wio-SX1262's button: used as a button
 #elif defined(TIDYOS_V4) && CONFIG_SPIRAM_MODE_OCT
   #define LED_PIN -1              // V4-R8: no LED the program may use
@@ -27,7 +29,11 @@ static inline void ledLevel(uint32_t v)      // 0 = off .. 255 = full
 {
   if (LED_PIN < 0) return;
 #ifdef TIDYOS_HTML5
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  if (s_pwm) ledcWrite(LED_PIN, v);
+#else
   if (s_pwm) ledcWrite(LED_CH, v);
+#endif
   else
 #endif
   digitalWrite(LED_PIN, v >= 128 ? HIGH : LOW);   // no PWM: plain on / off
@@ -80,8 +86,12 @@ void ledBegin()
   pinMode(LED_PIN, OUTPUT);
   digitalWrite(LED_PIN, LOW);
 #ifdef TIDYOS_HTML5
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  s_pwm = ledcAttach(LED_PIN, 5000, 8);
+#else
   s_pwm = ledcSetup(LED_CH, 5000, 8) != 0;        // fading
   if (s_pwm) ledcAttachPin(LED_PIN, LED_CH);
+#endif
 #endif                                            // the monitor edition has no IRAM to spare for it: on / off
   ledLevel(0);
   Serial.printf("[TidyOS] status light on GPIO %d (%s), switch %s\n", LED_PIN, s_pwm ? "PWM" : "on/off", gSet.ledOn ? "on" : "off");

@@ -39,6 +39,8 @@ for b in ('v4', 'v4-r8', 'v4-mmc', 'v3', 'xiao'):
                 for k, p in (('tidyos', f'firmware/tidyos-pro-{b}.bin'), ('tidyosFull', f'firmware/tidyos-pro-{b}-full.bin')):
                     app = open(os.path.join(root, p), 'rb').read(); m = app.find(b'TIDYPLUS-APPS-1\0'); assert m > 0
                     info[k] = {'path': p, 'offset': a, 'size': len(app), 'slot': e - a, 'appList': m}
+                    sw = app.find(b'TIDYPLUS-SWCH-1\0')   # start-up switch defaults (3.6.22+)
+                    if sw > 0: info[k]['swList'] = sw
         out['boards'][b] = info
         print(b, {k: v['size'] for k, v in info.items() if isinstance(v, dict)})
         continue
@@ -58,6 +60,8 @@ for b in ('v4', 'v4-r8', 'v4-mmc', 'v3', 'xiao'):
                     m = app.find(b'TIDYPLUS-APPS-1\0')
                     assert m > 0, p + ': no app list in it'
                     info[k] = {'path': p, 'offset': a, 'size': len(app), 'slot': e - a, 'appList': m}
+                    sw = app.find(b'TIDYPLUS-SWCH-1\0')   # start-up switch defaults (3.6.22+)
+                    if sw > 0: info[k]['swList'] = sw
             continue
         open(os.path.join(pd, name + '.bin'), 'wb').write(img)
         info[name] = {'path': f'firmware/parts/{b}/{name}.bin', 'offset': a, 'size': len(img), 'slot': e - a}
@@ -83,6 +87,9 @@ out['apps'] = [dict(zip(('name', 'bit', 'group', 'full', 'kb'), a)) for a in out
 # what the flasher installs: versions and build date (shown on the page)
 import re, datetime
 cfg = open(os.path.join(root, 'source/TidyOSPro/config.h')).read()
+# each board's own version (a release may rebuild only some boards): from the manifest its updater reads
+for b, m in (('v4', ''), ('v4-mmc', ''), ('v4-r8', '-r8'), ('v3', '-v3'), ('xiao', '-xiao')):
+    if b in out['boards']: out['boards'][b]['version'] = json.load(open(os.path.join(root, f'manifest-pro{m}.json')))['version']
 out['version'] = re.search(r'#define TIDYOS_VERSION "([^"]+)"', cfg).group(1)
 try: out['shelfVersion'] = json.load(open(os.path.join(root, 'shelf/ota/shelf-v4-dual.json')))['version']
 except Exception: out['shelfVersion'] = ''

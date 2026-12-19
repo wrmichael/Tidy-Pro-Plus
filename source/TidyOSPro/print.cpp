@@ -318,7 +318,11 @@ static void findTaskBody(void * arg)
     for (int i = 0; i < n; ++i) {
       String rp = MDNS.txt(i, "rp");
       String ty = MDNS.txt(i, "ty");
+      #if ESP_ARDUINO_VERSION_MAJOR >= 3
+      String ip = MDNS.address(i).toString();
+#else
       String ip = MDNS.IP(i).toString();
+#endif
       std::string label = (ty.length() ? ty : MDNS.hostname(i)).c_str();
       std::string uri = std::string("ipp://") + ip.c_str() + ":" + std::to_string(MDNS.port(i)) + "/" + (rp.length() ? rp.c_str() : "ipp/print");
       list.push_back({ label + "  (" + ip.c_str() + ")", uri });

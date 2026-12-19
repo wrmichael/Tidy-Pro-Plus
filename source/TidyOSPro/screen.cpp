@@ -49,7 +49,7 @@ static uint8_t *     s_prev = nullptr;   // what the browser has, row by row (PS
 static bool          s_rowOk[SCREEN_H];  // false = the browser has nothing for this row yet
 static uint32_t      s_apSince = 0, s_connSince = 0;
 static char          s_sentHome[80];      // last "home Wi-Fi" address sent to this browser
-static char          s_mediaQ[4][300];    // media commands waiting for the page (small ring)
+static char          s_mediaQ[4][400];    // media commands waiting for the page (small ring)
 static volatile uint8_t s_mqW = 0, s_mqR = 0;
 static portMUX_TYPE  s_mqMux = portMUX_INITIALIZER_UNLOCKED;
 static volatile int  s_mState = -1, s_mPos = 0, s_mDur = 0;
@@ -79,7 +79,7 @@ canvas{background:#00aaaa;touch-action:none;outline:none;cursor:default}
 <script>var MP=8081;
 var c=document.getElementById('c'),g=c.getContext('2d'),o=document.createElement('canvas');o.width=640;o.height=480;window.tidyScreen=o;
 var og=o.getContext('2d'),img=og.createImageData(640,480),px=new Uint32Array(img.data.buffer),ZK=1;
-var openAt=0,flap=0,lostAt=0,home=null,ws=null,bpp=2,pal=new Uint32Array(8),dirty=false,rx=0,kicked=false,down={},mx=-1,my=-1,mb=0,mDirty=false;
+var openAt=0,flap=0,lostAt=0,home=null,ws=null,bpp=2,pal=new Uint32Array(16),dirty=false,rx=0,kicked=false,down={},mx=-1,my=-1,mb=0,mDirty=false;
 var msg=document.getElementById('msg'),mt=document.getElementById('mt'),btn=document.getElementById('mb'),st=document.getElementById('st'),kb=document.getElementById('kb');
 function show(t,b){mt.textContent=t;btn.style.display=b?'':'none';msg.style.display=t?'flex':'none';}
 // sizing: whole device pixels when that fills most of the window (every pixel the same size = crisp text),
@@ -115,24 +115,27 @@ function connect(){
  ws.onopen=function(){lostAt=0;openAt=Date.now();lastRx=Date.now();show('');st.textContent='Connected';c.focus();var t=Math.floor(Date.now()/1000);send([6,t&255,t>>8&255,t>>16&255,t>>>24]);wxAt=0;fcAt=0;ctAt=0;nwAt=0;skAt=0;setTimeout(function(){weather();fieldWx();cityTemps();news();},300);setTimeout(stocks,2500);};   // all at once, as soon as the screen is up
  ws.onmessage=function(e){var d=new Uint8Array(e.data);rx+=d.length;lastRx=Date.now();
   if(d[0]==1){bpp=d[1];for(var i=0;i<d[2];i++)pal[i]=0xff000000|d[5+i*3]<<16|d[4+i*3]<<8|d[3+i*3];}
-  else if(d[0]==2){var y=d[1]|d[2]<<8,n=d[3],o=4,rb=bpp==1?80:bpp==2?160:240;
+  else if(d[0]==2){var y=d[1]|d[2]<<8,n=d[3],o=4,rb=bpp==1?80:bpp==2?160:bpp==4?320:240;
    for(var r=0;r<n;r++,y++,o+=rb){var p=y*640;
     if(bpp==1){for(var x=0;x<80;x++){var b=d[o+x];for(var i=7;i>=0;i--)px[p++]=pal[b>>i&1];}}
     else if(bpp==2){for(var x=0;x<160;x++){var b=d[o+x];px[p++]=pal[b>>6];px[p++]=pal[b>>4&3];px[p++]=pal[b>>2&3];px[p++]=pal[b&3];}}
+    else if(bpp==4){for(var x=0;x<320;x++){var b=d[o+x];px[p++]=pal[b>>4];px[p++]=pal[b&15];}}
     else{for(var k=0;k<80;k++){var q=o+k*3,v=d[q]|d[q+1]<<8|d[q+2]<<16;for(var i=0;i<8;i++)px[p++]=pal[v>>(21-3*i)&7];}}}
    dirty=true;}
   else if(d[0]==3&&d.length==1){kicked=true;show('TidyOS was opened in another browser.',true);}   // (before the row pieces, which also start with 3: this one was never seen, so two pages took turns)
   else if(d[0]==3){var cnt=d[1]|d[2]<<8,o=3;
-   for(var sg=0;sg<cnt;sg++){var y=d[o]|d[o+1]<<8,a=d[o+2],len=d[o+3];o+=4;var oe=o+len;
+   for(var sg=0;sg<cnt;sg++){var y=d[o]|d[o+1]<<8,a=d[o+2],len=d[o+3];if(bpp==4)len*=2;o+=4;var oe=o+len;
     if(bpp==1){var p=y*640+a*8;for(;o<oe;o++){var b=d[o];for(var i=7;i>=0;i--)px[p++]=pal[b>>i&1];}}
     else if(bpp==2){var p=y*640+a*4;for(;o<oe;o++){var b=d[o];px[p++]=pal[b>>6];px[p++]=pal[b>>4&3];px[p++]=pal[b>>2&3];px[p++]=pal[b&3];}}
+    else if(bpp==4){var p=y*640+a*4;for(;o<oe;o++){var b=d[o];px[p++]=pal[b>>4];px[p++]=pal[b&15];}}
     else{var p=y*640+a/3*8;for(;o<oe;o+=3){var v=d[o]|d[o+1]<<8|d[o+2]<<16;for(var i=0;i<8;i++)px[p++]=pal[v>>(21-3*i)&7];}}}
    dirty=true;}
   else if(d[0]==8){var t=new TextDecoder().decode(d.subarray(1)).split('\n');ver=t[0];upBase=parseInt(t[1])||0;upAt=Date.now();if(t[2]){try{localStorage.tidyHost=t[2];}catch(e){}}goStop();}
   else if(d[0]==9)media(new TextDecoder().decode(d.subarray(1)));
   else if(d[0]==7){var t=new TextDecoder().decode(d.subarray(1)).split('\n');
    if(!t[1]){var o=null;try{o=JSON.parse(localStorage.tidyHome||'null');}catch(e){}   // still joining: only where it's going (keep a known address)
-    home={ssid:t[0],ip:o&&o.ssid==t[0]?o.ip:'',host:t[2]||''};try{localStorage.tidyHome=JSON.stringify(home);}catch(e){}if(!home.ip)home=null;return;}
+    home={ssid:t[0],ip:o&&o.ssid==t[0]&&t[2]&&o.host==t[2]?o.ip:'',host:t[2]||''};   // (an address remembered for THIS board only: every board's hotspot page is the same 10.1.1.250, and another board's address was being offered)
+   try{localStorage.tidyHome=JSON.stringify(home);}catch(e){}if(!home.ip)home=null;return;}
    home={ssid:t[0],ip:t[1],host:t[2]||''};try{localStorage.tidyHome=JSON.stringify(home);}catch(e){}
    var hb=document.getElementById('home');
    if(location.hostname!=home.ip&&location.hostname.slice(-6)!='.local'){var hn=(home.host||'')+'.local';hb.innerHTML='TidyOS is on <b></b> now. Switch this device to that Wi-Fi, then open <a href="http://'+home.ip+'/">http://'+home.ip+'</a>'+(home.host?' or <a href="http://'+hn+'/">http://'+hn+'</a>':'');hb.querySelector('b').textContent=home.ssid;hb.style.display='block';}
@@ -154,6 +157,7 @@ var lastRx=0;setInterval(function(){if(ws&&ws.readyState==1&&Date.now()-lastRx>2
 // and this page goes there by itself as soon as this device can reach it.
 var goT=null;
 function goPlaces(){var h=home,host='';try{if(!h&&localStorage.tidyHome)h=JSON.parse(localStorage.tidyHome);host=localStorage.tidyHost||'';}catch(e){}
+ if(h&&h.host&&host&&h.host!=host)h={ssid:h.ssid,ip:'',host:host};   // remembered for another board: not its address
  if(h&&h.host)host=h.host;var L=[],here=location.hostname;
  if(h&&h.ip&&h.ip!=here)L.push({u:'http://'+h.ip+'/',t:'http://'+h.ip});
  if(host&&here!=host+'.local')L.push({u:'http://'+host+'.local/',t:'http://'+host+'.local'});
@@ -200,7 +204,8 @@ function auUnlock(){auMake();if(au.unl||au.getAttribute('src'))return;au.unl=1;i
 function blog(t){try{send([21].concat(Array.from(new TextEncoder().encode(String(t).slice(0,200)))));}catch(e){}}
 function auReport(){if(midiBusy){send([8,3,0,0,0,0]);return;}   // a MIDI song being made into a sound file: "on its way"
  if(!au||au.sil)return;   // (not while it's only the silent unlock clip)
- var t=au.currentTime|0,u=isFinite(au.duration)?au.duration|0:0,end=au.ended||(u>0&&au.currentTime>=au.duration-0.3&&au.paused);send([8,end?2:au.paused?0:1,t&255,t>>8&255,u&255,u>>8&255]);
+ var t=au.currentTime|0,u=isFinite(au.duration)?au.duration|0:0,end=au.ended||(u>0&&au.currentTime>=au.duration-0.3&&au.paused);var ld=!end&&!au.paused&&au.readyState<3&&!au.error;   // still loading: "getting ready" (3), so TidyOS waits instead of skipping it
+ send([8,end?2:au.paused?0:ld?3:1,t&255,t>>8&255,u&255,u>>8&255]);
  if('mediaSession' in navigator)try{navigator.mediaSession.playbackState=au.paused?'paused':'playing';}catch(e){}}
 // the phone's lock screen / notification player and a computer's media keys: the song's name, and
 // play, pause, stop and next work there too (next goes to TidyOS, which picks the song)
@@ -771,9 +776,9 @@ static bool flushOut(WiFiClient & c)
 
 static void sendPalette(WiFiClient & c)
 {
-  uint8_t m[3 + 8 * 3];
+  uint8_t m[3 + 16 * 3];
   int n = gColors;
-  m[0] = 1; m[1] = gColors == 8 ? 3 : gColors == 2 ? 1 : 2; m[2] = n;
+  m[0] = 1; m[1] = gColors == 16 ? 4 : gColors == 8 ? 3 : gColors == 2 ? 1 : 2; m[2] = n;
   for (int i = 0; i < n; ++i) { RGB888 p = themePal(i); m[3 + i * 3] = p.R; m[4 + i * 3] = p.G; m[5 + i * 3] = p.B; }
   wsSend(c, m, 3 + n * 3);
 }
@@ -805,13 +810,14 @@ static int s_scanY = 0;
 static size_t queueChanges()
 {
   if (outPending()) return 0;
-  const int rb = gColors == 8 ? 240 : gColors == 2 ? 80 : 160;
+  const int rb = gColors == 16 ? 320 : gColors == 8 ? 240 : gColors == 2 ? 80 : 160;
+  const int u = gColors == 16 ? 2 : 1;             // 16 colours: places and lengths count 2-byte steps (a row is 320 bytes)
   // What the browser has: a copy of every row (PSRAM), so only the changed part of a row is sent. A board
   // without PSRAM (the V3) can't spare that much, so it keeps a fingerprint of each row instead and sends
   // a changed row whole.
   static uint32_t * s_rowHash = nullptr;
   if (!s_prev && !s_rowHash) {
-    s_prev = (uint8_t *)heap_caps_malloc(SCREEN_H * 240, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    s_prev = (uint8_t *)heap_caps_malloc(SCREEN_H * 320, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!s_prev) s_rowHash = (uint32_t *)calloc(SCREEN_H, sizeof(uint32_t));
     if (!s_prev && !s_rowHash) return 0;
     memset(s_rowOk, 0, sizeof(s_rowOk));
@@ -819,7 +825,7 @@ static size_t queueChanges()
   const size_t cap = sizeof(s_ob) - 4;
   uint8_t * pay = s_ob + 4;
   size_t pl = 3; int cnt = 0, lastY = -1;
-  static uint8_t tmp[240];
+  static uint8_t tmp[320];
   for (int k = 0; k < SCREEN_H; ++k) {
     int y = (s_scanY + k) % SCREEN_H;
     const uint8_t * live = (const uint8_t *)fabgl::VGAPalettedController::sgetScanline(y);
@@ -831,13 +837,13 @@ static size_t queueChanges()
       memcpy(tmp, live, rb);
       h = 2166136261u;
       for (int i = 0; i < rb; ++i) h = (h ^ tmp[i]) * 16777619u;   // (of what's actually sent)
-      pay[pl++] = y & 255; pay[pl++] = y >> 8; pay[pl++] = 0; pay[pl++] = (uint8_t)rb;
+      pay[pl++] = y & 255; pay[pl++] = y >> 8; pay[pl++] = 0; pay[pl++] = (uint8_t)(rb / u);
       memcpy(pay + pl, tmp, rb); pl += rb;
       s_rowHash[y] = h; s_rowOk[y] = true;
       ++cnt; lastY = y;
       continue;
     }
-    uint8_t * prev = s_prev + y * 240;
+    uint8_t * prev = s_prev + y * 320;
     if (s_rowOk[y] && !memcmp(live, prev, rb)) continue;
     // copy first, then compare the copy: the other core may be drawing into this row right now, and the
     // browser must be known to have exactly what was sent
@@ -848,10 +854,11 @@ static size_t queueChanges()
       if (a == rb) continue;                       // (it changed back while being copied)
       while (b > a && tmp[b] == prev[b]) --b;
       if (gColors == 8) { a = a / 3 * 3; b = b / 3 * 3 + 2; }   // 8 colours: 3 bytes hold 8 pixels
+      if (u == 2) { a &= ~1; b |= 1; }
     }
     int len = b - a + 1;
     if (pl + 4 + len > cap) break;                 // full: the rest next time
-    pay[pl++] = y & 255; pay[pl++] = y >> 8; pay[pl++] = (uint8_t)a; pay[pl++] = (uint8_t)len;
+    pay[pl++] = y & 255; pay[pl++] = y >> 8; pay[pl++] = (uint8_t)(a / u); pay[pl++] = (uint8_t)(len / u);
     memcpy(pay + pl, tmp + a, len); pl += len;
     memcpy(prev + a, tmp + a, len);
     s_rowOk[y] = true;
@@ -1021,17 +1028,20 @@ static void handleHttp(WiFiClient c, const std::string & req)
   } else if (p == "/files" || p == "/files/") {
     // the file page (SD card + the board's storage, port 8081): start it for now (it stops by itself after 10 idle
     // minutes unless Wi-Fi sharing is on in Settings) and send the browser there, on the address it used to reach us
-    if (fileServerMediaReady()) {
+    // it needs its own 8 KB task and room for a few connections: with less than that free, say so
+    // (starting anyway took the screen's connection down with it)
+    bool room = fileServerRunning() || (ramFree() >= 22 * 1024 && ramBiggest() >= 10 * 1024);
+    if (room && fileServerMediaReady()) {
       char r[200];
       snprintf(r, sizeof(r), "HTTP/1.0 302 Found\r\nLocation: http://%s:%d/\r\nCache-Control: no-cache\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
                c.localIP().toString().c_str(), fileServerPort());
       c.print(r);
     } else {
       // it couldn't start (short on memory): say so, instead of sending the browser to a page that isn't there
-      char b[420];
+      char b[480];
       int n = snprintf(b, sizeof(b), "<!DOCTYPE html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>TidyOS Files</title>"
                        "<body style='font-family:system-ui;background:#00aaaa;padding:2em'><h2>Files couldn't start</h2>"
-                       "<p>TidyOS is short on memory right now (%u KB free). Close an app, then <a href='/files'>try again</a>.</p>",
+                       "<p>TidyOS is short on memory right now (%u KB free). Close an app or press Optimize on the taskbar, then <a href='/files'>try again</a>.</p>",
                        (unsigned)(ramFree() / 1024));
       char h[160];
       snprintf(h, sizeof(h), "HTTP/1.0 503 Service Unavailable\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nContent-Length: %d\r\nConnection: close\r\n\r\n", n);
@@ -1142,7 +1152,7 @@ static void apNetConfig()
   if (!ap) return;
   s_netMode = !s_captive && !gSet.hotspotCell;
   esp_netif_dhcps_stop(ap);
-  dhcps_offer_t give = (s_captive || s_netMode) ? 1 : 0;   // captive / "devices reach TidyOS": gateway + DNS = the board
+  tidy_dhcps_offer_t give = (s_captive || s_netMode) ? 1 : 0;   // captive / "devices reach TidyOS": gateway + DNS = the board
   esp_netif_dhcps_option(ap, ESP_NETIF_OP_SET, ESP_NETIF_ROUTER_SOLICITATION_ADDRESS, &give, sizeof(give));
   esp_netif_dhcps_option(ap, ESP_NETIF_OP_SET, ESP_NETIF_DOMAIN_NAME_SERVER, &give, sizeof(give));
   if (give) {
@@ -1176,6 +1186,7 @@ static void staPause(bool on)
   }
 }
 bool screenStaPaused() { return s_staPaused; }
+void screenStaResume() { s_staPaused = false; }
 
 static void apStart()
 {
@@ -1207,7 +1218,7 @@ static void apStart()
   // 15 dBm: reaches a laptop across the room or the next one (11 dBm was too weak for some Windows PCs),
   // still well short of the peaks that can dip the 3.3 V supply
   WiFi.setTxPower(WIFI_POWER_15dBm);
-  WiFi.setSleep(false);
+  netSetSleep(false);
   // plain WPA2 (this IDF's hotspot has no PMF), the usual beacon timing: what Windows drivers and older phones join best
   {
     wifi_config_t cfg;
@@ -1228,7 +1239,7 @@ static void apStart()
     esp_netif_t * apif = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");
     if (apif) {
       esp_netif_dhcps_stop(apif);
-      dhcps_offer_t none = 0;
+      tidy_dhcps_offer_t none = 0;
       esp_netif_dhcps_option(apif, ESP_NETIF_OP_SET, ESP_NETIF_ROUTER_SOLICITATION_ADDRESS, &none, sizeof(none));
       esp_netif_dhcps_option(apif, ESP_NETIF_OP_SET, ESP_NETIF_DOMAIN_NAME_SERVER, &none, sizeof(none));
       esp_netif_dhcps_start(apif);
@@ -1272,7 +1283,7 @@ static void apManage()
     static uint32_t emptySince = 0;
     int n = s_ap ? WiFi.softAPgetStationNum() : 0;
     if (n > 0) emptySince = 0; else if (!emptySince) emptySince = now;
-    if (s_ap && !sta && n > 0 && gSet.ssid.length() && now - s_apSince > 5000) staPause(true);
+    if (s_ap && !sta && n > 0 && !netJoining() && gSet.ssid.length() && now - s_apSince > 5000) staPause(true);
     else if (s_staPaused && (n == 0 && now - emptySince > 30000)) staPause(false);   // all gone for 30 s: look again
   }
   // on home Wi-Fi for 30 s and nobody uses the hotspot: close it (it holds memory, and it would sit on the router's
@@ -1388,6 +1399,7 @@ static void screenTask(void *)
     }
     if (s_ap && s_captive) for (int i = 0; i < 4; ++i) s_dns.processNextRequest();   // answer a burst of lookups promptly
     if (s_ap && s_udnsOn) dnsPoll();
+    ecoPoll();                           // power saving: rest after 2 quiet minutes, wake on input
     if (s_listening) pollHttp();
     if (s_view) {
       if (!s_ws.connected() || !pollInput(s_ws)) { dropViewer(); Serial.println("[TidyOS] browser left"); }
@@ -1408,8 +1420,7 @@ static void screenTask(void *)
         static char hn[24] = "";
         if (!hn[0]) strlcpy(hn, boardHost().c_str(), sizeof(hn));
         IPAddress ip = WiFi.localIP();
-        wifi_ap_record_t ap;
-        const char * ssid = esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? (const char *)ap.ssid : "";
+        const char * ssid = netSsid();                       // (not asked of the Wi-Fi chip from this task)
         int n = snprintf(m, sizeof(m), "\x07%.32s\n%u.%u.%u.%u\n%s", ssid, ip[0], ip[1], ip[2], ip[3], hn);
         if (n > 0 && n < (int)sizeof(m) && strcmp(m + 1, s_sentHome) != 0 && wsQueue((const uint8_t *)m, n))
           strncpy(s_sentHome, m + 1, sizeof(s_sentHome) - 1);
@@ -1419,19 +1430,23 @@ static void screenTask(void *)
         wsQueue(&hb, 1);
       }
       while (s_view && s_mqR != s_mqW && outPending() == 0) {
-        static uint8_t mm[224];
-        const char * cmd = s_mediaQ[s_mqR % 4];
-        size_t n = strlen(cmd);
+        static uint8_t mm[sizeof(s_mediaQ[0]) + 1];    // (was 224 bytes for up to 299: a song in a folder with a long
+        const char * cmd = s_mediaQ[s_mqR % 4];        //  name wrote past the end and never reached the browser)
+        size_t n = strnlen(cmd, sizeof(s_mediaQ[0]) - 1);
         mm[0] = 9; memcpy(mm + 1, cmd, n);
         if (!wsQueue(mm, n + 1)) break;
         s_mqR++;
         if (!flushOut(s_ws)) break;
       }
       if (s_view && !flushOut(s_ws)) { dropViewer(); Serial.println("[TidyOS] browser stopped receiving"); }
-      else if (s_view && now - lastFrame >= 50 && outPending() == 0) {
+      else if (s_view && outPending() == 0 && now - lastFrame >= (psramFound() && ramInternal() < 14 * 1024 ? 400u : 50u)) {
+        // Chip RAM short (boards with PSRAM): what's sent waits there until the browser has it, so on a weak link
+        // updates at full speed ate all of it (3.6.23 log: 2K left, then the page froze). One small batch at a time
+        // until it's back; the page stays connected.
+        const size_t most = psramFound() && ramInternal() < 14 * 1024 ? 1 : 8000;
         lastFrame = now;
         size_t budget = 0;
-        while (s_view && budget < 8000 && outPending() == 0) {
+        while (s_view && budget < most && outPending() == 0) {
           size_t n = queueChanges();
           if (!n) break;
           budget += n;

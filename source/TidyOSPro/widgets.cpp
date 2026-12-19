@@ -9,6 +9,7 @@ using namespace fabgl;
 TextArea::TextArea(uiWindow * parent, const Point & pos, const Size & size, bool editable_)
   : uiControl(parent, pos, size, true, 0), editable(editable_), font(&FONT_8x14)
 {
+  objectType().uiTextEdit = editable_;   // (takes typing: the P4's on-screen keyboard comes up for it)
   windowStyle().borderSize         = 1;
   windowStyle().focusedBorderSize  = 1;
   windowStyle().borderColor        = T.shadow;
@@ -714,6 +715,7 @@ void Sheet::readCSV(RSource & in)
 SheetGrid::SheetGrid(uiWindow * parent, const Point & pos, const Size & size, Sheet * s)
   : uiControl(parent, pos, size, true, 0), sheet(s)
 {
+  objectType().uiTextEdit = true;     // (takes typing: the P4's on-screen keyboard comes up for it)
   windowStyle().borderSize         = 1;
   windowStyle().focusedBorderSize  = 1;
   windowStyle().borderColor        = T.shadow;

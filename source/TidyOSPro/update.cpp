@@ -120,7 +120,9 @@ static bool verifyPeer(WiFiClientSecure & c, const std::string & host)
 
 #define UPD_HOST "hardwaremack-prog.github.io"   // this repo's pages (where the V3 / V4 builds are)
 #define UPD_BASE "/Tidy-Pro-Plus/"
-#if defined(TIDYOS_XIAO)
+#if defined(TIDYOS_P4)
+  #define UPD_MANIFEST "manifest-pro-p4.json"     // Waveshare ESP32-P4-WIFI6-Touch-LCD-7B
+#elif defined(TIDYOS_XIAO)
   #define UPD_MANIFEST "manifest-pro-xiao.json"
 #elif defined(TIDYOS_V3)
   #define UPD_MANIFEST "manifest-pro-v3.json"

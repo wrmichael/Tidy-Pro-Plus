@@ -29,7 +29,11 @@ static void say(const char * fmt, ...)
   if (n < 0) return;
   n = 4 + (n > (int)sizeof(b) - 6 ? (int)sizeof(b) - 6 : n);
   b[n++] = '\n';
+#if CONFIG_IDF_TARGET_ESP32P4
+  logRawWrite((const uint8_t *)b, n);          // (answers to the page, not log lines: kept out of the SD card's log)
+#else
   Serial.write((const uint8_t *)b, n);         // one write per line: log lines from other tasks can't land inside it
+#endif
   Serial.flush();
 }
 
@@ -140,6 +144,7 @@ static void usbFilesTask(void *)
 
 void usbFilesLine(const std::string & line)       // from the serial keyboard (input.cpp), a line after its "~"
 {
+  ecoTouch();                 // a USB copy counts as use: full speed while it runs
   if (!s_q) {
     s_q = xQueueCreate(4, sizeof(char *));
     xTaskCreatePinnedToCore(usbFilesTask, "usbfs", 8192, nullptr, 2, nullptr, 1);

@@ -186,7 +186,7 @@ def svg_xiao(app):
     spx = lambda k: sx + 95 + k * 48
     o = head(W, H, f'Bi-color OLED screen → {a["name"]} on a Seeed XIAO ESP32S3',
              ['Four wires: GND to GND, VCC to 3V3, SCL to D5, SDA to D4. Found by itself on the next start.',
-              'Same pins with or without the Wio-SX1262 LoRa board stacked underneath.'])
+              'LoRa board on top? Still solder to the XIAO (the lower board): the LoRa board\'s own hole above D4 is RF-SW, not D4.'])
     module(o, sx, sy, sw, sh, [c[0] for c in sd], spx, *a['xiao'])
     # board
     o.append(f'<rect x="{xb}" y="{yb}" width="{wb}" height="{hb}" rx="18" fill="#141a22" stroke="#3a4a5c" stroke-width="3"/>')
@@ -195,7 +195,7 @@ def svg_xiao(app):
     o.append(f'<rect x="{xb + wb / 2 - 50}" y="{yb + 160}" width="100" height="150" rx="6" fill="#b9c0c8" stroke="#7d8793" stroke-width="3"/>')
     o.append(f'<text x="{xb + wb / 2}" y="{yb + 230}" fill="#2a2f36" font-size="17" font-weight="700" text-anchor="middle">XIAO</text>')
     o.append(f'<text x="{xb + wb / 2}" y="{yb + 252}" fill="#2a2f36" font-size="15" font-weight="700" text-anchor="middle">ESP32S3</text>')
-    o.append(f'<text x="{xb + wb / 2}" y="{yb + hb - 22}" fill="#6b7d90" font-size="13" text-anchor="middle">top side, USB-C up</text>')
+    o.append(f'<text x="{xb + wb / 2}" y="{yb + hb - 22}" fill="#6b7d90" font-size="13" text-anchor="middle">the XIAO itself, top side, USB-C up</text>')
     used = {(c[3], c[4]): c[2] for c in sd}
     for side, names, x, tx, anc in (('L', L, lx, lx + 22, 'start'), ('R', R, rx, rx - 22, 'end')):
         for i, n in enumerate(names):
@@ -224,10 +224,56 @@ def svg_xiao(app):
     return '\n'.join(o)
 
 
+def svg_xiao_inline(app):
+    """The screen straight onto D2-D5, seen from the XIAO's underside (that side becomes the front)."""
+    a = APPS[app]
+    W, H = 1200, 900
+    o = head(W, H, f'OLED screen straight onto the XIAO ({a["name"]})',
+             ['No wires: the four pins go on D2, D3, D4 and D5 of the XIAO itself, on its underside (the LoRa board covers the top).',
+              'Switch "OLED screen" to Inline and VGA off BEFORE fitting it. VGA and this can\'t be used together.'])
+    s = 21.5                                   # pixels per mm
+    xb, yb, wb, hb = 330, 232, 17.8 * s, 21 * s
+    o.append(f'<rect x="{xb}" y="{yb}" width="{wb}" height="{hb}" rx="18" fill="#141a22" stroke="#3a4a5c" stroke-width="3"/>')
+    o.append(f'<rect x="{xb + wb / 2 - 105}" y="{yb - 32}" width="210" height="60" rx="14" fill="#5f6b78" stroke="#9aa4ae" stroke-width="3"/>')
+    o.append(f'<text x="{xb + wb / 2}" y="{yb + 5}" fill="#fff" font-size="15" font-weight="700" text-anchor="middle">USB-C</text>')
+    px, rowy = xb + wb - 1.28 * s, lambda i: yb + hb / 2 + (i - 3) * 2.54 * s
+    L = ['D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6']
+    use = {2: ('GND', '#9aa4ae'), 3: ('VCC', '#ff5a5a'), 4: ('SCL', '#3aa0ff'), 5: ('SDA', '#4cd964')}
+    # the screen: its pin edge on the D0-D6 side, the rest over the board
+    cy = (rowy(2) + rowy(5)) / 2
+    sx1 = px + 1.6 * s; sx0 = sx1 - 27.8 * s; sy0 = cy - 13.75 * s; sy1 = cy + 13.75 * s
+    o.append(f'<rect x="{sx0}" y="{sy0}" width="{sx1 - sx0}" height="{sy1 - sy0}" rx="10" fill="#1d4f91" fill-opacity="0.72" stroke="#3a76c4" stroke-width="3"/>')
+    gx0, gx1 = sx1 - 20.5 * s, sx1 - 5.5 * s
+    o.append(f'<rect x="{gx0}" y="{sy0 + 18}" width="{gx1 - gx0}" height="{sy1 - sy0 - 36}" rx="6" fill="#05080c" stroke="#2b3440" stroke-width="3"/>')
+    o.append(f'<rect x="{gx1 - 66}" y="{sy0 + 24}" width="60" height="{sy1 - sy0 - 48}" fill="#15130a"/>')
+    for tx, t, c, fs in ((gx1 - 28, 'TidyOS Pro 12:45', '#ffd34d', 24), (gx0 + 170, 'TidyOS-xxxxxx', '#3aa0ff', 24), (gx0 + 90, 'http://10.1.1.250', '#3aa0ff', 24)):
+        o.append(f'<text transform="translate({tx},{cy}) rotate(90)" fill="{c}" font-size="{fs}" font-family="monospace" text-anchor="middle">{t}</text>')
+    o.append(f'<rect x="{xb}" y="{yb}" width="{wb}" height="{hb}" rx="18" fill="none" stroke="#8ea0b3" stroke-width="2" stroke-dasharray="8 7"/>')
+    for i, n in enumerate(L):
+        y = rowy(i)
+        if i in use:
+            lab, col = use[i]
+            o.append(f'<circle cx="{px}" cy="{y}" r="14" fill="{col}" stroke="#fff" stroke-width="2"/>')
+            o.append(f'<path d="M{px + 14},{y} L{sx1 + 60},{y}" stroke="{col}" stroke-width="5"/>')
+            o.append(f'<text x="{sx1 + 74}" y="{y + 7}" fill="{col}" font-size="22" font-weight="700">{lab} on {n}</text>')
+        else:
+            o.append(f'<circle cx="{px}" cy="{y}" r="9" fill="#0b0f14" stroke="#8ea0b3" stroke-width="3"/>')
+            o.append(f'<text x="{sx1 + 74}" y="{y + 6}" fill="#6b7d90" font-size="17">{n} (cut flush)</text>')
+    o.append(f'<text x="{sx1 + 74}" y="{yb - 34}" fill="#cfd8e3" font-size="17" font-weight="700">Seen from UNDERNEATH,</text>')
+    o.append(f'<text x="{sx1 + 74}" y="{yb - 10}" fill="#cfd8e3" font-size="17" font-weight="700">USB-C at the top</text>')
+    for k, t in enumerate(['Goes by a screen that reads GND VCC SCL SDA. If yours reads VCC GND SCL SDA, it fits the same way: choose "Inline V" instead.',
+                           'Check the order printed on the screen first: the wrong setting powers it backwards. The SD card and the LoRa radio still work.',
+                           'Cut EVERY other pin flush (D0, D1, D6 and the whole other side) and keep a 2 mm insulating spacer under the screen, or its back can short on them.',
+                           'D2 and D3 give the screen its power (about 20 mA). Dashed: the XIAO behind it.']):
+        o.append(f'<text x="40" y="{812 + k * 23}" fill="#8ea0b3" font-size="16">{t}</text>')
+    o.append('</svg>')
+    return '\n'.join(o)
+
+
 if __name__ == '__main__':
     out, app = sys.argv[1], sys.argv[2]
     kinds = sys.argv[3].split(',') if len(sys.argv) > 3 else ['esp32', 'esp32-inline', 'xiao']
-    f = {'esp32': svg_esp32, 'esp32-inline': svg_esp32_inline, 'xiao': svg_xiao}
+    f = {'esp32': svg_esp32, 'esp32-inline': svg_esp32_inline, 'xiao': svg_xiao, 'xiao-inline': svg_xiao_inline}
     for k in kinds:
         p = f'{out}/oled-bicolor-{app}-{k}.svg'
         open(p, 'w').write(f[k](app))

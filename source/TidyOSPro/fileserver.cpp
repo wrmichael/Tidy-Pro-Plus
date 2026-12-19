@@ -5,6 +5,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <atomic>
+#include <errno.h>
+#include <esp_heap_caps.h>
 #include "fileserver.h"
 #include "net.h"
 #include "core.h"
@@ -18,6 +20,7 @@ static volatile bool s_taskStarted = false;
 #endif
 static WiFiServer s_srv(FILES_PORT);
 static volatile bool s_media = false;
+static volatile uint32_t s_lastReq = 0;   // the last request answered (0 = none yet): the Files page in use keeps it up
 static volatile uint32_t s_lastUse = 0;   // media serving switches itself off after 10 idle minutes     // on for the music player / full-colour pictures
 static bool s_listening = false;
 
@@ -101,13 +104,30 @@ async function post(u){const r=await fetch(u,{method:'POST'});const j=await r.js
 async function del(p){if(!confirm('Delete '+p.split('/').pop()+'?'))return;try{await post('/api/delete?path='+encodeURIComponent(p));load()}catch(e){alert(e.message)}}
 async function ren(p){const o=p.split('/').pop(),n=prompt('New name',o);if(!n||n==o)return;try{await post('/api/rename?path='+encodeURIComponent(p)+'&to='+encodeURIComponent(n));load()}catch(e){alert(e.message)}}
 async function mk(){if(cwd=='/'){alert('Open the SD card first');return}if(cwd.startsWith('/flash')){alert("The board's own storage can't have folders. Turn the SD card on in TidyOS (Switches > SD card) for folders.");return}const n=prompt('Folder name');if(!n)return;try{await post('/api/mkdir?path='+encodeURIComponent(cwd+'/'+n));load()}catch(e){alert(e.message)}}
-function up(files){if(cwd=='/'){alert('Open the SD card first');return}let q=[...files],ok=0,bad=[],room=free;
- const next=()=>{const f=q.shift();if(!f){$('#prog').innerHTML='';$('#msg').textContent=(ok?ok+' file'+(ok==1?'':'s')+' uploaded. ':'')+(bad.length?'Not uploaded: '+bad.join('; '):'');load();return}
-  if(room>=0&&f.size+4096>room){bad.push(f.name+' (not enough room: '+sz(Math.max(0,room))+' free'+(cwd.startsWith('/flash')?'; turn the SD card on for more':'')+')');next();return}
-  $('#prog').innerHTML=esc(f.name)+(q.length?' <span style="color:#555">('+q.length+' more after this)</span>':'')+'<div class="bar"><i></i></div>';const x=new XMLHttpRequest();
-  x.upload.onprogress=e=>{if(e.lengthComputable)$('.bar i').style.width=(100*e.loaded/e.total)+'%'};
-  x.onload=()=>{if(x.status==200){ok++;if(room>=0)room-=f.size}else bad.push(f.name+' ('+((x.responseText.match(/"error":"([^"]*)/)||[])[1]||('error '+x.status))+')');setTimeout(next,300)};
-  x.onerror=()=>{bad.push(f.name+' (the connection dropped)');setTimeout(next,1500)};
+function up(files){if(cwd=='/'){alert('Open the SD card first');return}let all=[...files],N=all.length,i=-1,ok=0,bad=[],room=free,tot=all.reduce((a,f)=>a+f.size,0),doneB=0,st=all.map(()=>0),why=[];
+ // several files: which one it's on, how far the whole batch is, and a list ticking off (st: 0 waiting, 1 copying, 2 done, 3 not copied)
+ let rn='';const draw=(ld)=>{const f=all[i],cur=doneB+(st[i]==2?0:ld||0);let h='<b>File '+(i+1)+' of '+N+':</b> '+esc(f.name)+' <span style="color:#555">'+sz(ld||0)+' of '+sz(f.size)+rn+'</span><div class="bar"><i style="width:'+(f.size?100*(ld||0)/f.size:100)+'%"></i></div>';
+  if(N>1){h+='All files: '+sz(cur)+' of '+sz(tot)+' ('+(tot?Math.round(100*cur/tot):100)+'%)<div class="bar"><i style="width:'+(tot?100*cur/tot:100)+'%"></i></div><div style="max-height:9em;overflow:auto;font-size:13px;margin-top:4px">'+
+   all.map((g,k)=>'<div style="color:'+(st[k]==3?'#a00':st[k]==2?'#060':st[k]==1?'#000':'#777')+'">'+(st[k]==2?'&#10003; ':st[k]==3?'&#10007; ':st[k]==1?'&#9654; ':'&middot; ')+esc(g.name)+(st[k]==3?' ('+esc(why[k]||'')+')':'')+'</div>').join('')+'</div>'}
+  $('#prog').innerHTML=h};
+ const fail=(m)=>{st[i]=3;why[i]=m;bad.push(all[i].name+' ('+m+')');doneB+=all[i].size};
+ const next=()=>{i++;const f=all[i];if(!f){$('#prog').innerHTML='';$('#msg').textContent=(ok?ok+' of '+N+' file'+(N==1?'':'s')+' uploaded. ':'')+(bad.length?'Not uploaded: '+bad.join('; '):'');load();return}
+  if(room>=0&&f.size+4096>room){fail('not enough room: '+sz(Math.max(0,room))+' free'+(cwd.startsWith('/flash')?'; turn the SD card on for more':''));next();return}
+  st[i]=1;rn='';draw(0);send1(f,0)};
+ // one file. It never waits forever: no progress for 25 s (or no answer 25 s after the last byte) = stuck, and a
+ // stuck or dropped file is tried once more before going on to the next (it used to sit on the 2nd file for good)
+ const send1=(f,tries)=>{const x=new XMLHttpRequest();let last=Date.now(),over=false,lim=25000;
+  const end=()=>{if(over)return false;over=true;clearInterval(w);return true};
+  const again=(m)=>{if(!end())return;if(tries<1){rn=' (trying it again)';draw(0);setTimeout(()=>send1(f,tries+1),2500)}else{fail(m);draw(0);setTimeout(next,1500)}};
+  const w=setInterval(()=>{if(Date.now()-last>lim){again('TidyOS stopped answering');try{x.abort()}catch(e){}}},1000);
+  x.upload.onprogress=e=>{last=Date.now();if(e.lengthComputable)draw(e.loaded)};
+  // (the last bytes can sit in this computer's network buffer for a while: the board takes them in at its own pace,
+  // maybe 40 KB/s, so after "all sent" it gets 30 s plus a second for every 8 KB before it counts as stuck)
+  x.upload.onload=()=>{last=Date.now();lim=30000+f.size/8};
+  x.onload=()=>{const em=(x.responseText.match(/"error":"([^"]*)/)||[])[1]||('error '+x.status);
+   if(x.status!=200&&x.status!=507&&x.status!=400){again(em);return}   // a write or connection hiccup: once more
+   if(!end())return;if(x.status==200){ok++;st[i]=2;doneB+=f.size;if(room>=0)room-=f.size}else fail((x.responseText.match(/"error":"([^"]*)/)||[])[1]||('error '+x.status));draw(st[i]==2?f.size:0);setTimeout(next,300)};
+  x.onerror=()=>again('the connection dropped');
   x.open('PUT','/api/file?path='+encodeURIComponent(cwd+'/'+f.name));x.send(f)};next()}
 // several files at once: fetched one after another, put together as a plain (stored) ZIP here in the browser
 const T=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
@@ -123,11 +143,18 @@ async function walk(dir,rel,out){const j=await (await fetch('/api/list?path='+en
  for(const it of j.items){if(it.d)await walk(dir+'/'+it.n,rel+it.n+'/',out);else out.push({p:dir+'/'+it.n,n:rel+it.n,s:it.s})}return out}
 function save(name,blob){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
 let busy=false;
+// one file, read bit by bit: no new bytes for 25 s = stuck, so it's dropped and tried once more (a download that
+// stalled used to leave "Downloading 1 of 3" up for good)
+async function get1(f,tries){const ac=new AbortController();let last=Date.now();const w=setInterval(()=>{if(Date.now()-last>25000)ac.abort()},1000);
+ try{const r=await fetch('/api/file?path='+encodeURIComponent(f.p),{signal:ac.signal,cache:'no-store'});if(!r.ok)throw new Error(f.n+': '+r.status);
+  const rd=r.body.getReader(),parts=[];let n=0;for(;;){const{done,value}=await rd.read();if(done)break;last=Date.now();parts.push(value);n+=value.length}
+  const d=new Uint8Array(n);let o=0;for(const p of parts){d.set(p,o);o+=p.length}return d}
+ catch(e){if(tries<1){await new Promise(z=>setTimeout(z,2500));return get1(f,tries+1)}throw new Error(f.n+': '+(e.name=='AbortError'?'TidyOS stopped answering':e.message))}
+ finally{clearInterval(w)}}
 async function dl(list){if(busy)return;if(!list.length){$('#dlmsg').textContent='Tick some files or folders first.';return}busy=true;
  const tot=list.reduce((a,f)=>a+f.s,0)||1,t0=Date.now();let done=0;const got=[];
  try{for(let i=0;i<list.length;i++){const f=list[i];$('#dlmsg').textContent='Downloading '+(i+1)+' of '+list.length+': '+f.n+'  ('+sz(done)+' of '+sz(tot)+')';
-   const r=await fetch('/api/file?path='+encodeURIComponent(f.p));if(!r.ok)throw new Error(f.n+': '+r.status);
-   const d=new Uint8Array(await r.arrayBuffer());done+=d.length;got.push({n:f.n,d})}
+   const d=await get1(f,0);done+=d.length;got.push({n:f.n,d})}
   const nm=(cwd.split('/').filter(x=>x).join('-')||'board')+'.zip',s=((Date.now()-t0)/1000).toFixed(0);
   if(got.length==1&&!got[0].n.includes('/'))save(got[0].n,new Blob([got[0].d]));else save(nm,zip(got));
   $('#dlmsg').textContent='Downloaded '+(got.length==1?got[0].n:got.length+' files as '+nm)+' ('+sz(done)+' in '+s+' s). Look in your Downloads.'}
@@ -193,6 +220,17 @@ static void send(WiFiClient & c, int code, const char * type, const std::string 
   c.write((const uint8_t *)h, strlen(h));
   for (size_t i = 0; i < body.size(); i += 1400) c.write((const uint8_t *)body.data() + i, std::min((size_t)1400, body.size() - i));
   gNetTx += body.size();
+}
+
+// The Files page itself, straight from flash. (It used to go through send() above, which first made a
+// copy of all of it in RAM - one big piece the board often doesn't have with the mesh on.)
+static void sendPage(WiFiClient & c, const char * page, size_t n)
+{
+  char h[200];
+  snprintf(h, sizeof(h), "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %u\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", (unsigned)n);
+  c.write((const uint8_t *)h, strlen(h));
+  for (size_t i = 0; i < n && c.connected(); i += 1400) c.write((const uint8_t *)page + i, std::min((size_t)1400, n - i));
+  gNetTx += n;
 }
 
 static void sendErr(WiFiClient & c, int code, const std::string & msg) { send(c, code, "application/json", "{\"error\":\"" + jsonEsc(msg) + "\"}"); }
@@ -264,13 +302,25 @@ static long s_rangeEnd = -1;
 static const long RANGE_PIECE = 192 * 1024;   // a range answer is at most this much: the browser asks for the next
                                               // piece, so it can start playing (and probe the song) without waiting
 
-static void sendFile(WiFiClient & c, const std::string & path, bool download)
+static void sendFile(WiFiClient & c, const std::string & path, bool download, bool song = false)
 {
   if (!safePath(path)) { sendErr(c, 400, "Not allowed"); return; }
   FILE * f = fopen(path.c_str(), "rb");
   if (!f) { sendErr(c, 404, "File not found"); return; }
+  // A song for the browser's player (?a=1): an MP3's ID3 tag (title, artist, cover picture) is left out, so the
+  // player gets the sound straight away. With a cover picture in it, Chrome read 2 MB or more of the song before
+  // it would start (it takes the picture for a video), which at the board's ~45 KB/s was 30-60 s: TidyOS gave up
+  // on the song long before, and went on to the next. (The browser shows the name from the file name anyway.)
+  long base = 0;
+  if (song && !strcmp(fileExt(path.c_str()), "mp3")) {
+    uint8_t t[10];
+    if (fread(t, 1, 10, f) == 10 && t[0] == 'I' && t[1] == 'D' && t[2] == '3' && !((t[6] | t[7] | t[8] | t[9]) & 0x80))
+      base = 10 + ((long)t[6] << 21 | (long)t[7] << 14 | (long)t[8] << 7 | t[9]) + ((t[5] & 0x10) ? 10 : 0);
+  }
   fseek(f, 0, SEEK_END);
   long size = ftell(f);
+  if (base >= size) base = 0;
+  size -= base;
   long from = (s_rangeStart > 0 && s_rangeStart < size) ? s_rangeStart : 0;
   if (s_rangeStart == 0 && s_rangeEnd <= -2) { from = std::max(0L, size + 2 + s_rangeEnd); s_rangeEnd = size - 1; }   // suffix range
   long to = size - 1;
@@ -278,7 +328,7 @@ static void sendFile(WiFiClient & c, const std::string & path, bool download)
     if (s_rangeEnd >= from && s_rangeEnd < size) to = s_rangeEnd;
     if (to - from + 1 > RANGE_PIECE) to = from + RANGE_PIECE - 1;
   }
-  fseek(f, from, SEEK_SET);
+  fseek(f, base + from, SEEK_SET);
   std::string name = path.substr(path.rfind('/') + 1);
   char h[400], cr[80] = "";
   if (s_rangeStart >= 0) snprintf(cr, sizeof(cr), "Content-Range: bytes %ld-%ld/%ld\r\n", from, to, size);
@@ -287,16 +337,40 @@ static void sendFile(WiFiClient & c, const std::string & path, bool download)
            s_rangeStart >= 0 ? "206 Partial Content" : "200 OK", mimeOf(path), to - from + 1, cr,
            download ? "Content-Disposition: attachment; filename=\"" : "", download ? name.c_str() : "", download ? "\"\r\n" : "");
   c.write((const uint8_t *)h, strlen(h));
-  uint8_t buf[1400];
+  // read the card 4 KB at a time (whole sectors: quicker than 1400-byte pieces), 1400 if memory is short
+  uint8_t small[1400];
+  size_t bsz = 4096;
+  uint8_t * buf = (uint8_t *)heap_caps_malloc(bsz, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);   // (internal RAM, not PSRAM)
+  if (!buf) { buf = small; bsz = sizeof(small); }
+  // Every piece is read twice and only sent when both reads agree (up to 4 tries, then the last pair's match is
+  // taken). On a board where the card's data line picks up noise from the Wi-Fi radio, single bits came back
+  // flipped now and then - different on every read - and the browser stopped songs as "malformed". Reading
+  // twice costs card time, not Wi-Fi time: the card reads ~10x faster than the Wi-Fi sends here.
+  uint8_t * chk = (buf != small) ? (uint8_t *)heap_caps_malloc(bsz, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) : nullptr;
   long left = to - from + 1;
+  long pos = base + from;
   size_t n;
   uint32_t rest = millis();
-  while (left > 0 && (n = fread(buf, 1, (size_t)std::min(left, (long)sizeof(buf)), f)) > 0) {
+  int fixed = 0;
+  while (left > 0 && (n = fread(buf, 1, (size_t)std::min(left, (long)bsz), f)) > 0) {
+    if (chk) {
+      for (int t = 0; t < 4; ++t) {
+        fseek(f, pos, SEEK_SET);
+        if (fread(chk, 1, n, f) != n || memcmp(buf, chk, n) == 0) break;
+        ++fixed;
+        memcpy(buf, chk, n);                        // they differ: take the newer read and check it again
+      }
+      fseek(f, pos + n, SEEK_SET);
+    }
     if (millis() - rest >= 50) { vTaskDelay(1); rest = millis(); }   // (as in receiveFile)
     if (c.write(buf, n) != n) break;
     gNetTx += n;
     left -= n;
+    pos += n;
   }
+  if (fixed) Serial.printf("[TidyOS] file server: %d piece(s) of %s read differently twice - read again (card noise?)\n", fixed, name.c_str());
+  if (chk) free(chk);
+  if (buf != small) free(buf);
   fclose(f);
 }
 
@@ -306,10 +380,15 @@ static void receiveFile(WiFiClient & c, const std::string & path, long len)
   std::string tmp = path + ".part";
   FILE * f = fopen(tmp.c_str(), "wb");
   if (!f) { sendErr(c, 500, "Can't write there (is the card full or read-only?)"); return; }
-  uint8_t buf[1400];
+  uint8_t small[1400];                          // 4 KB pieces to the card (whole sectors), 1400 if memory is short
+  size_t bsz = 4096;
+  uint8_t * buf = (uint8_t *)heap_caps_malloc(bsz, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);   // (internal RAM, not PSRAM)
+  if (!buf) { buf = small; bsz = sizeof(small); }
+  struct Free { uint8_t * b, * s; ~Free() { if (b != s) free(b); } } freeBuf{buf, small};
   long got = 0;
   uint32_t last = millis(), rest = millis();
   bool ok = true, full = false;
+  int werr = 0;
   while (got < len) {
     // a big upload arriving fast never waits, so give the rest of core 0 (and the watchdog's idle task)
     // a moment every 50 ms: copying several songs in a row used to trip the task watchdog and restart TidyOS
@@ -317,12 +396,12 @@ static void receiveFile(WiFiClient & c, const std::string & path, long len)
     int av = c.available();
     if (av <= 0) {
       if (!c.connected() || millis() - last > 15000) { ok = false; break; }
-      delay(2);
+      delay(1);
       continue;
     }
-    int r = c.read(buf, std::min((long)sizeof(buf), std::min((long)av, len - got)));
+    int r = c.read(buf, std::min((long)bsz, std::min((long)av, len - got)));
     if (r <= 0) continue;
-    if (fwrite(buf, 1, r, f) != (size_t)r) { ok = false; full = true; break; }
+    if (fwrite(buf, 1, r, f) != (size_t)r) { werr = errno; ok = false; full = true; break; }
     got += r;
     gNetRx += r;
     last = millis();
@@ -331,11 +410,14 @@ static void receiveFile(WiFiClient & c, const std::string & path, long len)
   if (full && c.connected()) {        // the card is full (or a write failed): take in the rest, so the
     uint32_t t0 = millis();                       // browser gets the answer instead of a dropped connection
     while (got < len && c.connected() && millis() - t0 < 60000) {
-      int r = c.read(buf, std::min((long)sizeof(buf), len - got));
+      int r = c.read(buf, std::min((long)bsz, len - got));
       if (r > 0) { got += r; t0 = millis(); } else delay(2);
     }
     remove(tmp.c_str());
-    sendErr(c, 507, "Not enough room for it there");
+    // (it said "not enough room" for any failed write, even with gigabytes free: now the card's real answer)
+    Serial.printf("[TidyOS] upload: writing %s failed after %ld bytes (errno %d)\n", path.c_str(), got, werr);
+    if (werr == ENOSPC) sendErr(c, 507, "Not enough room for it there");
+    else sendErr(c, 500, "The card didn't take it (write error " + std::to_string(werr) + ") - try it again");
     return;
   }
   if (!ok) { remove(tmp.c_str()); sendErr(c, 500, "Upload stopped part way"); return; }
@@ -346,6 +428,7 @@ static void receiveFile(WiFiClient & c, const std::string & path, long len)
 
 static void handle(WiFiClient & c)
 {
+  ecoTouch();                       // a file going to or from the browser (songs too) counts as use: no power-saving naps
   s_rangeStart = s_rangeEnd = -1;
   std::string line, method, target;
   long len = 0;
@@ -381,14 +464,14 @@ static void handle(WiFiClient & c)
                             "Access-Control-Allow-Headers: Content-Type\r\nAccess-Control-Max-Age: 600\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
     c.write((const uint8_t *)R, strlen(R));
   }
-  else if (path == "/" || path == "/index.html") send(c, 200, "text/html; charset=utf-8", PAGE);
+  else if (path == "/" || path == "/index.html") sendPage(c, PAGE, sizeof(PAGE) - 1);
   else if (path == "/api/list") listDir(c, p.empty() ? "/" : p);
   else if (path.compare(0, 5, "/run/") == 0 && method == "GET") {     // a web page and its files, by path (HTML games / programs)
     std::string f = urlDecode(path.substr(4));
     if (!f.empty() && f.back() == '/') f += "index.html";
     sendFile(c, f, false);
   }
-  else if (path == "/api/file" && method == "GET") sendFile(c, p, param(query, "dl") == "1");
+  else if (path == "/api/file" && method == "GET") sendFile(c, p, param(query, "dl") == "1", param(query, "a") == "1");
   else if (path == "/api/file" && (method == "PUT" || method == "POST")) receiveFile(c, p, len);
   else if (path == "/api/delete" && method == "POST") {
     if (!safePath(p) || p == "/SD" || p == "/flash" || p == FLASH_HOME) sendErr(c, 400, "Not allowed");
@@ -415,28 +498,82 @@ static void handle(WiFiClient & c)
 
 static volatile bool s_stopNow = false;   // Optimize: close up now, not after 20 s
 
+// Several connections at once, like the desktop's own server (screen.cpp): browsers open spare connections early and
+// may send nothing on them. Taking one connection at a time and waiting on it, a silent spare stood in front of the
+// next real request - the 2nd file of an upload (or the next piece of a song) then waited behind it, and with a few of
+// those the page looked locked up. Now up to 4 are held, whichever has a request is answered, silent ones go after 4 s.
+struct FPend { WiFiClient c; uint32_t t0 = 0; bool used = false; };
+static FPend s_fp[4];
+static void dropPending() { for (auto & p : s_fp) if (p.used) { p.c.stop(); p.c = WiFiClient(); p.used = false; } }
+
+static bool pollClients()            // true if a request was answered
+{
+  for (int n = 0; n < 4; ++n) {                 // take in what's waiting, while there's a free slot (the rest wait
+    int slot = -1;                              // their turn: throwing out the oldest reset a song's next piece)
+    for (int i = 0; i < 4; ++i) if (!s_fp[i].used) { slot = i; break; }
+    if (slot < 0) break;
+    WiFiClient c = s_srv.available();
+    if (!c) break;
+    s_fp[slot].c = c; s_fp[slot].t0 = millis(); s_fp[slot].used = true;
+  }
+  int pick = -1; uint32_t first = 0xFFFFFFFF;
+  for (int i = 0; i < 4; ++i) {
+    auto & p = s_fp[i];
+    if (!p.used) continue;
+    if (p.c.available() > 0) { if (p.t0 < first) { first = p.t0; pick = i; } continue; }
+    if (!p.c.connected() || millis() - p.t0 > 4000) { p.c.stop(); p.c = WiFiClient(); p.used = false; }
+  }
+  if (pick < 0) return false;
+  WiFiClient c = s_fp[pick].c;
+  s_fp[pick].c = WiFiClient(); s_fp[pick].used = false;
+  s_lastUse = s_lastReq = millis();
+  handle(c);
+  s_lastUse = s_lastReq = millis();             // (a big upload can take minutes: count from its end)
+  return true;
+}
+
 static void serverTask(void *)
 {
   uint32_t idleSince = 0;
   for (;;) {
     bool wifi = netReachable();          // home Wi-Fi, or TidyOS's own hotspot (at work, in the car)
-    bool want = s_on || (s_media && millis() - s_lastUse < 600000);
+    // wanted: sharing switched on, music / pictures / the Files page asked for it in the last 10 minutes, or anything
+    // asked of it in the last 2 minutes (closing the Music window no longer pulls it out from under the Files page)
+    bool want = s_on || (s_media && millis() - s_lastUse < 600000) || (s_lastReq && millis() - s_lastReq < 120000);
     // not wanted for 20 s: close up and end the task, giving back its 6 KB stack and the socket
     if (want) idleSince = 0;
     else if (!idleSince) idleSince = millis();
     else if (s_stopNow || millis() - idleSince > 20000) {
       s_stopNow = false;
+      dropPending();
       if (s_listening) { s_srv.end(); s_listening = false; }
       s_taskStarted = false;
       vTaskDelete(nullptr);          // (nothing with a destructor is alive at this point)
     }
-    if (want && wifi && !s_listening) { s_srv.begin(); s_listening = true; netMdnsBegin(); }
-    if ((!want || !wifi) && s_listening) { s_srv.end(); s_listening = false; }
-    if (s_listening) {
-      WiFiClient c = s_srv.available();
-      if (c) { s_lastUse = millis(); handle(c); vTaskDelay(1); continue; }   // (a breather between files of a batch)
+    if (want && wifi && !s_listening) {
+      // begin() can fail (no free socket for a moment): it used to be marked listening anyway, and then nothing
+      // answered on 8081 until a restart. Now it's only listening if it really is, and tries again in a second.
+      static uint32_t triedAt = 0;
+      if (!triedAt || millis() - triedAt > 1000) {
+        triedAt = millis();
+        s_srv.begin();
+        s_srv.setNoDelay(true);       // (begin() turns it off) no Nagle: each piece goes at once. With it on, a piece
+                                      // smaller than a full packet waited for the browser's (delayed) answer to the
+                                      // last one - songs and downloads crawled at ~45 KB/s instead of megabits
+        s_listening = (bool)s_srv;
+        if (s_listening) { triedAt = 0; netMdnsBegin(); }
+        else { Serial.printf("[TidyOS] file server couldn't open port %d (errno %d) - trying again\n", FILES_PORT, errno); s_srv.end(); }   // (end: a half-made socket is closed, not leaked)
+      }
     }
-    vTaskDelay((s_listening ? 20 : 500) / portTICK_PERIOD_MS);
+    if ((!want || !wifi) && s_listening) { dropPending(); s_srv.end(); s_listening = false; }
+    if (s_listening) {
+      if (pollClients()) { vTaskDelay(1); continue; }   // (a breather between files of a batch)
+      bool waiting = false;
+      for (auto & p : s_fp) waiting |= p.used;
+      vTaskDelay((waiting ? 5 : 20) / portTICK_PERIOD_MS);
+      continue;
+    }
+    vTaskDelay(500 / portTICK_PERIOD_MS);
   }
 }
 
@@ -462,6 +599,7 @@ bool fileServerPause()
 {
   if (!s_taskStarted) return false;
   if (s_media && millis() - s_lastUse < 30000) return false;   // music or a video is playing from it: leave it
+  if (s_lastReq && millis() - s_lastReq < 30000) return false; // the Files page is using it (an upload under way): leave it
   s_on = false; s_media = false;
   s_stopNow = true;
   for (int i = 0; i < 50 && s_taskStarted; ++i) delay(20);
