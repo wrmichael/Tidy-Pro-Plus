@@ -66,7 +66,7 @@ static SPIClass sdSPI(FSPI);
 #if defined(SHELF_P4)
 SET_LOOP_TASK_STACK_SIZE(16 * 1024);              // (the touch buttons draw from the loop task)
 #include "p4_lcd.h"                                // the 7" panel shows this 128x64 picture 5x bigger, with touch buttons
-void p4UiBegin(); bool p4UiTick(); void p4UiRedraw();   // p4_touchui.cpp
+void p4UiBegin(); bool p4UiTick(); void p4UiRedraw(); bool p4UiListOpen();   // p4_touchui.cpp
 static U8G2_P4 oled;
 #else
 static U8G2_SSD1306_128X64_NONAME_F_HW_I2C oled(U8G2_R0, OLED_RST, OLED_SCL, OLED_SDA);
@@ -1183,7 +1183,11 @@ void loop() {
   if (now - lastHeapLog > 15000) { lastHeapLog = now; Serial.printf("[shelf] heap free %u, largest block %u, lowest %u\n", ESP.getFreeHeap(), ESP.getMaxAllocHeap(), ESP.getMinFreeHeap()); }
 #endif
 
-  if (scrAutoSleep && screenOn && now - lastActivity > 300000 && !btnDown && !nowPlayingFresh()) { screenOn = false; oledPower(1); }
+  if (scrAutoSleep && screenOn && now - lastActivity > 300000 && !btnDown && !nowPlayingFresh()
+#if defined(SHELF_P4)
+      && !p4UiListOpen()   // never auto-sleep over the Songs/Radio list
+#endif
+     ) { screenOn = false; oledPower(1); }
   static uint32_t lastDraw = 0;
   static uint32_t lastBatt = 0;
   if (lastBatt == 0 || now - lastBatt > 10000) { readBattery(); lastBatt = now; }
@@ -1208,7 +1212,11 @@ void loop() {
 static void screenTask(void*) {
   TickType_t wake = xTaskGetTickCount();
   for (;;) {
-    if (oledOK && otaPercent < 0 && !btnDown) {
+    if (oledOK && otaPercent < 0 && !btnDown
+#if defined(SHELF_P4)
+        && !p4UiListOpen()   // Songs/Radio own the whole screen; don't draw pages under them
+#endif
+       ) {
       onlineShelves = onlinePeerCount();
       OledGuard g;
       drawScreen();

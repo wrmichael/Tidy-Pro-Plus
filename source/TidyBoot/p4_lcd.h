@@ -22,6 +22,7 @@
 #include "esp_lcd_mipi_dsi.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_io.h"
+#include "p4_font.h"   // anti-aliased glyph atlases (tools/make_p4_font.py)
 
 namespace p4lcd {
 // (inline variables: one copy shared by every file that includes this)
@@ -194,39 +195,120 @@ public:
   }
 };
 inline TextPad & pad() { static TextPad p; return p; }
-inline int textW(const char * t, const uint8_t * font, int scale = 1) { pad().setFont(font); return pad().getUTF8Width(t) * scale; }
-inline int textH(const uint8_t * font, int scale = 1) { pad().setFont(font); return (pad().getAscent() - pad().getDescent()) * scale; }
+// Anti-aliased text at native 1024x600 (the frame buffer always was native; the old
+// U8g2 bitmap fonts were 1-bit 14-24px, hence the 8-bit look). Headings use Audiowide
+// (RigDeck's AC9HP splash font), body/buttons Liberation Sans. The u8g2 font pointers
+// callers pass are mapped to the AA atlases; scale>1 bilinear-upscales the alpha.
+inline const AAFont* aaFor(const uint8_t* font, int scale) {
+  if (font == u8g2_font_helvB24_tf) return scale >= 4 ? &aw118 : &aw34;
+  if (font == u8g2_font_helvB18_tf) return &bold25;
+  if (font == u8g2_font_helvR18_tf || font == u8g2_font_helvR14_tf) return &reg23;
+  return &small16;
+}
+inline int aaScaleFor(const uint8_t* font, int scale) {   // aw118 is already splash-size
+  return (font == u8g2_font_helvB24_tf && scale >= 4) ? 1 : scale;
+}
+inline const AAGlyph* aaGlyph(const AAFont* f, uint32_t cp) {
+  for (int i = 0; i < f->n; i++) if (f->glyphs[i].cp == cp) return &f->glyphs[i];
+  return nullptr;
+}
+inline uint32_t utf8Next(const char*& t) {
+  uint8_t c = (uint8_t)*t++;
+  if (c < 0x80) return c;
+  int n = (c & 0xE0) == 0xC0 ? 1 : (c & 0xF0) == 0xE0 ? 2 : (c & 0xF8) == 0xF0 ? 3 : 0;
+  uint32_t cp = c & (0x7F >> (n + 1));
+  while (n-- > 0 && (*t & 0xC0) == 0x80) cp = (cp << 6) | (*t++ & 0x3F);
+  return cp;
+}
+inline int textW(const char* t, const uint8_t* font, int scale = 1) {
+  const AAFont* f = aaFor(font, scale); int sc = aaScaleFor(font, scale), w = 0;
+  while (*t) { const AAGlyph* g = aaGlyph(f, utf8Next(t)); w += (g ? g->adv : f->asc / 2) * sc; }
+  return w;
+}
+inline int textH(const uint8_t* font, int scale = 1) {
+  const AAFont* f = aaFor(font, scale);
+  return (f->asc + f->desc) * aaScaleFor(font, scale);
+}
+inline uint16_t blend565(uint16_t fg, uint16_t bg, int a) {   // a: 0..255
+  int r = ((fg >> 11) * a + (bg >> 11) * (255 - a)) / 255;
+  int g = (((fg >> 5) & 63) * a + ((bg >> 5) & 63) * (255 - a)) / 255;
+  int b = ((fg & 31) * a + (bg & 31) * (255 - a)) / 255;
+  return (uint16_t)((r << 11) | (g << 5) | b);
+}
 // text at x,y (top-left), clipped to maxW pixels wide; returns how wide it came out
-inline int text(int x, int y, const char * t, const uint8_t * font, uint16_t fg, uint16_t bg, int scale = 1, int maxW = 4000)
+inline int text(int x, int y, const char* t, const uint8_t* font, uint16_t fg, uint16_t bg, int scale = 1, int maxW = 4000)
 {
   if (!fb || !t) return 0;
   std::lock_guard<std::recursive_mutex> lk(drawLock());
-  TextPad & p = pad();
-  p.setFont(font);
-  const int asc = p.getAscent(), hgt = asc - p.getDescent();
-  int drawn = 0;
-  std::string rest(t);
-  while (!rest.empty() && drawn < maxW) {
-    // the longest start of the rest that fits in the 128-pixel scratch picture (whole UTF-8 characters)
-    size_t n = rest.size();
-    while (n > 0 && p.getUTF8Width(rest.substr(0, n).c_str()) > 124) { do --n; while (n > 0 && ((uint8_t)rest[n] & 0xC0) == 0x80); }
-    if (n == 0) break;
-    std::string piece = rest.substr(0, n);
-    rest.erase(0, n);
-    p.clearBuffer();
-    p.drawUTF8(0, asc, piece.c_str());
-    int w = p.getUTF8Width(piece.c_str());
-    const uint8_t * b = p.getBufferPtr();
-    for (int yy = 0; yy < hgt && yy < 64; ++yy)
-      for (int xx = 0; xx < w && drawn + xx * scale < maxW; ++xx) {
-        bool on = (b[(yy >> 3) * 128 + xx] >> (yy & 7)) & 1;
-        fillLocked(x + drawn + xx * scale, y + yy * scale, scale, scale, on ? fg : bg, false);
+  const AAFont* f = aaFor(font, scale); int sc = aaScaleFor(font, scale);
+  int pen = 0;
+  while (*t && pen < maxW) {
+    const AAGlyph* g = aaGlyph(f, utf8Next(t));
+    if (!g) { pen += f->asc / 2 * sc; continue; }
+    const uint8_t* alpha = f->alpha + g->off;
+    int gw = g->w * sc, gh = g->h * sc;
+    for (int j = 0; j < gh; j++) {
+      int yy = y + g->yo * sc + j; if (yy < 0 || yy >= H) continue;
+      uint16_t* row = fb + (size_t)yy * W;
+      for (int i = 0; i < gw && pen + g->xo * sc + i < maxW; i++) {
+        int xx = x + pen + g->xo * sc + i; if (xx < 0 || xx >= W) continue;
+        int a;
+        if (sc == 1) a = alpha[j * g->w + i];
+        else {   // bilinear upscale of the alpha mask
+          int sx = i * 256 / sc, sy = j * 256 / sc;
+          int x0 = sx >> 8, y0 = sy >> 8, fx = sx & 255, fy = sy & 255;
+          int x1 = x0 + 1 < g->w ? x0 + 1 : x0, y1 = y0 + 1 < g->h ? y0 + 1 : y0;
+          a = (alpha[y0 * g->w + x0] * (256 - fx) * (256 - fy) + alpha[y0 * g->w + x1] * fx * (256 - fy) +
+               alpha[y1 * g->w + x0] * (256 - fx) * fy + alpha[y1 * g->w + x1] * fx * fy) >> 16;
+        }
+        if (a) row[xx] = a >= 250 ? fg : blend565(fg, bg, a);
       }
-    if (w <= 0) break;   // a glyph with no width must not spin here forever (blank screen, loop hung)
-    drawn += w * scale;
+    }
+    pen += g->adv * sc;
   }
-  flush(x, y, drawn < maxW ? drawn : maxW, hgt * scale);
-  return drawn;
+  flush(x, y, pen < maxW ? pen : maxW, (f->asc + f->desc) * sc);
+  return pen;
+}
+// Gold-gradient AA text (RigDeck splash look): alpha mask filled with metallic
+// gold bands across the letter height. Returns width drawn.
+inline int textGold(int x, int y, const char* t, const uint8_t* font, uint16_t bg, int scale = 1)
+{
+  if (!fb || !t) return 0;
+  std::lock_guard<std::recursive_mutex> lk(drawLock());
+  const AAFont* f = aaFor(font, scale); int sc = aaScaleFor(font, scale);
+  static const struct { int at; uint8_t r, g, b; } stops[] = {
+    {0,255,236,160},{46,250,210,92},{107,184,128,26},{128,122,82,10},
+    {148,196,142,34},{199,255,214,100},{255,150,100,18}};
+  auto goldAt = [&](int t255) -> uint16_t {
+    for (int i = 1; i < 7; i++) if (t255 <= stops[i].at) {
+      int span = stops[i].at - stops[i-1].at, k = span ? (t255 - stops[i-1].at) * 255 / span : 0;
+      int r = stops[i-1].r + (stops[i].r - stops[i-1].r) * k / 255;
+      int g = stops[i-1].g + (stops[i].g - stops[i-1].g) * k / 255;
+      int b = stops[i-1].b + (stops[i].b - stops[i-1].b) * k / 255;
+      return (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+    }
+    return 0xFD20;
+  };
+  int pen = 0, top = y + f->asc / 4, span = f->asc > 0 ? f->asc : 1;
+  while (*t) {
+    const AAGlyph* g = aaGlyph(f, utf8Next(t));
+    if (!g) { pen += f->asc / 2 * sc; continue; }
+    const uint8_t* alpha = f->alpha + g->off;
+    for (int j = 0; j < g->h * sc; j++) {
+      int yy = y + g->yo * sc + j; if (yy < 0 || yy >= H) continue;
+      uint16_t* row = fb + (size_t)yy * W;
+      int t255 = (yy - top) * 255 / span; t255 = t255 < 0 ? 0 : t255 > 255 ? 255 : t255;
+      uint16_t gold = goldAt(t255);
+      for (int i = 0; i < g->w * sc; i++) {
+        int xx = x + pen + g->xo * sc + i; if (xx < 0 || xx >= W) continue;
+        int a = alpha[(j / sc) * g->w + i / sc];
+        if (a) row[xx] = a >= 250 ? gold : blend565(gold, bg, a);
+      }
+    }
+    pen += g->adv * sc;
+  }
+  flush(x, y, pen, (f->asc + f->desc) * sc);
+  return pen;
 }
 
 struct Btn { int x, y, w, h; };

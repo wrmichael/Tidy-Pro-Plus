@@ -153,6 +153,11 @@ static void drawRow(int r, bool pressed = false) {
   p4lcd::text(b.x + 16, b.y + 12, shownName(songs[i]).c_str(), F_BTN, pressed ? BLACK : INK, face, 1, b.w - 32);
 }
 static void drawList() {
+  std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock());   // whole screen at once: the
+  // screen-pages task (mirror) must not interleave and blank/corrupt the list (3.6.30)
+  esp_rom_printf("[shelf touch %lu ms] Songs drawList begin: %u songs top %d screenOn %d bl %d mirror %d\n",
+                 (unsigned long)millis(), (unsigned)songs.size(), listTop, (int)screenIsOn(), p4lcd::blPct, (int)p4lcd::mirrorOn);
+  if (screenIsOn()) p4lcd::backlight(100);
   p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK);
   String h = "Songs: " + String(songs.size());
   if (songs.size() > ROWS) h += "     (" + String(listTop + 1) + "-" + String(std::min<int>(listTop + ROWS, songs.size())) + ")";
@@ -169,13 +174,18 @@ static void drawList() {
   p4lcd::button(bShufAll, "Shuffle", F_BTN, FACE, INK, EDGE);
   p4lcd::button(bClose, "Close", F_BTN, FACE, INK, EDGE);
   p4lcd::text(24, 548, "Tap a song to play it (the rest follow).", F_INFO, DIM, BLACK);
+  esp_rom_printf("[shelf touch %lu ms] Songs drawList done\n", (unsigned long)millis());
 }
 static void openList() {
+  esp_rom_printf("[shelf touch %lu ms] Songs openList begin screenOn %d bl %d\n",
+                 (unsigned long)millis(), (int)screenIsOn(), p4lcd::blPct);
+  screenWake(); p4lcd::backlight(100);
   { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn = false; }
   listOpen = true;
   p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK);
   p4lcd::text(24, 14, "Looking for songs...", F_TITLE, INK, BLACK);
   scanSongs();
+  esp_rom_printf("[shelf touch %lu ms] Songs scan done: %u songs\n", (unsigned long)millis(), (unsigned)songs.size());
   listTop = 0;
   String t = spkTitle();                                         // start at the song that's on
   if (t.length()) for (size_t i = 0; i < songs.size(); i++) if (songs[i].indexOf("/" + t + ".") >= 0) { listTop = i / ROWS * ROWS; break; }
@@ -313,21 +323,23 @@ void p4UiRedraw() {
   drawMain();
 }
 
-static void drawSplash() {   // AC9HP audiowave splash, ~2 s at startup
+static void drawSplash() {   // AC9HP in gold Audiowide (RigDeck splash), audiowave bars
+  std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock());
   p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK);
-  static const int HGT[36] = {18,34,52,80,120,170,225,275,310,275,225,170,120,80,52,34,18,40,
-                              70,110,160,215,265,300,265,215,160,110,70,40,24,44,76,120,84,36};
+  static const int HGT[36] = {10,20,32,50,74,104,138,168,190,168,138,104,74,50,32,20,10,24,
+                              42,68,98,132,162,184,162,132,98,68,42,24,14,26,46,74,50,22};
   for (int i = 0; i < 36; i++) {
-    int h = HGT[i], x = 112 + i * 23;
+    int h = HGT[i] / 2, x = 112 + i * 23;
     uint16_t c = i % 3 == 0 ? ACCENT : i % 3 == 1 ? 0x2D7F : 0xFD20;
-    p4lcd::fill(x, 300 - h / 2, 13, h, c, false);
+    p4lcd::fill(x, 128 - h / 2, 13, h, c, false);
+    p4lcd::fill(x, 512 - h / 2, 13, h, c, false);
   }
-  p4lcd::flush(0, 120, p4lcd::W, 360);
+  p4lcd::flush(0, 60, p4lcd::W, 130); p4lcd::flush(0, 450, p4lcd::W, 130);
   int tw = p4lcd::textW("AC9HP", F_TITLE, 4);
-  p4lcd::text((p4lcd::W - tw) / 2, 238, "AC9HP", F_TITLE, INK, BLACK, 4);
-  const char* sub = "THE SHELF";
-  p4lcd::text((p4lcd::W - p4lcd::textW(sub, F_BTN)) / 2, 470, sub, F_BTN, DIM, BLACK);
-  Serial.println("[shelf] AC9HP splash");
+  p4lcd::textGold((p4lcd::W - tw) / 2, 190, "AC9HP", F_TITLE, BLACK, 4);
+  const char* sub = "T H E   S H E L F";
+  p4lcd::text((p4lcd::W - p4lcd::textW(sub, F_TITLE)) / 2, 372, sub, F_TITLE, DIM, BLACK);
+  Serial.println("[shelf] AC9HP gold splash");
   delay(2000);
 }
 void p4UiBegin() {
@@ -358,7 +370,7 @@ bool p4UiTick() {
       esp_rom_printf("[shelf touch %lu ms] down raw %d,%d mapped %d,%d n %d screenOn %d list %d\n",
                      (unsigned long)millis(), p4lcd::gtRawX, p4lcd::gtRawY, x, y, p4lcd::gtN,
                      (int)screenIsOn(), (int)listOpen);
-      if (!screenIsOn()) { screenWake(); swallow = true; }
+      if (!screenIsOn()) { screenWake(); p4lcd::backlight(100); swallow = true; if (listOpen) drawList(); else if (radioOpen) drawRadio(); }
       else if (!listOpen && !radioOpen && x >= p4lcd::X0 - 6 && x < p4lcd::X0 + 128 * p4lcd::SCALE + 6 && y >= p4lcd::Y0 - 6 && y < p4lcd::Y0 + 64 * p4lcd::SCALE + 6) { fingerOnPage = true; screenWake(); }
       else { screenWake(); pressedId = hit(x, y);
              esp_rom_printf("[shelf touch %lu ms] pressed id %d (%s)\n", (unsigned long)millis(), pressedId, idName(pressedId));
@@ -387,7 +399,8 @@ bool p4UiTick() {
     }
     down = d;
   }
-  if (!listOpen && now - lastInfo >= 200) {                      // keep the player and buttons up to date
+  if ((listOpen || radioOpen) && now - lastInfo >= 1000) { lastInfo = now; screenWake(); }
+  if (!listOpen && !radioOpen && now - lastInfo >= 200) {                      // keep the player and buttons up to date
     lastInfo = now;
     uint32_t pos, len; spkTime(pos, len);
     if (spkChanged() != shownChanged) {
@@ -403,4 +416,5 @@ bool p4UiTick() {
   }
   return fingerOnPage && !swallow;
 }
+bool p4UiListOpen() { return listOpen || radioOpen; }
 #endif
