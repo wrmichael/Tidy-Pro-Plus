@@ -540,7 +540,7 @@ void setup()
   Serial.begin(115200);
   delay(50);
   Serial.println("\n[TidyBoot] boot menu");
-  disableLoopWDT();   // see The Shelf's setup(): never let loopTask spam task_wdt errors
+  { extern bool loopTaskWDTEnabled; loopTaskWDTEnabled = false; }  // disableLoopWDT() is a no-op if flag clear; force off (see Shelf setup)
   {                                   // why the chip started, for TidyOS: it always starts from here with a "restart"
     Preferences p;                    // (a brownout or crash would otherwise look like an ordinary restart there)
     if (p.begin("tidyboot", false)) { p.putInt("rr", (int)esp_reset_reason()); p.end(); }

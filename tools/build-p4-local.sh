@@ -17,7 +17,7 @@ mkdir -p "$B"
 if [ "${1:-all}" = shelf ] || [ "${1:-all}" = all ]; then
   rm -rf "$B/src-shelfp4"; mkdir -p "$B/src-shelfp4"; cp -a source/ShelfDual/ShelfV4 "$B/src-shelfp4/"
   cp source/TidyOSPro/partitions-p4.csv "$B/src-shelfp4/ShelfV4/partitions.csv"
-  ARDUINO_DIRECTORIES_USER="$P4U" arduino-cli compile "${TP[@]}" --fqbn "$F" --library "$PWD/source/ShelfDual/libraries/AsyncTCP" \
+  ARDUINO_DIRECTORIES_USER="$P4U" arduino-cli compile -j 0 "${TP[@]}" --fqbn "$F" --library "$PWD/source/ShelfDual/libraries/AsyncTCP" \
     --build-property "compiler.cpp.extra_flags=-DCONFIG_ASYNC_TCP_RUNNING_CORE=0 -DCONFIG_ASYNC_TCP_STACK_SIZE=16384 -DCONFIG_ASYNC_TCP_QUEUE_SIZE=256 -DSHELF_DUALBOOT -DSHELF_P4" \
     --build-property "upload.maximum_size=3145728" --build-path "$B/b-shelfp4" "$B/src-shelfp4/ShelfV4"
 fi
@@ -25,10 +25,10 @@ if [ "${1:-all}" = tidy ] || [ "${1:-all}" = all ]; then
   rm -rf "$B/src-p4"; mkdir -p "$B/src-p4"; cp -a source/TidyOSPro source/TidyBoot "$B/src-p4/"
   cp source/TidyOSPro/partitions-p4.csv "$B/src-p4/TidyOSPro/partitions.csv"
   cp source/TidyOSPro/partitions-p4.csv "$B/src-p4/TidyBoot/partitions.csv"
-  ARDUINO_DIRECTORIES_USER="$P4U" arduino-cli compile "${TP[@]}" --fqbn "$F" --library "$PWD/libraries/FabGL" --library "$PWD/libraries/Sqlite3Esp32" \
+  ARDUINO_DIRECTORIES_USER="$P4U" arduino-cli compile -j 0 "${TP[@]}" --fqbn "$F" --library "$PWD/libraries/FabGL" --library "$PWD/libraries/Sqlite3Esp32" \
     --build-property "compiler.cpp.extra_flags=-DTIDYOS_HTML5 -DTIDYOS_P4 -DTIDY_ALL_APPS=1" \
     --build-property "compiler.c.elf.extra_flags=-Wl,--wrap=ff_disk_read -Wl,--wrap=ff_disk_write" \
     --build-property "upload.maximum_size=6291456" --build-path "$B/b-p4" "$B/src-p4/TidyOSPro"
-  ARDUINO_DIRECTORIES_USER="$P4U" arduino-cli compile "${TP[@]}" --fqbn "$F" --build-property "compiler.cpp.extra_flags=-DTIDYOS_P4" \
+  ARDUINO_DIRECTORIES_USER="$P4U" arduino-cli compile -j 0 "${TP[@]}" --fqbn "$F" --build-property "compiler.cpp.extra_flags=-DTIDYOS_P4" \
     --build-property "upload.maximum_size=1048576" --build-path "$B/b-bootp4" "$B/src-p4/TidyBoot"
 fi

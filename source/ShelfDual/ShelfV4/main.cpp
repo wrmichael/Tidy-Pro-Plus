@@ -1022,7 +1022,12 @@ void setup() {
   // iteration logs an error. Clearing it here (disableLoopWDT clears the flag
   // before unsubscribing) makes that impossible; core 0's idle WDT is disabled
   // below for the same reason (long web/card work).
-  disableLoopWDT();
+  // disableLoopWDT() is a NO-OP unless the flag is already set (core 3.3.13
+  // esp32-hal-misc.c), and nothing ever calls enableLoopWDT() -- yet on the P4
+  // the flag ends up set without loopTask subscribed, so core loopTask calls
+  // esp_task_wdt_reset() every iteration and logs "task not found" (~5 ms spam,
+  // matching loop()'s delay(5)). Force the flag off directly, here and in loop().
+  { extern bool loopTaskWDTEnabled; loopTaskWDTEnabled = false; }
 #if defined(SHELF_FASTNET)
   // V4 MMC fast network (fastnet/): use the Wi-Fi buffer counts from its sdkconfig.h. Without
   // this, Arduino swaps in its own fixed counts (4 static + 32 dynamic RX) when Wi-Fi starts.
@@ -1140,6 +1145,7 @@ void setup() {
 int onlinePeerCount();
 
 void loop() {
+  { extern bool loopTaskWDTEnabled; loopTaskWDTEnabled = false; }  // see setup(): never let core loopTask feed an unsubscribed WDT
   uint32_t now = millis();
   { static int told = 0; if ((told == 0 && now > 5000) || (told == 1 && now > 30000)) { told++; crashReport(); } }   // (twice: the USB console may reconnect late)
   if (apActive) dns.processNextRequest();

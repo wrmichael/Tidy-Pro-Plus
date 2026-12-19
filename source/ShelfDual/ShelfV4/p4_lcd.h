@@ -136,8 +136,6 @@ inline bool begin()
   for (auto & c : init) esp_lcd_panel_io_tx_param(io, c[0], &c[1], 1);
   esp_lcd_panel_io_tx_param(io, 0x11, nullptr, 0); delay(120);                       // sleep out
   if (esp_err_t e = esp_lcd_panel_init(panel)) return why("panel init", e);
-  esp_lcd_panel_disp_on_off(panel, true);          // EK79007: display on (a warm restart from the
-                                                   // boot menu can leave it off: black, backlight on)
   void * f = nullptr;
   if (esp_lcd_dpi_panel_get_frame_buffer(panel, 1, &f) != ESP_OK || !f) return why("frame buffer", ESP_FAIL);
   fb = (uint16_t *)f;
