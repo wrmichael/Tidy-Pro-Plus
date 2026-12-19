@@ -1,6 +1,6 @@
 {
   "name": "TidyOS Pro for Heltec V4",
-  "version": "3.6.8",
+  "version": "3.6.25",
   "new_install_prompt_erase": true,
   "builds": [
     {

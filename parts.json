@@ -22,16 +22,18 @@
       "tidyos": {
         "path": "firmware/tidyos-pro-v4.bin",
         "offset": 524288,
-        "size": 2440704,
+        "size": 2601600,
         "slot": 3145728,
-        "appList": 979340
+        "appList": 1051988,
+        "swList": 1051956
       },
       "tidyosFull": {
         "path": "firmware/tidyos-pro-v4-full.bin",
         "offset": 524288,
-        "size": 2773056,
+        "size": 2936496,
         "slot": 3145728,
-        "appList": 1161408
+        "appList": 1235008,
+        "swList": 1234976
       },
       "shelf": {
         "path": "firmware/parts/v4/shelf.bin",
@@ -44,7 +46,8 @@
         "offset": 5767168,
         "size": 2097152,
         "slot": 2097152
-      }
+      },
+      "version": "3.6.25"
     },
     "v4-r8": {
       "flash": 16777216,
@@ -61,22 +64,22 @@
       "menu": {
         "path": "firmware/parts/v4-r8/menu.bin",
         "offset": 65536,
-        "size": 372736,
+        "size": 376832,
         "slot": 458752
       },
       "tidyos": {
         "path": "firmware/tidyos-pro-v4-r8.bin",
         "offset": 524288,
-        "size": 2406112,
+        "size": 2565984,
         "slot": 3145728,
-        "appList": 970520
+        "appList": 1042876
       },
       "tidyosFull": {
         "path": "firmware/tidyos-pro-v4-r8-full.bin",
         "offset": 524288,
-        "size": 2738576,
+        "size": 2900928,
         "slot": 3145728,
-        "appList": 1152576
+        "appList": 1225896
       },
       "shelf": {
         "path": "firmware/parts/v4-r8/shelf.bin",
@@ -89,7 +92,8 @@
         "offset": 5767168,
         "size": 2097152,
         "slot": 2097152
-      }
+      },
+      "version": "3.6.21"
     },
     "v4-mmc": {
       "flash": 16777216,
@@ -112,16 +116,18 @@
       "tidyos": {
         "path": "firmware/tidyos-pro-v4.bin",
         "offset": 524288,
-        "size": 2440704,
+        "size": 2601600,
         "slot": 3145728,
-        "appList": 979340
+        "appList": 1051988,
+        "swList": 1051956
       },
       "tidyosFull": {
         "path": "firmware/tidyos-pro-v4-full.bin",
         "offset": 524288,
-        "size": 2773056,
+        "size": 2936496,
         "slot": 3145728,
-        "appList": 1161408
+        "appList": 1235008,
+        "swList": 1234976
       },
       "shelf": {
         "path": "firmware/parts/v4-mmc/shelf.bin",
@@ -134,7 +140,8 @@
         "offset": 5767168,
         "size": 2097152,
         "slot": 2097152
-      }
+      },
+      "version": "3.6.25"
     },
     "v3": {
       "flash": 8388608,
@@ -146,23 +153,26 @@
       "menu": {
         "path": "firmware/parts/v3/menu.bin",
         "offset": 65536,
-        "size": 380928,
+        "size": 385024,
         "slot": 458752
       },
       "tidyos": {
         "path": "firmware/tidyos-pro-v3.bin",
         "offset": 524288,
-        "size": 2396464,
+        "size": 2460272,
         "slot": 3145728,
-        "appList": 969104
+        "appList": 1023368,
+        "swList": 1023336
       },
       "tidyosFull": {
         "path": "firmware/tidyos-pro-v3-full.bin",
         "offset": 524288,
-        "size": 2728896,
+        "size": 2796576,
         "slot": 3145728,
-        "appList": 1151164
-      }
+        "appList": 1206496,
+        "swList": 1206464
+      },
+      "version": "3.6.25"
     },
     "xiao": {
       "flash": 8388608,
@@ -174,23 +184,26 @@
       "menu": {
         "path": "firmware/parts/xiao/menu.bin",
         "offset": 65536,
-        "size": 372736,
+        "size": 376832,
         "slot": 458752
       },
       "tidyos": {
         "path": "firmware/tidyos-pro-xiao.bin",
         "offset": 524288,
-        "size": 2576928,
+        "size": 3143648,
         "slot": 3670016,
-        "appList": 985832
+        "appList": 1105432,
+        "swList": 1105400
       },
       "tidyosFull": {
         "path": "firmware/tidyos-pro-xiao-full.bin",
         "offset": 524288,
-        "size": 2909264,
+        "size": 3478464,
         "slot": 3670016,
-        "appList": 1167904
-      }
+        "appList": 1288412,
+        "swList": 1288380
+      },
+      "version": "3.6.25"
     }
   },
   "apps": [
@@ -412,8 +425,8 @@
       "kb": 1
     }
   ],
-  "version": "3.6.8",
+  "version": "3.6.25",
   "shelfVersion": "1.21.6",
   "shelfVersionMmc": "1.21.6",
-  "built": "2026-12-08"
+  "built": "2026-12-16"
 }

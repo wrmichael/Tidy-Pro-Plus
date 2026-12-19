@@ -8,7 +8,10 @@
 //   updating              fast flash (firmware or web app being written)
 #include "shelf.h"
 
-#if defined(SHELF_ESP32)
+#if defined(SHELF_P4)
+#define LED_PIN -1                // the P4 7" board has no LED of its own
+#define LED_MAX 0
+#elif defined(SHELF_ESP32)
 #define LED_PIN 2
 #define LED_MAX 255
 #elif defined(SHELF_XIAO)
@@ -45,15 +48,25 @@ static void ledTask(void*) {
 void ledBegin() {
   if (LED_PIN < 0) return;                  // (no status light on this board)
   gpio_hold_dis((gpio_num_t)LED_PIN);       // (held off through a deep sleep)
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcAttachChannel(LED_PIN, 5000, 8, LED_CH);
+#else
   ledcSetup(LED_CH, 5000, 8);
   ledcAttachPin(LED_PIN, LED_CH);
+#endif
   xTaskCreatePinnedToCore(ledTask, "led", 2048, nullptr, 1, nullptr, 1);
 }
 void ledWebUp() { webUp = true; }
 void ledOff() {                             // deep sleep: dark, and held dark while asleep
   if (LED_PIN < 0) return;
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcDetach(LED_PIN);
+#else
   ledcDetachPin(LED_PIN);
+#endif
   pinMode(LED_PIN, OUTPUT); digitalWrite(LED_PIN, LOW);
   gpio_hold_en((gpio_num_t)LED_PIN);
+#if !defined(SHELF_P4)
   gpio_deep_sleep_hold_en();
+#endif
 }

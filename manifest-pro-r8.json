@@ -1,10 +1,10 @@
 {
   "name": "TidyOS Pro for Heltec V4-R8",
-  "version": "3.6.8",
+  "version": "3.6.21",
   "tidyos": {
-    "version": "3.6.8",
+    "version": "3.6.21",
     "app": "firmware/tidyos-pro-v4-r8-full.bin",
-    "size": 2738576,
-    "sha256": "00ede78bb48a25f895ad12c0b79fb22d8bfaea7ef4f3f3d5fc03d65ca15323c2"
+    "size": 2900928,
+    "sha256": "fbd2f19165b249da11d061e3f1b17b1fc446595d29c06050abd42fd785c72cd6"
   }
 }

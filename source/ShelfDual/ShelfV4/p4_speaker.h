@@ -1,0 +1,41 @@
+// The Shelf on the ESP32-P4 7" board: its speaker (ES8311 codec + amplifier) plays MP3, WAV and MIDI
+// files from the shelves. A player task on core 1 reads and decodes the file as it plays.
+#pragma once
+#if defined(SHELF_P4)
+#include <Arduino.h>
+#include <vector>
+
+// A byte source for the player: a file on the card, or a Windows-share file
+// streamed over SMB (smb_shelf.cpp). Paths in a playlist that start "smb:"
+// are share-relative paths; anything else is a card path.
+struct SpkReader {
+  virtual ~SpkReader() {}
+  virtual int read(uint8_t* buf, int n) = 0;    // bytes read, 0 at end
+  virtual bool seek(uint64_t pos) = 0;
+  virtual uint64_t size() = 0;
+  virtual uint64_t pos() = 0;
+};
+SpkReader* smbOpenReader(const String& path, String& err);
+
+bool spkBegin();                                    // after the touch screen (it starts I2C)
+bool spkOk();
+String spkStatus();                                 // "Speaker ready" or why not
+bool spkCanPlay(const String& name);                // .mp3 .wav .mid .midi
+void spkPlayList(const std::vector<String>& paths, int index, bool shuffle);
+void spkToggle();                                   // pause / play on
+void spkNext();
+void spkPrev();
+void spkStop();
+void spkSetVol(int pct);
+int spkVol();
+bool spkActive();                                   // a song is loaded (playing or paused)
+bool spkPaused();
+bool spkShuffle();
+void spkSetShuffle(bool on);
+String spkTitle();
+String spkError();                                  // why the last song couldn't play ("" when fine)
+void spkTime(uint32_t& posMs, uint32_t& lenMs);
+int spkIndex();                                     // which song of the list (0-based), -1 when stopped
+int spkCount();
+uint32_t spkChanged();                              // goes up each time the song or state changes
+#endif

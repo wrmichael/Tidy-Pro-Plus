@@ -1,0 +1,488 @@
+// The Shelf on the ESP32-P4 7" board: the speaker. See p4_speaker.h.
+// MP3 (libhelix, in the Arduino core), WAV (PCM 8/16/24-bit) and MIDI (the little synthesiser from
+// TidyOS Pro's p4_board.cpp) are read from the card a bit at a time, so long songs need no memory.
+#if defined(SHELF_P4)
+#include "shelf.h"
+#include "p4_speaker.h"
+#include "p4_lcd.h"
+#include "p4_es8311.h"
+#include <ESP_I2S.h>
+#include <Preferences.h>
+#include <mutex>
+#include <memory>
+#include <algorithm>
+#include <math.h>
+#include <esp_heap_caps.h>
+#include "mp3dec.h"
+
+static const int PIN_AMP = 53, PIN_MCLK = 13, PIN_BCLK = 12, PIN_LRCK = 10, PIN_DOUT = 9;
+static const int MIDI_SR = 22050;
+static I2SClass s_i2s;
+static es8311_handle_t s_codec = nullptr;
+static bool s_ok = false;
+static String s_err = "not started";
+static int s_vol = 70;
+static Preferences s_pref;
+
+// ------------------------------------------------------------ sources: something that gives 16-bit stereo
+struct Src {
+  int rate = 44100;
+  uint64_t frames = 0;                              // given so far
+  uint32_t lenMs = 0;
+  virtual ~Src() {}
+  virtual int read(int16_t* out, int maxFrames) = 0;   // 0: the end
+};
+
+struct LocalReader : SpkReader {
+  File f;
+  bool open(const String& path) { f = store->open(path, "r"); return (bool)f; }
+  int read(uint8_t* buf, int n) override { return f.read(buf, n); }
+  bool seek(uint64_t pos) override { return f.seek((uint32_t)pos); }
+  uint64_t size() override { return f.size(); }
+  uint64_t pos() override { return f.position(); }
+};
+
+// ---- WAV
+struct WavSrc : Src {
+  SpkReader* f = nullptr; int ch = 2, bits = 16; uint32_t left = 0; uint8_t raw[2048];
+  ~WavSrc() override { delete f; }
+  bool open(SpkReader* reader, String& err) {
+    f = reader;
+    if (!f) { err = "can't open it"; return false; }
+    uint8_t h[12];
+    if (f->read(h, 12) != 12 || memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVE", 4)) { err = "not a WAV file"; return false; }
+    bool fmt = false;
+    for (;;) {
+      uint8_t c[8];
+      if (f->read(c, 8) != 8) { err = "no sound in it"; return false; }
+      uint32_t n = c[4] | c[5] << 8 | c[6] << 16 | (uint32_t)c[7] << 24;
+      if (!memcmp(c, "fmt ", 4)) {
+        uint8_t b[16];
+        if (n < 16 || f->read(b, 16) != 16) { err = "broken WAV"; return false; }
+        int tag = b[0] | b[1] << 8;
+        ch = b[2] | b[3] << 8; rate = b[4] | b[5] << 8 | b[6] << 16; bits = b[14] | b[15] << 8;
+        if ((tag != 1 && tag != 0xFFFE) || ch < 1 || ch > 2 || (bits != 8 && bits != 16 && bits != 24) || rate < 8000 || rate > 96000) {
+          err = "this kind of WAV can't play (needs plain PCM)"; return false;
+        }
+        f->seek(f->pos() + (n - 16) + (n & 1));
+        fmt = true;
+      } else if (!memcmp(c, "data", 4)) {
+        if (!fmt) { err = "broken WAV"; return false; }
+        left = n;
+        uint32_t room = (uint32_t)(f->size() - f->pos());
+        if (left > room) left = room;
+        lenMs = (uint32_t)((uint64_t)left * 1000 / ((uint64_t)rate * ch * (bits / 8)));
+        return true;
+      } else f->seek(f->pos() + n + (n & 1));
+    }
+  }
+  int read(int16_t* out, int maxFrames) override {
+    int bpf = ch * (bits / 8);
+    int want = std::min<int>(maxFrames, sizeof raw / bpf);
+    if ((uint32_t)(want * bpf) > left) want = left / bpf;
+    if (want <= 0) return 0;
+    int got = f->read(raw, want * bpf) / bpf;
+    if (got <= 0) return 0;
+    left -= got * bpf;
+    for (int i = 0; i < got; i++) {
+      int16_t s[2];
+      for (int c = 0; c < ch; c++) {
+        const uint8_t* p = raw + i * bpf + c * (bits / 8);
+        s[c] = bits == 8 ? (int16_t)((p[0] - 128) << 8) : bits == 16 ? (int16_t)(p[0] | p[1] << 8) : (int16_t)(p[1] | p[2] << 8);
+      }
+      out[i * 2] = s[0]; out[i * 2 + 1] = ch == 2 ? s[1] : s[0];
+    }
+    return got;
+  }
+};
+
+// ---- MP3
+struct Mp3Src : Src {
+  SpkReader* f = nullptr; HMP3Decoder dec = nullptr;
+  uint8_t* in = nullptr; int inLeft = 0; uint8_t* inPtr = nullptr; bool eof = false;
+  int16_t pcm[1152 * 2]; int pcmFrames = 0, pcmAt = 0, chans = 2;
+  static const int IN = 8192;
+  ~Mp3Src() override { if (dec) MP3FreeDecoder(dec); free(in); delete f; }
+  void refill() {
+    if (eof) return;
+    if (inLeft > 0 && inPtr != in) memmove(in, inPtr, inLeft);
+    inPtr = in;
+    int n = f->read(in + inLeft, IN - inLeft);
+    if (n <= 0) eof = true; else inLeft += n;
+  }
+  bool frame() {                                    // decode one frame into pcm; false at the end
+    for (int tries = 0; tries < 2000; tries++) {
+      if (inLeft < 2048) refill();
+      if (inLeft <= 0) return false;
+      int off = MP3FindSyncWord(inPtr, inLeft);
+      if (off < 0) { inLeft = 0; if (eof) return false; continue; }
+      inPtr += off; inLeft -= off;
+      if (inLeft < 2048 && !eof) refill();
+      int e = MP3Decode(dec, &inPtr, &inLeft, pcm, 0);
+      if (e == ERR_MP3_NONE) {
+        MP3FrameInfo fi; MP3GetLastFrameInfo(dec, &fi);
+        chans = fi.nChans; pcmFrames = fi.outputSamps / (fi.nChans ? fi.nChans : 1); pcmAt = 0;
+        if (fi.samprate) rate = fi.samprate;
+        return pcmFrames > 0;
+      }
+      if (e == ERR_MP3_INDATA_UNDERFLOW || e == ERR_MP3_MAINDATA_UNDERFLOW) { if (eof && e == ERR_MP3_INDATA_UNDERFLOW) return false; if (!eof) refill(); continue; }
+      if (inLeft > 0) { inPtr++; inLeft--; }       // bad frame: step past it
+    }
+    return false;
+  }
+  bool open(SpkReader* reader, String& err) {
+    f = reader;
+    if (!f) { err = "can't open it"; return false; }
+    in = (uint8_t*)heap_caps_malloc(IN, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    dec = MP3InitDecoder();
+    if (!in || !dec) { err = "out of memory"; return false; }
+    uint32_t skip = 0; uint8_t h[10];
+    if (f->read(h, 10) == 10 && !memcmp(h, "ID3", 3)) skip = 10 + ((h[6] & 0x7F) << 21 | (h[7] & 0x7F) << 14 | (h[8] & 0x7F) << 7 | (h[9] & 0x7F));
+    f->seek(skip);
+    inPtr = in;
+    if (!frame()) { err = "not an MP3 it can play"; return false; }
+    MP3FrameInfo fi; MP3GetLastFrameInfo(dec, &fi);
+    if (fi.bitrate > 0) lenMs = (uint32_t)((uint64_t)(f->size() - skip) * 8000 / fi.bitrate);
+    return true;
+  }
+  int read(int16_t* out, int maxFrames) override {
+    int n = 0;
+    while (n < maxFrames) {
+      if (pcmAt >= pcmFrames && !frame()) break;
+      int k = std::min(maxFrames - n, pcmFrames - pcmAt);
+      for (int i = 0; i < k; i++) {
+        if (chans == 2) { out[(n + i) * 2] = pcm[(pcmAt + i) * 2]; out[(n + i) * 2 + 1] = pcm[(pcmAt + i) * 2 + 1]; }
+        else out[(n + i) * 2] = out[(n + i) * 2 + 1] = pcm[pcmAt + i];
+      }
+      n += k; pcmAt += k;
+    }
+    return n;
+  }
+};
+
+// ---- MIDI: the synthesiser from TidyOS Pro (p4_board.cpp)
+struct MEv { uint32_t at; uint8_t kind, ch, a, b; };     // kind 0 note off, 1 note on, 2 program, 3 controller
+static uint32_t rdVar(const uint8_t* d, size_t len, size_t& i) {
+  uint32_t v = 0;
+  for (int k = 0; k < 4 && i < len; ++k) { uint8_t c = d[i++]; v = v << 7 | (c & 0x7F); if (!(c & 0x80)) break; }
+  return v;
+}
+static uint32_t be32(const uint8_t* p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
+static bool parseMidi(const uint8_t* d, size_t len, std::vector<MEv>& ev, uint32_t& lenSamples, String& err) {
+  if (len < 14 || memcmp(d, "MThd", 4)) { err = "not a MIDI file"; return false; }
+  uint32_t hl = be32(d + 4);
+  int ntr = d[10] << 8 | d[11];
+  int div = d[12] << 8 | d[13];
+  if (div & 0x8000 || div == 0) div = 480;
+  struct TEv { uint32_t tick; uint8_t kind, ch, a, b; uint32_t tempo; };
+  std::vector<TEv> all;
+  size_t pos = 8 + hl;
+  for (int t = 0; t < ntr && pos + 8 <= len; ++t) {
+    if (memcmp(d + pos, "MTrk", 4)) break;
+    size_t tl = be32(d + pos + 4), i = pos + 8, end = pos + 8 + tl;
+    if (end > len) end = len;
+    uint32_t tick = 0; uint8_t run = 0;
+    while (i < end) {
+      tick += rdVar(d, end, i);
+      if (i >= end) break;
+      uint8_t st = d[i];
+      if (st & 0x80) ++i; else st = run;
+      if (st == 0xFF) {
+        if (i >= end) break;
+        uint8_t type = d[i++];
+        uint32_t ml = rdVar(d, end, i);
+        if (type == 0x51 && ml >= 3 && i + 3 <= end) all.push_back({ tick, 9, 0, 0, 0, (uint32_t)d[i] << 16 | d[i + 1] << 8 | d[i + 2] });
+        if (type == 0x2F) { i = end; break; }
+        i += ml;
+        continue;
+      }
+      if (st == 0xF0 || st == 0xF7) { uint32_t sl = rdVar(d, end, i); i += sl; continue; }
+      if (st < 0x80) break;
+      run = st;
+      uint8_t hi = st & 0xF0, ch = st & 0x0F;
+      int nd = (hi == 0xC0 || hi == 0xD0) ? 1 : 2;
+      if (i + nd > end) break;
+      uint8_t a = d[i], b = nd == 2 ? d[i + 1] : 0;
+      i += nd;
+      if (hi == 0x90 && b > 0) all.push_back({ tick, 1, ch, a, b, 0 });
+      else if (hi == 0x80 || (hi == 0x90 && b == 0)) all.push_back({ tick, 0, ch, a, 0, 0 });
+      else if (hi == 0xC0) all.push_back({ tick, 2, ch, a, 0, 0 });
+      else if (hi == 0xB0) all.push_back({ tick, 3, ch, a, b, 0 });
+    }
+    pos = pos + 8 + tl;
+  }
+  if (all.empty()) { err = "no notes in it"; return false; }
+  std::stable_sort(all.begin(), all.end(), [](const TEv& x, const TEv& y) { return x.tick != y.tick ? x.tick < y.tick : (x.kind == 9) > (y.kind == 9); });
+  double us = 0, usPerTick = 500000.0 / div;
+  uint32_t lastTick = 0;
+  ev.reserve(all.size());
+  for (auto& e : all) {
+    us += (double)(e.tick - lastTick) * usPerTick;
+    lastTick = e.tick;
+    if (e.kind == 9) { usPerTick = (double)e.tempo / div; continue; }
+    ev.push_back({ (uint32_t)(us * MIDI_SR / 1000000.0), e.kind, e.ch, e.a, e.b });
+  }
+  lenSamples = (ev.empty() ? 0 : ev.back().at) + MIDI_SR;
+  return true;
+}
+
+static float s_waveBright[1024], s_waveSoft[1024];
+struct Voice { bool on = false, held = false; uint8_t ch = 0, note = 0; uint32_t ph = 0, inc = 0; float amp = 0, env = 0, rel = 0, dec = 0, sus = 0; uint8_t stage = 0; bool soft = false, noise = false; uint32_t lfsr = 1; };
+static Voice s_v[24];
+static uint8_t s_prog[16], s_chVol[16];
+static void synthReset() { for (auto& v : s_v) v = Voice(); for (int c = 0; c < 16; ++c) { s_prog[c] = 0; s_chVol[c] = 100; } }
+static bool sustained(uint8_t prog) { return (prog >= 16 && prog <= 23) || (prog >= 40 && prog <= 79) || (prog >= 88 && prog <= 95); }
+static void noteOn(uint8_t ch, uint8_t note, uint8_t vel) {
+  Voice* v = nullptr;
+  for (auto& x : s_v) if (!x.on) { v = &x; break; }
+  if (!v) { v = &s_v[0]; for (auto& x : s_v) if (x.env < v->env) v = &x; }
+  *v = Voice();
+  v->on = true; v->held = true; v->ch = ch; v->note = note;
+  v->noise = ch == 9;
+  float f = 440.0f * powf(2.0f, (note - 69) / 12.0f);
+  v->inc = (uint32_t)(f / MIDI_SR * 4294967296.0);
+  v->amp = (vel / 127.0f) * (s_chVol[ch] / 127.0f) * 0.40f;
+  v->soft = sustained(s_prog[ch]) || (s_prog[ch] >= 32 && s_prog[ch] <= 39);
+  v->sus = sustained(s_prog[ch]) ? 0.7f : 0.0f;
+  float decaySec = v->noise ? (note > 45 ? 0.06f : 0.18f) : v->sus > 0 ? 0.3f : (note < 48 ? 1.6f : note < 72 ? 1.1f : 0.7f);
+  v->dec = expf(-1.0f / (decaySec * MIDI_SR));
+  v->rel = expf(-1.0f / (0.12f * MIDI_SR));
+  v->stage = 0;
+}
+static void noteOff(uint8_t ch, uint8_t note) { for (auto& v : s_v) if (v.on && v.held && v.ch == ch && v.note == note) { v.held = false; v.stage = 2; } }
+static void render(int16_t* out, int frames) {
+  for (int i = 0; i < frames; ++i) {
+    float mix = 0;
+    for (auto& v : s_v) {
+      if (!v.on) continue;
+      if (v.stage == 0) { v.env += 1.0f / (0.004f * MIDI_SR); if (v.env >= 1) { v.env = 1; v.stage = 1; } }
+      else if (v.stage == 1) v.env = v.sus + (v.env - v.sus) * v.dec;
+      else { v.env *= v.rel; if (v.env < 0.0005f) { v.on = false; continue; } }
+      if (v.stage == 1 && v.sus == 0 && v.env < 0.0005f) { v.on = false; continue; }
+      float s;
+      if (v.noise) { v.lfsr ^= v.lfsr << 13; v.lfsr ^= v.lfsr >> 17; v.lfsr ^= v.lfsr << 5; s = ((int32_t)v.lfsr >> 16) / 32768.0f; }
+      else { s = (v.soft ? s_waveSoft : s_waveBright)[v.ph >> 22]; v.ph += v.inc; }
+      mix += s * v.env * v.amp;
+    }
+    mix *= 0.9f;
+    mix = mix > 1 ? 1 : mix < -1 ? -1 : mix;
+    int16_t o = (int16_t)(mix * 32000);
+    out[i * 2] = o; out[i * 2 + 1] = o;
+  }
+}
+struct MidiSrc : Src {
+  std::vector<MEv> ev; size_t idx = 0; uint32_t lenSamples = 0;
+  bool open(SpkReader* reader, String& err) {
+    std::unique_ptr<SpkReader> f(reader);
+    if (!f) { err = "can't open it"; return false; }
+    size_t n = (size_t)f->size();
+    if (n < 14 || n > 4 * 1024 * 1024) { err = "too big or empty"; return false; }
+    uint8_t* b = (uint8_t*)heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
+    if (!b) { err = "out of memory"; return false; }
+    bool ok = f->read(b, n) == (int)n && parseMidi(b, n, ev, lenSamples, err);
+    if (!ok && !err.length()) err = "couldn't read it";
+    free(b);
+    rate = MIDI_SR;
+    lenMs = (uint32_t)((uint64_t)lenSamples * 1000 / MIDI_SR);
+    synthReset();
+    return ok;
+  }
+  int read(int16_t* out, int maxFrames) override {
+    if (frames >= lenSamples) return 0;
+    uint32_t end = frames + maxFrames;
+    while (idx < ev.size() && ev[idx].at < end) {
+      const MEv& e = ev[idx++];
+      if (e.kind == 1) noteOn(e.ch, e.a, e.b);
+      else if (e.kind == 0) noteOff(e.ch, e.a);
+      else if (e.kind == 2) s_prog[e.ch] = e.a;
+      else if (e.kind == 3 && e.a == 7) s_chVol[e.ch] = e.b;
+      else if (e.kind == 3 && (e.a == 123 || e.a == 120)) for (auto& v : s_v) if (v.ch == e.ch) v.stage = 2;
+    }
+    render(out, maxFrames);
+    return maxFrames;
+  }
+};
+
+// ------------------------------------------------------------ the player
+static std::mutex s_mx;
+static std::vector<String> s_list;                  // the songs
+static std::vector<int> s_order;                    // the order they play in
+static int s_at = -1;                               // where in s_order; -1: stopped
+static bool s_shuffle = false;
+static volatile bool s_paused = false;
+static volatile int s_cmd = 0;                      // 1: (re)start the song at s_at, 2: stop
+static volatile uint32_t s_changed = 1;
+static String s_title, s_lastErr;
+static volatile uint32_t s_posMs = 0, s_lenMs = 0;
+
+static String ext(const String& n) { int d = n.lastIndexOf('.'); String e = d >= 0 ? n.substring(d + 1) : ""; e.toLowerCase(); return e; }
+bool spkCanPlay(const String& n) { String e = ext(n); return e == "mp3" || e == "wav" || e == "mid" || e == "midi"; }
+static String titleOf(const String& p) { String t = p.substring(p.lastIndexOf('/') + 1); int d = t.lastIndexOf('.'); return d > 0 ? t.substring(0, d) : t; }
+
+static void codecRate(int rate) {
+  static int cur = 0;
+  if (rate == cur) return;
+  cur = rate;
+  s_i2s.configureTX(rate, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
+  if (s_codec) { p4lcd::I2CGuard g; es8311_sample_frequency_config(s_codec, rate * 256, rate); }
+}
+
+static void playerTask(void*) {
+  const int N = 512;
+  int16_t* buf = (int16_t*)heap_caps_malloc(N * 4, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+  Src* src = nullptr;
+  bool ampOn = false;
+  int failures = 0;
+  for (;;) {
+    int cmd = s_cmd;
+    if (cmd) {
+      s_cmd = 0;
+      delete src; src = nullptr;
+      String path;
+      { std::lock_guard<std::mutex> lk(s_mx); if (cmd == 1 && s_at >= 0 && s_at < (int)s_order.size()) path = s_list[s_order[s_at]]; }
+      if (cmd == 1 && path.length()) {
+        String e = ext(path), err;
+        Src* s = nullptr;
+        SpkReader* reader = nullptr;
+        if (path.startsWith("smb:")) reader = smbOpenReader(path.substring(4), err);
+        else { auto* lr = new LocalReader(); if (lr->open(path)) reader = lr; else { delete lr; err = "can't open it"; } }
+        if (reader) {
+          if (e == "mp3") { auto* m = new Mp3Src(); if (m->open(reader, err)) s = m; else delete m; }
+          else if (e == "wav") { auto* w = new WavSrc(); if (w->open(reader, err)) s = w; else delete w; }
+          else { auto* m = new MidiSrc(); if (m->open(reader, err)) s = m; else delete m; }
+        }
+        { std::lock_guard<std::mutex> lk(s_mx); s_title = titleOf(path); s_lastErr = s ? "" : err; }
+        if (s) { failures = 0; src = s; codecRate(src->rate); s_lenMs = src->lenMs; s_posMs = 0; }
+        else {
+          Serial.printf("[speaker] can't play %s: %s\n", path.c_str(), err.c_str());
+          std::lock_guard<std::mutex> lk(s_mx);
+          if (++failures < (int)s_order.size() && s_at + 1 < (int)s_order.size()) { s_at++; s_cmd = 1; }   // try the next one
+          else { s_at = -1; }
+        }
+      } else { std::lock_guard<std::mutex> lk(s_mx); s_at = -1; }
+      s_changed++;
+    }
+    if (!src || s_paused) {
+      if (ampOn) {                                   // settle on silence, then the amplifier off (no hiss)
+        memset(buf, 0, N * 4);
+        for (int k = 0; k < 6; ++k) s_i2s.write((uint8_t*)buf, N * 4);
+        digitalWrite(PIN_AMP, LOW); ampOn = false;
+      }
+      vTaskDelay(pdMS_TO_TICKS(20));
+      continue;
+    }
+    if (!ampOn) { digitalWrite(PIN_AMP, HIGH); ampOn = true; delay(20); }
+    int n = src->read(buf, N);
+    if (n <= 0) {                                    // the end of this song: on to the next, or stop
+      delete src; src = nullptr;
+      std::lock_guard<std::mutex> lk(s_mx);
+      if (s_at + 1 < (int)s_order.size()) { s_at++; s_cmd = 1; } else { s_at = -1; s_changed++; }
+      continue;
+    }
+    codecRate(src->rate);                            // (an MP3 can change rate part way)
+    s_i2s.write((uint8_t*)buf, n * 4);
+    src->frames += n;
+    s_posMs = (uint32_t)(src->frames * 1000 / src->rate);
+  }
+}
+
+static void codecVolume() {
+  if (!s_codec) return;
+  p4lcd::I2CGuard g;
+  es8311_voice_volume_set(s_codec, s_vol, nullptr);
+}
+
+bool spkBegin() {
+  pinMode(PIN_AMP, OUTPUT);
+  digitalWrite(PIN_AMP, LOW);
+  for (int i = 0; i < 1024; ++i) {
+    float a = i * 2.0f * (float)M_PI / 1024;
+    s_waveBright[i] = (sinf(a) + 0.35f * sinf(2 * a) + 0.15f * sinf(3 * a) + 0.05f * sinf(4 * a)) / 1.4f;
+    s_waveSoft[i] = (sinf(a) + 0.12f * sinf(3 * a)) / 1.08f;
+  }
+  s_i2s.setPins(PIN_BCLK, PIN_LRCK, PIN_DOUT, -1, PIN_MCLK);
+  if (!s_i2s.begin(I2S_MODE_STD, 44100, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO)) { s_err = "I2S didn't start"; s_changed++; return false; }
+  {
+    p4lcd::I2CGuard g;
+    s_codec = es8311_create(0, ES8311_ADDRRES_0);
+    if (!s_codec) { s_err = "no ES8311 codec"; s_changed++; return false; }
+    es8311_clock_config_t ck = {};
+    ck.mclk_inverted = false; ck.sclk_inverted = false; ck.mclk_from_mclk_pin = true;
+    ck.mclk_frequency = 44100 * 256; ck.sample_frequency = 44100;
+    if (es8311_init(s_codec, &ck, ES8311_RESOLUTION_16, ES8311_RESOLUTION_16) != ESP_OK) { s_err = "the ES8311 codec didn't answer"; s_codec = nullptr; s_changed++; return false; }
+    es8311_sample_frequency_config(s_codec, ck.mclk_frequency, ck.sample_frequency);
+    es8311_microphone_config(s_codec, false);
+  }
+  codecRate(44100);
+  if (s_pref.begin("p4spk", false)) { s_vol = s_pref.getInt("vol", 70); s_shuffle = s_pref.getBool("shuf", false); }
+  codecVolume();
+  synthReset();
+  xTaskCreatePinnedToCore(playerTask, "speaker", 8192, nullptr, 5, nullptr, 1);
+  s_ok = true; s_err = ""; s_changed++;
+  Serial.println("[speaker] ES8311 ready, amplifier on GPIO 53");
+  return true;
+}
+bool spkOk() { return s_ok; }
+String spkStatus() { return s_ok ? String("Speaker ready") : "Speaker: " + s_err; }
+
+static void makeOrder(int first) {                  // (s_mx held)
+  int n = s_list.size();
+  s_order.resize(n);
+  for (int i = 0; i < n; i++) s_order[i] = i;
+  if (s_shuffle && n > 1) {
+    for (int i = n - 1; i > 0; i--) std::swap(s_order[i], s_order[esp_random() % (i + 1)]);
+    if (first >= 0) { auto it = std::find(s_order.begin(), s_order.end(), first); std::iter_swap(s_order.begin(), it); }
+    s_at = 0;
+  } else s_at = first < 0 ? 0 : first;
+}
+void spkPlayList(const std::vector<String>& paths, int index, bool shuffle) {
+  if (!s_ok || paths.empty()) return;
+  {
+    std::lock_guard<std::mutex> lk(s_mx);
+    s_list = paths;
+    if (shuffle != s_shuffle) { s_shuffle = shuffle; s_pref.putBool("shuf", s_shuffle); }
+    makeOrder(index < 0 || index >= (int)paths.size() ? (shuffle ? -1 : 0) : index);
+  }
+  s_paused = false; s_cmd = 1; s_changed++;
+}
+void spkToggle() {
+  if (s_at < 0) { std::lock_guard<std::mutex> lk(s_mx); if (s_list.empty()) return; if (s_order.size() != s_list.size()) makeOrder(-1); s_at = 0; s_paused = false; s_cmd = 1; s_changed++; return; }
+  s_paused = !s_paused; s_changed++;
+}
+void spkNext() {
+  std::lock_guard<std::mutex> lk(s_mx);
+  if (s_order.empty()) return;
+  s_at = s_at + 1 < (int)s_order.size() ? s_at + 1 : 0;
+  s_paused = false; s_cmd = 1; s_changed++;
+}
+void spkPrev() {
+  std::lock_guard<std::mutex> lk(s_mx);
+  if (s_order.empty()) return;
+  if (s_at >= 0 && s_posMs > 3000) { s_cmd = 1; s_paused = false; s_changed++; return; }   // part way in: back to its start
+  s_at = s_at > 0 ? s_at - 1 : (int)s_order.size() - 1;
+  s_paused = false; s_cmd = 1; s_changed++;
+}
+void spkStop() { s_paused = false; s_cmd = 2; s_changed++; }
+void spkSetVol(int pct) { s_vol = pct < 0 ? 0 : pct > 100 ? 100 : pct; codecVolume(); s_pref.putInt("vol", s_vol); s_changed++; }
+int spkVol() { return s_vol; }
+bool spkActive() { return s_at >= 0; }
+bool spkPaused() { return s_paused; }
+bool spkShuffle() { return s_shuffle; }
+void spkSetShuffle(bool on) {
+  std::lock_guard<std::mutex> lk(s_mx);
+  if (on == s_shuffle) return;
+  s_shuffle = on; s_pref.putBool("shuf", on);
+  int cur = s_at >= 0 && s_at < (int)s_order.size() ? s_order[s_at] : -1;
+  if (!s_list.empty()) {                             // keep the song that's on; reorder the rest
+    makeOrder(cur);
+    if (cur < 0) s_at = -1;
+  }
+  s_changed++;
+}
+String spkTitle() { std::lock_guard<std::mutex> lk(s_mx); return s_at >= 0 ? s_title : String(); }
+String spkError() { std::lock_guard<std::mutex> lk(s_mx); return s_lastErr; }
+void spkTime(uint32_t& posMs, uint32_t& lenMs) { posMs = s_at >= 0 ? s_posMs : 0; lenMs = s_at >= 0 ? s_lenMs : 0; }
+int spkIndex() { return s_at; }
+int spkCount() { return s_order.size(); }
+uint32_t spkChanged() { return s_changed; }
+#endif

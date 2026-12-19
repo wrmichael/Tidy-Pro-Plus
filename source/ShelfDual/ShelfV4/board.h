@@ -4,7 +4,7 @@
 // Same microSD wiring as Heltec Shelf Lite, so a board wired for that works as-is.
 #pragma once
 
-#define FW_VERSION "1.21.6"
+#define FW_VERSION "1.22.0"
 // SHELF_DUALBOOT: built for a Tidy Pro Plus dual-boot board (boot menu in the factory slot, The Shelf in the
 // "shelf" slot, TidyOS Pro in "tidyos"): github.com/hardwaremack-prog/Tidy-Pro-Plus.
 // Every board's own Wi-Fi has the same fixed address you can bookmark: http://10.1.1.250
@@ -16,9 +16,26 @@
 #if defined(SHELF_XIAO) && !defined(SHELF_V3)
 #define SHELF_V3 1
 #endif
+// SHELF_P4: the Waveshare ESP32-P4-WIFI6-Touch-LCD-7B (ESP32-P4, 32 MB flash, 32 MB PSRAM), dual boot with
+// TidyOS Pro (github.com/hardwaremack-prog/Tidy-Pro-Plus). Built on arduino-esp32 core 3.x. No LoRa radio or
+// battery; its 4-bit microSD slot; the screen pages show 7x bigger on its 7" touch screen (p4_lcd.h), and a tap
+// works like the PRG button. Wi-Fi is the board's ESP32-C6 (so no ESP-NOW Coms).
+#if defined(SHELF_P4)
+#define SHELF_NO_RADIO 1
+#define SHELF_MMC 1
+#ifdef __cplusplus
+#include "p4_seriallog.h"     // the serial port also goes into /Logs on the SD card (kept 7 days)
+#endif
+#endif
 // SHELF_ESP32: a plain ESP32 dev board (NodeMCU-32S / ESP32-DevKitC, ESP32-D0WD, 4 MB flash):
 // no LoRa radio, no battery, and a screen only if you add one (SSD1306 on GPIO 21/22).
-#if defined(SHELF_ESP32)
+#if defined(SHELF_P4)
+#define BOARD_NAME  "ESP32-P4 7in"
+#define BOARD_SHORT "P4"
+#define HOST_PREFIX "shelf-p4-"
+#define COMS_LOG_KEEP 300     // 32 MB of PSRAM
+#define COMS_RCPT_KEEP 2000
+#elif defined(SHELF_ESP32)
 #define SHELF_NO_RADIO 1
 #define BOARD_NAME  "ESP32"
 #define BOARD_SHORT "ESP32"
@@ -60,7 +77,25 @@
 #define DEFAULT_MODE    ""        // first boot: the setup page
 #endif
 
-#if defined(SHELF_XIAO)
+#if defined(SHELF_P4)
+// --- Waveshare ESP32-P4-WIFI6-Touch-LCD-7B: the "OLED" is a picture in memory shown on the 7" panel
+#define OLED_SDA   7      // (the board's I2C: touch screen + audio codec; nothing is sent to an OLED)
+#define OLED_SCL   8
+#define OLED_RST   255
+#define OLED_ADDR  0x3C
+#define PIN_BUTTON 35     // BOOT button (a tap on the screen does the same)
+#define PIN_VEXT   255
+#define PIN_VEXT_R8 255
+#define PIN_VBAT   255
+#define PIN_ADC_CTRL 255
+#define SD_MMC_CLK 43     // the board's microSD slot: 4-bit SD/MMC on the P4's fixed pins
+#define SD_MMC_CMD 44
+#define SD_MMC_D0  39
+#define SD_MMC_D1  40
+#define SD_MMC_D2  41
+#define SD_MMC_D3  42
+#define SD_PINS  "the board's microSD slot (4-bit SD/MMC)"
+#elif defined(SHELF_XIAO)
 // --- Seeed XIAO ESP32S3 + Wio-SX1262
 // An optional 4-pin SSD1306 128x64 screen on D4 / D5 (no reset pin, no Vext switch)
 #define OLED_SDA   5      // D4
@@ -168,3 +203,18 @@
 #endif
 #endif
 #endif   // SHELF_XIAO / SHELF_ESP32
+
+// ---- core 3.x / ESP-IDF 5 (the ESP32-P4) next to core 2.0.17 (the S3 boards)
+#ifdef __cplusplus
+#include "esp_idf_version.h"
+#if ESP_IDF_VERSION_MAJOR >= 5
+  #define SHELF_IDF5 1
+  // mbedTLS 3 has only the _ext form of PBKDF2 (the md context argument is gone)
+  #define mbedtls_pkcs5_pbkdf2_hmac(ctx, pw, pwlen, salt, saltlen, iter, keylen, out) \
+          mbedtls_pkcs5_pbkdf2_hmac_ext(MBEDTLS_MD_SHA256, pw, pwlen, salt, saltlen, iter, keylen, out)
+#endif
+#if defined(SHELF_P4)
+  #define gpio_deep_sleep_hold_en()  ((void)0)   // (the P4 keeps held pins held through deep sleep by itself)
+  #define gpio_deep_sleep_hold_dis() ((void)0)
+#endif
+#endif

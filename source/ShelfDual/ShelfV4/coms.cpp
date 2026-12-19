@@ -38,6 +38,17 @@ struct SX1262 {
 #include <Preferences.h>
 #include <WiFi.h>
 #include <esp_now.h>
+#if defined(SHELF_P4)
+// The P4's Wi-Fi is the board's ESP32-C6 over SDIO: ESP-NOW doesn't go through that link, so the 2.4 GHz side of
+// Coms reports itself unavailable (Coms still reaches other Shelves through the web, and messages still work).
+#define esp_now_init(...)              ESP_FAIL
+#define esp_now_deinit(...)            ESP_OK
+#define esp_now_send(...)              ESP_FAIL
+#define esp_now_mod_peer(...)          ESP_OK
+#define esp_now_add_peer(...)          ESP_FAIL
+#define esp_now_register_recv_cb(...)  ESP_OK
+#define esp_now_unregister_recv_cb(...) ESP_OK
+#endif
 #include <esp_wifi.h>
 #include "esp_rom_crc.h"
 
@@ -500,7 +511,9 @@ static size_t header(uint8_t* b, uint8_t type, uint32_t id) {
 static void sendHello(bool answer) {
   uint8_t b[64]; uint32_t id = esp_random(); markSeen(id);
   size_t n = header(b, T_HELLO, id);
-#if defined(SHELF_ESP32)
+#if defined(SHELF_P4)
+  b[n++] = 40;                                // ESP32-P4 7" board
+#elif defined(SHELF_ESP32)
   b[n++] = 32;
 #elif defined(SHELF_XIAO)
   b[n++] = 33;                                // XIAO ESP32S3 (board.js shows "XIAO"; older pages show "V33")

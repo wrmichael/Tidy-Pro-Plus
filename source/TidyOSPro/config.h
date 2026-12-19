@@ -5,7 +5,24 @@
 
 #define TIDYOS_PRO 1
 #define TIDYOS_NAME "TidyOS Pro"
-#if CONFIG_IDF_TARGET_ESP32S3
+#if CONFIG_IDF_TARGET_ESP32P4
+  // Waveshare ESP32-P4-WIFI6 (ESP32-P4NRW32: 32 MB flash, 32 MB PSRAM, RISC-V at 360 MHz). Built with -DTIDYOS_P4
+  // on arduino-esp32 core 3.x (the only core with the P4 in it). It counts as a V4-family board (same storage
+  // layout, updater and boot menu), but has no LoRa radio, OLED, battery reading or GPS header: the P4 has no
+  // Wi-Fi of its own either; the board's ESP32-C6 does Wi-Fi over SDIO (esp-hosted), which WiFi.h hides.
+  // The microSD slot is 4-bit SD/MMC (GPIO 43 CLK, 44 CMD, 39-42 D0-D3, power switch on GPIO 45).
+  #ifndef TIDYOS_P4
+    #define TIDYOS_P4 1
+  #endif
+  #define TIDYOS_V4 1
+  #define TIDYOS_BOARD "ESP32-P4-WIFI6"
+  #define TIDYOS_NO_RADIO 1    // no SX1262: the 900 MHz apps are left out
+  #define TIDYOS_NO_OLED 1
+  #define TIDYOS_VGA_OUT 1     // its 7-inch screen, through the XIAO's monitor hooks (p4_board.cpp)
+  #ifndef TIDYOS_HTML5
+    #define TIDYOS_HTML5
+  #endif
+#elif CONFIG_IDF_TARGET_ESP32S3
   #define TIDYOS_V4 1          // Heltec V4 / V4-R8 (and V3: same radio, no FEM, no GNSS header)
   // Heltec V3 (ESP32-S3FN8: 8 MB flash, no PSRAM): built with -DTIDYOS_V3. Same pins as the V4 for the
   // OLED, radio, PRG, LED, Vext and battery; no front-end module and no GNSS header. TidyOS Pro only (no Shelf).
@@ -29,7 +46,11 @@
 // Git-Store: the Cloudflare relay every board uses unless one is typed in (see gitstore/README.md)
 #define TIDYOS_STORE_URL ""
 
-#define TIDYOS_VERSION "3.6.8"
+#define TIDYOS_VERSION "3.6.26"
+
+#ifdef __cplusplus
+#include "idf5compat.h"
+#endif
 
 // Apps left out of every build to make room for the RF tools (build with -DTIDY_BROWSER=1 etc. to put one back)
 #ifndef TIDY_BROWSER
@@ -56,7 +77,43 @@
   #define TIDYOS_EDITION "VGA"
 #endif
 
-#if defined(TIDYOS_XIAO)
+#if defined(TIDYOS_P4)
+// ---------------- Waveshare ESP32-P4-WIFI6 ----------------
+#define VGA_RED1    GPIO_NUM_NC
+#define VGA_RED0    GPIO_NUM_NC
+#define VGA_GREEN1  GPIO_NUM_NC
+#define VGA_GREEN0  GPIO_NUM_NC
+#define VGA_BLUE1   GPIO_NUM_NC
+#define VGA_BLUE0   GPIO_NUM_NC
+#define VGA_HSYNC   GPIO_NUM_NC
+#define VGA_VSYNC   GPIO_NUM_NC
+// microSD: the board's own 4-bit SD/MMC slot (SDMMC slot 0, the P4's fixed pins)
+#define SD_IS_MMC   1
+#define SDMMC_CLK   43
+#define SDMMC_CMD   44
+#define SDMMC_D0    39
+#define SDMMC_D1    40
+#define SDMMC_D2    41
+#define SDMMC_D3    42
+#define SDMMC_PWR   45     // LOW = card powered
+// unused here (kept so shared code compiles): no SPI card, no OLED, no radio
+#define SD_CS   -1
+#define SD_MISO -1
+#define SD_CLK  -1
+#define SD_MOSI -1
+#define OLED_SDA   7       // the board's I2C (SDA 7, SCL 8): an OLED can go here later
+#define OLED_SCL   8
+#define OLED_RST   255
+#define PIN_PRG    35      // BOOT button
+#define LORA_NSS   -1
+#define LORA_SCK   -1
+#define LORA_MOSI  -1
+#define LORA_MISO  -1
+#define LORA_RST   -1
+#define LORA_BUSY  -1
+#define LORA_DIO1  -1
+
+#elif defined(TIDYOS_XIAO)
 // ---------------- Seeed XIAO ESP32S3 + Wio-SX1262 ----------------
 // FabGL stays headless (the browser reads its screen memory); vga_s3.cpp sends the same picture to a monitor
 // with the S3's LCD peripheral: 8 colours, 640x480 at 60 Hz, one 270 ohm resistor per colour.
@@ -84,6 +141,11 @@
 #define OLED_SDA   5       // D4
 #define OLED_SCL   6       // D5
 #define OLED_RST   255     // (U8X8_PIN_NONE)
+// ...or "inline": its four pins straight onto D2-D5, two of them powering it (it takes ~20 mA). No VGA then.
+#define OLED_IN_A  3       // D2: ground  (screens marked VCC first: power)
+#define OLED_IN_B  4       // D3: power   (screens marked VCC first: ground)
+#define OLED_IN_SCL 5      // D4
+#define OLED_IN_SDA 6      // D5
 #define PIN_PRG    21      // the Wio-SX1262's user button (it also lights the XIAO's orange LED)
 #define PIN_PRG2   0       // the XIAO's BOOT button works too
 
@@ -198,3 +260,7 @@
 // Screen
 #define SCREEN_W 640
 #define SCREEN_H 480
+
+#if CONFIG_IDF_TARGET_ESP32P4 && defined(__cplusplus)
+#include "p4_seriallog.h"   // the P4: the serial port also goes into /Logs on the SD card (kept 7 days)
+#endif

@@ -1,0 +1,20 @@
+{
+  "name": "TidyOS Pro for Waveshare ESP32-P4-WIFI6-Touch-LCD-7B",
+  "version": "3.6.26",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-P4",
+      "parts": [
+        {
+          "path": "firmware/pro-p4-boot.bin",
+          "offset": 0
+        },
+        {
+          "path": "firmware/pro-p4-main.bin",
+          "offset": 57344
+        }
+      ]
+    }
+  ]
+}

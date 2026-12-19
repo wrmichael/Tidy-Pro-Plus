@@ -22,7 +22,9 @@
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
 
-#if defined(SHELF_DUALBOOT) && defined(SHELF_MMC)
+#if defined(SHELF_DUALBOOT) && defined(SHELF_P4)
+  #define FW_ID "shelf-p4-dual"
+#elif defined(SHELF_DUALBOOT) && defined(SHELF_MMC)
   #define FW_ID "shelf-v4-mmc-dual"
 #elif defined(SHELF_DUALBOOT) && CONFIG_SPIRAM_MODE_OCT
   #define FW_ID "shelf-v4-r8-dual"

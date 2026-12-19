@@ -61,7 +61,14 @@ SPIClass sdSPI(FSPI);              // XIAO: the LoRa radio uses this bus too (co
 #else
 static SPIClass sdSPI(FSPI);
 #endif
+#if defined(SHELF_P4)
+SET_LOOP_TASK_STACK_SIZE(16 * 1024);              // (the touch buttons draw from the loop task)
+#include "p4_lcd.h"                                // the 7" panel shows this 128x64 picture 5x bigger, with touch buttons
+void p4UiBegin(); bool p4UiTick(); void p4UiRedraw();   // p4_touchui.cpp
+static U8G2_P4 oled;
+#else
 static U8G2_SSD1306_128X64_NONAME_F_HW_I2C oled(U8G2_R0, OLED_RST, OLED_SCL, OLED_SDA);
+#endif
 static bool oledOK = false, screenOn = true;
 static bool scrAutoSleep = true;                    // sleeps after 5 minutes; false: stays on, cycling clock and info pages
 static int tzMin = 0;
@@ -129,6 +136,15 @@ static bool tryVext(int pin, int level) {
 }
 
 static void powerOLED() {
+#if defined(SHELF_P4)
+  p4lcd::setArea(24, 24, 5);        // the pages top left; touch buttons and the music player round them
+  Serial.println("[shelf] 7-inch screen: starting");
+  oledOK = p4lcd::begin();          // the 7" panel (MIPI-DSI) and its touch screen
+  Serial.printf("[shelf] touch screen %s\n", p4lcd::touchBegin() ? "found" : "not found");
+  Serial.printf("[shelf] 7-inch screen %s\n", oledOK ? "on" : "didn't start");
+  if (oledOK) oled.begin();
+  return;
+#endif
 #if defined(SHELF_XIAO)
   oledOK = probeOLED();             // a screen is optional here: no screen, no drawing
   if (!oledOK) return;
@@ -184,8 +200,8 @@ static void powerOLED() {
 // is held high. The R8 build doesn't touch GPIO37 (its PSRAM) and just reads GPIO1.
 static float battV = -1;
 static void readBattery() {
-#if defined(SHELF_ESP32) || defined(SHELF_XIAO)
-  return;                           // no battery divider on a pin (dev board / XIAO)
+#if defined(SHELF_ESP32) || defined(SHELF_XIAO) || defined(SHELF_P4)
+  return;                           // no battery divider on a pin (dev board / XIAO / P4 board)
 #endif
   uint32_t mv = 0;
 #if defined(SHELF_V3)
@@ -341,7 +357,9 @@ static void drawStatusPage() {
     return;
   }
   oled.setFont(u8g2_font_4x6_tf);
-#if defined(SHELF_ESP32)
+#if defined(SHELF_P4)
+  const char* keys = "RST restart \xC2\xB7 tap 1x hold 2x next";
+#elif defined(SHELF_ESP32)
   const char* keys = "EN restart \xC2\xB7 BOOT 1x hold 2x next";
 #else
   const char* keys = "RST restart \xC2\xB7 PRG 1x hold 2x next";
@@ -354,6 +372,13 @@ static void drawStatusPage() {
   oled.drawStr(0, 62, bottom.c_str());
 }
 #include "screen_pages.h"
+#if defined(SHELF_P4)
+// for the touch buttons (p4_touchui.cpp)
+void shelfUiNextPage() { screenWake(); nextPageNow = true; }
+bool shelfUiHeld() { return pageHeld; }
+void shelfUiToggleHold() { screenWake(); pageHeld = !pageHeld; holdNoteAt = millis() | 1; }
+void shelfUiStatusPage() { screenWake(); page = P_STATUS; pageAt = millis(); pageLen = pageDuration(P_STATUS); pageHeld = true; holdNoteAt = millis() | 1; }
+#endif
 
 // ------------------------------------------------------------ storage
 const char* sdMode = "";                   // V4 MMC: how the card came up ("4-bit, 40 MHz" ...)
@@ -375,6 +400,9 @@ static void setupStorage() {
       onSD = true;
       sdMode = t.what;                     // shown on the settings page
       Serial.printf("[shelf] microSD found on SD/MMC, %s\n", t.what);
+#if defined(SHELF_P4)
+      logBegin("shelf", "/sd");            // from here the serial port also goes into /sd/Logs
+#endif
       break;
     }
     SD_MMC.end();
@@ -509,7 +537,9 @@ static void wifiScanTick() {
 // Almost everything off (Wi-Fi, LoRa and 2.4 GHz Coms, screen, LED) until the BOOT/PRG button is
 // pressed, or a set time passes. Waking up is a normal start. (On a dev board the USB chip and the
 // red power LED stay powered, so it never gets as low as the chip alone.)
-#if defined(SHELF_ESP32)
+#if defined(SHELF_P4)
+#define WAKE_BUTTON "RST"                   // (the P4's BOOT button, GPIO 35, can't wake it from deep sleep)
+#elif defined(SHELF_ESP32)
 #define WAKE_BUTTON "BOOT"
 #else
 #define WAKE_BUTTON "PRG"
@@ -536,8 +566,10 @@ static void goDeepSleep() {
   WiFi.disconnect(true); WiFi.mode(WIFI_OFF);
   if (onSD) SDCARD.end();
   Serial.flush();
+#if !defined(SHELF_P4)
   rtc_gpio_pullup_en((gpio_num_t)PIN_BUTTON); rtc_gpio_pulldown_dis((gpio_num_t)PIN_BUTTON);
   esp_sleep_enable_ext0_wakeup((gpio_num_t)PIN_BUTTON, 0);
+#endif
   if (sleepMinutes) esp_sleep_enable_timer_wakeup((uint64_t)sleepMinutes * 60ULL * 1000000ULL);
   esp_deep_sleep_start();
 }
@@ -570,6 +602,10 @@ static void wifiWatch(uint32_t now) {
 static bool wifiNap = false;
 static void powerTick(uint32_t now) {
   bool busy = !pwrSave || now - lastWebAt < 90000 || streamsActive > 0 || otaPercent >= 0;
+#if defined(SHELF_P4)
+  // (the P4 runs at 360 MHz and doesn't do 240 / 80; it stays at full speed: the speaker needs it, and it's plugged in)
+  if (busy && slowNow) slowNow = false; else if (!busy && !slowNow) slowNow = true;
+#else
   if (busy && slowNow) {
     setCpuFrequencyMhz(240);
     slowNow = false;
@@ -577,6 +613,7 @@ static void powerTick(uint32_t now) {
     setCpuFrequencyMhz(80);
     slowNow = true;
   }
+#endif
   bool nap = slowNow && staOK && !apActive && !comsWifiOn() && !onPiHotspot();   // (Meshed Comms on 900 MHz only: the Wi-Fi can still nap)
   // napping: the radio sleeps between the router's beacons and wakes for every one, so it still
   // hears everything addressed to it; full speed again with the first request
@@ -760,7 +797,7 @@ class ShelfHandler : public AsyncWebHandler {
   bool canHandle(AsyncWebServerRequest* r) const override {
     const String& u = r->url();
     return u.startsWith("/api/") || u.startsWith("/shared/") || u.startsWith("/play/") || u.startsWith("/data-files/") ||
-           u == "/" || u == "/index.html" || u == "/update"
+           u == "/" || u == "/index.html" || u == "/update" || u == "/smb"
 #if defined(SHELF_MMC)
            || u.startsWith("/bigfiles-dl/")
 #endif
@@ -838,7 +875,7 @@ class ShelfHandler : public AsyncWebHandler {
     }
     try {
     if (serveContent(r, url)) return;
-    bool done = handleSpeedTestApi(r, url, m) || handleBigfilesApi(r, url, m) || handleGpsApi(r, url, m) || handleOtaApi(r, url, m) || handleBtApi(r, url, m) || handleThumbImportApi(r, url, m) || handleCardApi(r, url, m) || handleBoardApi(r, url, m) || handleComsApi(r, url, m) || handleMessagingApi(r, url, m) || handleFilesApi(r, url, m) || handleToolsApi(r, url, m);
+    bool done = handleSmbApi(r, url, m) || handleSpeedTestApi(r, url, m) || handleBigfilesApi(r, url, m) || handleGpsApi(r, url, m) || handleOtaApi(r, url, m) || handleBtApi(r, url, m) || handleThumbImportApi(r, url, m) || handleCardApi(r, url, m) || handleBoardApi(r, url, m) || handleComsApi(r, url, m) || handleMessagingApi(r, url, m) || handleFilesApi(r, url, m) || handleToolsApi(r, url, m);
     if (!done) sendErr(r, 404, "Not found");
     } catch (...) {
       // out of memory part-way through (a big list on a board without PSRAM): say so, keep running
@@ -877,6 +914,9 @@ static void setupServer(AsyncWebServer& s) {
 static uint32_t btnDownAt = 0, tapAt = 0; static bool btnDown = false;
 static void handleButton() {
   bool down = digitalRead(PIN_BUTTON) == LOW; uint32_t now = millis();
+#if defined(SHELF_P4)
+  if (oledOK) down = down || p4UiTick();           // touch buttons; a finger on the pages = the button
+#endif
   if (tapAt && !down && now - tapAt >= 450) {       // just the one press: keep this page on for 30 seconds
     tapAt = 0; pageHeld = !pageHeld; holdNoteAt = now | 1; screenWake();
   }
@@ -974,6 +1014,15 @@ void setup() {
   crashBegin();
   Serial.begin(115200);
   Serial.printf("\n[shelf] The Shelf %s for %s starting\n", FW_VERSION, BOARD_NAME);
+  // Watchdog guard (seen on the P4: endless "task_wdt: esp_task_wdt_reset(...):
+  // task not found" spam from ~8 s, flooding the log and starving the board).
+  // Nothing in The Shelf feeds the loop-task watchdog, and the Arduino core's
+  // loopTask only calls esp_task_wdt_reset() when its WDT flag is set -- so if
+  // that flag is ever set without the task being subscribed, every loop()
+  // iteration logs an error. Clearing it here (disableLoopWDT clears the flag
+  // before unsubscribing) makes that impossible; core 0's idle WDT is disabled
+  // below for the same reason (long web/card work).
+  disableLoopWDT();
 #if defined(SHELF_FASTNET)
   // V4 MMC fast network (fastnet/): use the Wi-Fi buffer counts from its sdkconfig.h. Without
   // this, Arduino swaps in its own fixed counts (4 static + 32 dynamic RX) when Wi-Fi starts.
@@ -991,7 +1040,7 @@ void setup() {
   gpio_deep_sleep_hold_dis();                 // let go of pins held through a power-off
 #if defined(SHELF_ESP32)
   gpio_hold_dis((gpio_num_t)OLED_INLINE_VCC);
-#elif defined(SHELF_XIAO)
+#elif defined(SHELF_XIAO) || defined(SHELF_P4)
   // (no Vext: GPIO 40 is the radio's BUSY line on the XIAO)
 #elif CONFIG_SPIRAM_MODE_OCT
   gpio_hold_dis((gpio_num_t)PIN_VEXT_R8);
@@ -1004,6 +1053,9 @@ void setup() {
   pinMode(PIN_BUTTON, INPUT_PULLUP);
   fsLock = xSemaphoreCreateRecursiveMutex();
   powerOLED();
+#if defined(SHELF_P4)
+  if (oledOK) p4UiBegin();                          // touch buttons + the speaker's player
+#endif
   oledMsg("THE SHELF", BOARD_NAME, "Starting...");
   ledBegin();
 
@@ -1082,6 +1134,7 @@ void setup() {
   lastActivity = millis();
   if (mem.screen) xTaskCreatePinnedToCore(screenTask, "screen", 6144, nullptr, 1, nullptr, 0);
   else if (oledOK) { oledMsg("Screen off", "to save memory", "(board settings)"); delay(1500); oledPower(1); oledOK = false; }
+  Serial.printf("[shelf] setup done at %lu ms, screen %s\n", (unsigned long)millis(), oledOK ? "on" : "off");
 }
 
 int onlinePeerCount();
@@ -1126,6 +1179,10 @@ void loop() {
       oledMsg("UPDATING", b, "Don't unplug"); otaShown = otaPercent; lastDraw = now;
     }
   } else otaShown = -1;                                     // (the pages are drawn by screenTask)
+#if defined(SHELF_P4)
+  { static uint32_t lastRedraw = 0;                 // black-screen recovery: repaint every 10 s
+    if (oledOK && screenOn && now - lastRedraw > 10000) { lastRedraw = now; p4UiRedraw(); } }
+#endif
   delay(5);
 }
 

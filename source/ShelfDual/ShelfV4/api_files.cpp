@@ -3,6 +3,8 @@
 #include "shelf.h"
 #if CONFIG_IDF_TARGET_ESP32
 #include <esp32/rom/miniz.h>
+#elif CONFIG_IDF_TARGET_ESP32P4
+#include "miniz.h"            // ESP-IDF 5 / ESP32-P4: the ROM's miniz header lives here
 #else
 #include <esp32s3/rom/miniz.h>
 #endif

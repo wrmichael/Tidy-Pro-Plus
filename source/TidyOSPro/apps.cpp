@@ -126,6 +126,7 @@ public:
   static const int RH = 18;
   std::string dir;
   int top = 0, sel = -1, count = 0;
+  int clickRow = -1; uint32_t clickAt = 0, openedAt = 0;   // our own double-click (see the mouse handling)
   bool multi = false;                     // "Select several": clicking a file ticks it (folders still open)
   std::vector<std::string> marked;        // the ticked files' names (in this folder)
   bool isMarked(const std::string & n) { return std::find(marked.begin(), marked.end(), n) != marked.end(); }
@@ -153,7 +154,12 @@ public:
     forEachEntry(dir, [&](const char *, bool) { ++n; return true; });
     return n;
   }
-  void setDir(const std::string & d) { if (d != dir) marked.clear(); dir = d; top = 0; sel = -1; count = countAll(); repaint(); }
+  // the rows on show, kept between repaints: reading the folder and every file's size from the storage for
+  // each repaint made the list flash two or three times (a second or two) after a move or a closed dialog
+  struct Row { std::string nm; bool dir; long sz; };
+  std::vector<Row> rowsShown;
+  int shownTop = -1, shownRows = 0;
+  void setDir(const std::string & d) { if (d != dir) marked.clear(); dir = d; top = 0; sel = -1; count = countAll(); shownTop = -1; repaint(); }
   void scroll(int by) { int t = imax(0, imin(count - rows(), top + by)); if (t != top) { top = t; repaint(); } }
   // highlight the entry with this name (e.g. the song now playing) and scroll it into view; "" or not here = none
   void selectName(const std::string & nm) {
@@ -183,8 +189,20 @@ public:
         cv->setBrushColor(T.win);
         cv->fillRectangle(cr);
         // walk the folder once for the visible rows
-        int skip = top, row = 0, idx = 0;
-        auto drawRow = [&](const char * nm, bool isDir) {
+        int row = 0, idx = 0;
+        if (shownTop != top || shownRows != rows()) {       // (re)read the rows on show, once
+          rowsShown.clear();
+          int sk = top, want = rows();
+          if (hasUp()) { if (sk > 0) --sk; else rowsShown.push_back({ "..", true, -1 }); }
+          forEachEntry(dir, [&](const char * nm, bool dirp) {
+            if ((int)rowsShown.size() >= want) return false;
+            if (sk > 0) { --sk; return true; }
+            rowsShown.push_back({ nm, dirp, dirp ? -1 : fileSize(joinPath(dir.c_str(), nm).c_str()) });
+            return true;
+          });
+          shownTop = top; shownRows = want;
+        }
+        auto drawRow = [&](const char * nm, bool isDir, long sz) {
           int y = cr.Y1 + row * RH;
           bool mk = multi && !isDir && isMarked(nm);
           bool s = multi ? mk : idx == sel;
@@ -198,7 +216,6 @@ public:
           // the size, on the right (files only)
           int nameRight = cr.X2 - 6;
           if (!isDir) {
-            long sz = fileSize(joinPath(dir.c_str(), nm).c_str());
             if (sz >= 0) {
               char z[16];
               if (sz < 1024) snprintf(z, sizeof(z), "%ld B", sz);
@@ -216,14 +233,8 @@ public:
           cv->drawText(&FONT_std_14, cr.X1 + 6, y + 2, nmT.c_str());
           ++row;
         };
-        if (hasUp()) { if (skip > 0) --skip; else drawRow("..", true); ++idx; }
-        forEachEntry(dir, [&](const char * nm, bool dirp) {
-          if (row >= rows()) return false;
-          if (skip > 0) { --skip; ++idx; return true; }
-          drawRow(nm, dirp);
-          ++idx;
-          return true;
-        });
+        idx = top;
+        for (auto & r : rowsShown) { drawRow(r.nm.c_str(), r.dir, r.sz); ++idx; }
         if (count == 0 || (count == 1 && hasUp() && row <= 1)) {
           cv->setPenColor(T.shadow); cv->setBrushColor(T.win);
           cv->drawText(&FONT_std_12, cr.X1 + 6, cr.Y1 + row * RH + 4, "(no files here)");
@@ -244,8 +255,18 @@ public:
             break;
           }
           if (e->id == UIEVT_DBLCLICK && (isDir || i != sel)) break;   // folders open on the first click
+          // a double click, counted here too: FabGL's needs both clicks at the very same pixel within 250 ms,
+          // which a click from the browser (Wi-Fi delays) or a tap on a phone almost never manages, so
+          // double-clicking a song (or anything) in Files often did nothing. Now: a second click on the same
+          // row within 0.7 s opens it, and FabGL's own double click is ignored if that already happened.
+          bool twice = false;
+          if (e->id == UIEVT_DBLCLICK) twice = millis() - openedAt > 700;
+          else if (!isDir && i == sel && clickRow == i && millis() - clickAt < 700) twice = true;
+          if (e->id == UIEVT_MOUSEBUTTONDOWN) { clickRow = twice ? -1 : i; clickAt = millis(); }
+          if (twice) openedAt = millis();
+          if (e->id == UIEVT_DBLCLICK && !twice) break;
           sel = i; repaint();
-          if (onPick) onPick(nm, isDir, e->id == UIEVT_DBLCLICK);
+          if (onPick) onPick(nm, isDir, twice);
         }
         break;
       }
@@ -439,6 +460,138 @@ void openCalculator()
   if (!CalcApp::inst) new CalcApp();
   CalcApp::inst->open();
 }
+
+// ====================================================================== Speaker (ESP32-P4 board only)
+// Plays MIDI songs on the board's own speaker (ES8311 + amplifier): the 20 songs built into the firmware to
+// test it, and any .mid files in the Music or MIDI folders. The board's MIDI synthesiser is in p4_board.cpp.
+#ifdef TIDYOS_P4
+#include "p4_board.h"
+#include "midi_songs.h"
+class SpeakerApp : public AppFrame {
+public:
+  static AppFrame * inst;
+  uiListBox * list;
+  uiLabel * now, * stat, * volLbl;
+  uiSlider * vol;
+  std::vector<std::string> files;      // .mid files found, after the built-in songs
+  bool playAll = false;
+  int playing = -1;
+
+  SpeakerApp() : AppFrame("Speaker", nextPos(440, 410), Size(440, 410), &inst) {
+    label("Songs built in to test the speaker, and .mid files in Music or MIDI:", cx, cy, 420, 16);
+    list = S(new uiListBox(this, Point(cx, cy + 20), Size(420, 240)));
+    list->items().takeStrings();
+    list->listBoxStyle().itemHeight = 18;
+    list->onDblClick = [this]() { play(list->firstSelectedItem(), false); };
+    int y = cy + 268;
+    button("Play", cx, y, 70)->onClick = [this]() { play(list->firstSelectedItem() < 0 ? 0 : list->firstSelectedItem(), false); };
+    button("Play all", cx + 76, y, 80)->onClick = [this]() { play(list->firstSelectedItem() < 0 ? 0 : list->firstSelectedItem(), true); };
+    button("Stop", cx + 162, y, 70)->onClick = [this]() { playAll = false; playing = -1; p4Stop(); };
+    button("Test chime", cx + 238, y, 96)->onClick = [this]() { playAll = false; playing = -1; p4PlayTestTone(); };
+    button("Rescan", cx + 340, y, 80)->onClick = [this]() { fill(); };
+    y += 32;
+    label("Volume", cx, y + 3, 54, 16);
+    vol = S(new uiSlider(this, Point(cx + 58, y + 1), Size(300, 20), uiOrientation::Horizontal));
+    vol->setup(0, 100, 10);
+    vol->sliderStyle().backgroundColor    = T.win;
+    vol->sliderStyle().slideColor         = T.face;
+    vol->sliderStyle().rangeColor         = T.accent;
+    vol->sliderStyle().gripColor          = T.text;
+    vol->sliderStyle().mouseOverGripColor = T.accent;
+    vol->sliderStyle().ticksColor         = T.shadow;
+    vol->setPosition(p4Volume());
+    vol->onChange = [this]() { p4SetVolume(vol->position()); showVol(); };
+    volLbl = label("", cx + 366, y + 3, 54, 16);
+    showVol();
+    y += 28;
+    now = label("", cx, y, 420, 18);
+    now->labelStyle().textFont = &FONT_std_14;
+    stat = label("", cx, y + 22, 420, 16);
+    fill();
+    onTimer = [this](uiTimerHandle) { tick(); };
+    startTimer(300);
+    tick();
+  }
+
+  void showVol() { char b[12]; snprintf(b, sizeof(b), "%d%%", p4Volume()); volLbl->setText(b); volLbl->repaint(); }
+
+  static void scan(const std::string & dir, std::vector<std::string> & out) {
+    DIR * d = opendir(dir.c_str());
+    if (!d) return;
+    struct dirent * e;
+    while ((e = readdir(d)) != nullptr && out.size() < 200) {
+      if (e->d_type == DT_DIR) continue;
+      const char * x = fileExt(e->d_name);
+      if (!strcmp(x, "mid") || !strcmp(x, "midi")) out.push_back(dir + "/" + e->d_name);
+    }
+    closedir(d);
+  }
+
+  void fill() {
+    files.clear();
+    scan(FLASH_HOME "/Music", files);
+    scan(FLASH_HOME "/MIDI", files);
+    if (gSDMounted) { scan(SD_MOUNT "/Music", files); scan(SD_MOUNT "/MIDI", files); scan(SD_MOUNT "/Documents", files); }
+    std::sort(files.begin(), files.end());
+    list->items().clear();
+    char b[128];
+    for (int i = 0; i < BUILTIN_SONG_COUNT; ++i) {
+      snprintf(b, sizeof(b), "%2d  %s  (%s)", i + 1, BUILTIN_SONGS[i].title, BUILTIN_SONGS[i].by);
+      list->items().append(b);
+    }
+    for (auto & f : files) { snprintf(b, sizeof(b), "     %s", f.c_str() + f.find_last_of('/') + 1); list->items().append(b); }
+    list->selectItem(playing >= 0 && playing < count() ? playing : 0);
+    list->repaint();
+  }
+
+  int count() { return BUILTIN_SONG_COUNT + (int)files.size(); }
+
+  void play(int i, bool all) {
+    if (i < 0 || i >= count()) return;
+    playAll = all;
+    playing = i;
+    bool ok = i < BUILTIN_SONG_COUNT ? p4PlayMidi(BUILTIN_SONGS[i].data, BUILTIN_SONGS[i].len, BUILTIN_SONGS[i].title)
+                                     : p4PlayMidiFile(files[i - BUILTIN_SONG_COUNT]);
+    if (!ok) { stat->setText(p4AudioOk() ? "That file couldn't be played (is it a MIDI file?)" : p4AudioStatus().c_str()); stat->repaint(); playing = -1; return; }
+    list->selectItem(i);
+    list->repaint();
+  }
+
+  uint32_t quiet = 0;
+  void tick() {
+    uint32_t pos, len;
+    p4SongTime(pos, len);
+    char b[160];
+    std::string t = p4SongTitle();
+    if (p4Playing()) {
+      snprintf(b, sizeof(b), "Playing: %s   %u:%02u / %u:%02u", t.c_str(), (unsigned)(pos / 60000), (unsigned)(pos / 1000 % 60), (unsigned)(len / 60000), (unsigned)(len / 1000 % 60));
+      quiet = 0;
+    } else {
+      snprintf(b, sizeof(b), "%s", p4AudioOk() ? "Stopped. Pick a song and press Play (or double-click it)." : p4AudioStatus().c_str());
+      // "Play all": on to the next one once this one has finished (a moment after, so a new song can start)
+      if (playAll && playing >= 0 && ++quiet >= 2) {
+        quiet = 0;
+        if (playing + 1 < count()) play(playing + 1, true); else { playAll = false; playing = -1; }
+      }
+    }
+    if (strcmp(now->text(), b)) { now->setText(b); now->repaint(); }
+    snprintf(b, sizeof(b), "%s - %d built-in, %d file%s%s", p4AudioStatus().c_str(), BUILTIN_SONG_COUNT, (int)files.size(), files.size() == 1 ? "" : "s", playAll ? " - playing them all" : "");
+    if (strcmp(stat->text(), b)) { stat->setText(b); stat->repaint(); }
+  }
+
+  void onClosing() override { }       // (the song keeps playing after the window closes: Stop stops it)
+};
+AppFrame * SpeakerApp::inst = nullptr;
+
+void openSpeaker()
+{
+  if (!SpeakerApp::inst) new SpeakerApp();
+  SpeakerApp::inst->open();
+}
+#endif
+#ifndef TIDYOS_V3                   // (boards with PSRAM: the V4s, the XIAO and the P4)
+#include "builder_app.h"            // Builder: make your own apps, the Visual Basic way
+#endif
 
 // ====================================================================== Neat Lite (text editor)
 
@@ -1730,7 +1883,7 @@ public:
     std::string p = selPath();
     const char * e = fileExt(p.c_str());
     if (!strcasecmp(e, "csv") || !strcasecmp(e, "tsv") || !strcasecmp(e, "xlsx")) openTidy(p.c_str());
-    else if (!strcmp(e, "bmp") || !strcmp(e, "jpg") || !strcmp(e, "jpeg")) openPictures(p.c_str());
+    else if (!strcasecmp(e, "png") || !strcasecmp(e, "bmp") || !strcasecmp(e, "jpg") || !strcasecmp(e, "jpeg")) openPictures(p.c_str());
     else if (isMusicFileName(p.c_str())) openMusicFile(p.c_str());
     else openNeat(p.c_str());
   }
@@ -2189,7 +2342,11 @@ public:
     dstCb->setChecked(gSet.dst);
     label("Daylight saving", cx + 208, y + 22, 110, 18);
     colorsBtn = button("", cx + 330, y + 19, 256);
+#ifdef TIDYOS_P4
+    colorsBtn->onClick = [this]() { colors = colors == 0 ? 16 : colors == 16 ? 8 : colors == 8 ? 4 : colors == 4 ? 2 : 0; showColors(); };   // Auto (16) -> 16 -> 8 -> 4 -> black & white
+#else
     colorsBtn->onClick = [this]() { colors = colors == 0 ? 4 : colors == 4 ? 8 : colors == 8 ? 2 : 0; showColors(); };   // Auto -> 4 -> 8 -> black & white
+#endif
     showColors();
 
     y += 50;
@@ -2994,26 +3151,6 @@ static void dirSize(const std::string & path, uint64_t & bytes, int & files, int
   closedir(d);
 }
 
-// One log line with the least stack each task has had free (bytes), every few minutes: the numbers that
-// say which stacks could safely be made smaller.
-void logStacks()
-{
-  UBaseType_t n = uxTaskGetNumberOfTasks();
-  TaskSnapshot_t * snap = (TaskSnapshot_t *)malloc((n + 4) * sizeof(TaskSnapshot_t));
-  if (!snap) return;
-  UBaseType_t tcb = 0;
-  n = uxTaskGetSnapshotAll(snap, n + 4, &tcb);
-  Serial.print("[TidyOS] stack left:");
-  for (UBaseType_t i = 0; i < n; ++i) {
-    TaskHandle_t h = (TaskHandle_t)snap[i].pxTCB;
-    const char * nm = pcTaskGetName(h);
-    if (!strncmp(nm, "IDLE", 4) || !strncmp(nm, "ipc", 3)) continue;
-    Serial.printf(" %s %u", nm, (unsigned)uxTaskGetStackHighWaterMark(h));
-  }
-  Serial.println();
-  free(snap);
-}
-
 static const char * taskInfo(const char * n)
 {
   static const char * const map[][2] = {
@@ -3241,16 +3378,24 @@ public:
   }
 
   void listTasks() {
-    struct TI { TaskHandle_t h; const char * name; UBaseType_t prio; uint32_t stack; eTaskState state; };
-    UBaseType_t n = uxTaskGetNumberOfTasks();
-    std::vector<TaskSnapshot_t> snap(n + 4);
-    UBaseType_t tcb = 0;
+    // everything about each task is copied while the scheduler waits, so a task that ends meanwhile (Nic Sweep's
+    // scan, a download) can't be read after it's gone - that crashed the old stack report in the log
+    struct TI { TaskHandle_t h; char name[16]; UBaseType_t prio; uint32_t stack; eTaskState state; BaseType_t core; };
+    UBaseType_t n = uxTaskGetNumberOfTasks() + 4;
+    std::vector<TaskSnapshot_t> snap(n);
+    std::vector<TI> st(n);
+    UBaseType_t tcb = 0, got = 0;
+    vTaskSuspendAll();
     n = uxTaskGetSnapshotAll(snap.data(), snap.size(), &tcb);
-    std::vector<TI> st;
     for (UBaseType_t i = 0; i < n; ++i) {
       TaskHandle_t h = (TaskHandle_t)snap[i].pxTCB;
-      st.push_back({ h, pcTaskGetName(h), uxTaskPriorityGet(h), (uint32_t)uxTaskGetStackHighWaterMark(h), eTaskGetState(h) });
+      TI & t = st[got++];
+      t.h = h; strlcpy(t.name, pcTaskGetName(h), sizeof(t.name));
+      t.prio = uxTaskPriorityGet(h); t.stack = (uint32_t)uxTaskGetStackHighWaterMark(h); t.state = eTaskGetState(h);
+      t.core = xTaskGetAffinity(h);
     }
+    xTaskResumeAll();
+    st.resize(got);
     std::sort(st.begin(), st.end(), [](const TI & a, const TI & b) { return a.prio > b.prio; });
     std::vector<std::string> l;
     char b[120];
@@ -3260,7 +3405,7 @@ public:
     l.push_back("------------- ---- ----  ----------  --------  ---------------------------");
     static const char * states[] = { "Running", "Ready", "Waiting", "Paused", "Ending", "?" };
     for (size_t i = 0; i < st.size(); ++i) {
-      BaseType_t core = xTaskGetAffinity(st[i].h);
+      BaseType_t core = st[i].core;
       char cs[6];
       if (core == tskNO_AFFINITY) strcpy(cs, "any"); else snprintf(cs, sizeof(cs), "%d", (int)core);
       int sidx = st[i].state <= eDeleted ? st[i].state : 5;
@@ -3358,7 +3503,7 @@ public:
     l.push_back("MEMORY (RAM)");
     size_t tot = heap_caps_get_total_size(MALLOC_CAP_8BIT), fr = ramFree();
     snprintf(b, sizeof(b), "  %s  %s used of %s", bar(tot ? (double)(tot - fr) / tot : 0).c_str(), kb(tot - fr).c_str(), kb(tot).c_str()); l.push_back(b);
-    int fb = gColors == 8 ? 640 * 480 * 3 / 8 : gColors == 2 ? 640 * 480 / 8 : 640 * 480 / 4;
+    int fb = gColors == 16 ? 640 * 480 / 2 : gColors == 8 ? 640 * 480 * 3 / 8 : gColors == 2 ? 640 * 480 / 8 : 640 * 480 / 4;
     snprintf(b, sizeof(b), "  Screen      %s  (640x480, %d colours)", kb(fb).c_str(), gColors); l.push_back(b);
     snprintf(b, sizeof(b), "  Free        %s   biggest piece %s   lowest ever %s", kb(fr).c_str(), kb(ramBiggest()).c_str(), kb(ramLowest()).c_str()); l.push_back(b);
     snprintf(b, sizeof(b), "  DMA-able    %s free", kb(heap_caps_get_free_size(MALLOC_CAP_DMA)).c_str()); l.push_back(b);
@@ -3372,7 +3517,7 @@ public:
     // rough current estimate from what is switched on (this board has no power sensor)
     int ma = 45 + (getCpuFrequencyMhz() >= 240 ? 20 : 0);          // two busy cores (the screen keeps one busy)
     bool wifiOn = netConnected();
-    if (wifiOn) ma += 45; else if (gSet.ssid.length()) ma += 70;    // searching costs more than staying connected
+    if (wifiOn) ma += ecoWifiNaps() ? 15 : 45; else if (gSet.ssid.length()) ma += 70;    // searching costs more than staying connected
 #ifdef TIDYOS_HTML5
     int bt = 0;
 #else
@@ -3399,6 +3544,9 @@ public:
     snprintf(b, sizeof(b), "    Bluetooth   %d device(s)%s", bt, inputScanning() ? ", scanning" : ""); l.push_back(b);
 #endif
     l.push_back(std::string("    Mesh        ") + (comsUp() ? "listening" : "off"));
+#ifndef TIDYOS_P4
+    l.push_back(std::string("    Power saving ") + (!gSet.eco ? "off (Switches turns it on)" : ecoActive() ? (ecoWifiNaps() ? "resting: slower CPU, Wi-Fi naps" : "resting: slower CPU") : "on - rests after 2 quiet minutes (looking here keeps it awake)"));
+#endif
     l.push_back("");
     float t = temperatureRead();
     if (t > 0 && fabs(t - 53.33f) > 0.05f) { snprintf(b, sizeof(b), "  Chip temperature  about %.0f C  (rough)", t); l.push_back(b); }
@@ -3973,6 +4121,7 @@ void openPing()
 
 #include "led.h"
 void oledBegin();     // oled.h (built into core.cpp)
+bool oledInlineLive();
 void oledStop();
 void deskNewsSet(bool on);   // desk_panel.h
 void deskPanelRefresh();
@@ -3980,32 +4129,40 @@ void deskPanelRefresh();
 class SwitchesApp : public AppFrame {
 public:
   static AppFrame * inst;
-  static const int N = 7;
+#ifdef TIDYOS_P4
+  static const int N = 7, PITCH = 56, BTN_H = 38;
+#elif defined(TIDYOS_XIAO)
+  static const int N = 9, PITCH = 43, BTN_H = 28;        // (9th: Bluetooth)
+#else
+  static const int N = 8, PITCH = 49, BTN_H = 34;        // (8th: power saving)
+#endif
   uiButton * sw[N];
   uiLabel  * note[N];
   uiLabel  * sdInfo, * mem;
 
   SwitchesApp() : AppFrame("Switches", Point(110, 4), Size(420, 452), &inst) {
-#if defined(TIDYOS_XIAO)
-    static const char * names[N] = { "SD card", "Wireless mesh", "VGA monitor", "OLED screen", "OLED sleep", "CPU graph", "Desktop panel" };   // (no LED or GPS header)
+#if defined(TIDYOS_P4)
+    static const char * names[N] = { "SD card", "Wireless mesh", "7\" screen", "Touch screen", "OLED sleep", "CPU graph", "Desktop panel" };   // (no LED, OLED or GPS header)
+#elif defined(TIDYOS_XIAO)
+    static const char * names[N] = { "SD card", "Wireless mesh", "VGA monitor", "OLED screen", "OLED sleep", "CPU graph", "Desktop panel", "Power saving", "Bluetooth" };   // (no LED or GPS header)
 #elif defined(TIDYOS_V3)
-    static const char * names[N] = { "SD card", "Wireless mesh", "Status light", "OLED screen", "OLED sleep", "CPU graph", "Desktop panel" };   // (a V3 has no GPS header)
+    static const char * names[N] = { "SD card", "Wireless mesh", "Status light", "OLED screen", "OLED sleep", "CPU graph", "Desktop panel", "Power saving" };   // (a V3 has no GPS header)
 #else
-    static const char * names[N] = { "SD card", "Wireless mesh", "Status light", "GPS module", "OLED sleep", "CPU graph", "Desktop panel" };
+    static const char * names[N] = { "SD card", "Wireless mesh", "Status light", "GPS module", "OLED sleep", "CPU graph", "Desktop panel", "Power saving" };
 #endif
     for (int i = 0; i < N; ++i) {
-      int y = cy + 4 + i * 56;
-      auto l = label(names[i], cx + 4, y + 8, 150, 24);
+      int y = cy + 4 + i * PITCH;
+      auto l = label(names[i], cx + 4, y + (BTN_H - 22) / 2, 150, 24);
       l->labelStyle().textFont = &FONT_std_18;
-      sw[i] = button("", cx + 250, y, 150, 38);
+      sw[i] = button("", cx + 250, y, 150, BTN_H);
       sw[i]->buttonStyle().textFont = &FONT_std_18;
       sw[i]->onClick = [this, i]() { flip(i); };
-      note[i] = label("", cx + 4, y + 40, 400, 15);
+      note[i] = label("", cx + 4, y + BTN_H + 1, 400, 14);
       note[i]->labelStyle().textFont = &FONT_std_12;
     }
-    sdInfo = label("", cx + 100, cy + 4 + 13, 145, 15);   // (beside "SD card")   // (left of the next row's button)
+    sdInfo = label("", cx + 100, cy + 4 + (BTN_H - 12) / 2, 145, 15);   // (beside "SD card")   // (left of the next row's button)
     sdInfo->labelStyle().textFont = &FONT_std_12;
-    mem = label("", cx + 4, cy + 4 + N * 56, 400, 18);
+    mem = label("", cx + 4, cy + 4 + N * PITCH, 400, 18);
     mem->labelStyle().textFont = &FONT_std_12;
     refresh();
     startTimer(1000);
@@ -4033,7 +4190,13 @@ public:
       settingsSave();
       comsSetOn(gSet.meshOn);
     } else if (i == 2) {
-#ifdef TIDYOS_XIAO
+#if defined(TIDYOS_P4)
+      p4SetScreenFit(p4ScreenFit() ? 0 : 1);
+#elif defined(TIDYOS_XIAO)
+      if (const char * no = gSet.vgaOn ? nullptr : vgaBlocked()) {
+        gApp->messageBox("VGA monitor", no, "OK", nullptr, nullptr, uiMessageBoxIcon::Warning);
+        return;
+      }
       gSet.vgaOn = !gSet.vgaOn;
       settingsSave();
       vgaS3SetOn(gSet.vgaOn);
@@ -4043,7 +4206,12 @@ public:
       ledSetOn(gSet.ledOn);
 #endif
     } else if (i == 3) {
-#if defined(TIDYOS_V3) || defined(TIDYOS_XIAO)
+#if defined(TIDYOS_P4)
+      p4TouchCalibrate();                        // (the targets come up on the screen)
+      return;
+#elif defined(TIDYOS_XIAO)
+      oledCycle();
+#elif defined(TIDYOS_V3)
       gSet.oledOn = !gSet.oledOn;
 #else
       gSet.gpsOn = !gSet.gpsOn;
@@ -4056,6 +4224,14 @@ public:
       gSet.cpuGraph = !gSet.cpuGraph;           // the CPU history box by the clock
       settingsSave();
       storageChanged();                          // (repaints the taskbar)
+    } else if (i == 7) {
+      gSet.eco = !gSet.eco;                     // power saving
+      settingsSave();
+#ifdef TIDYOS_XIAO
+    } else if (i == 8) {
+      gSet.btOn = !gSet.btOn;                   // (takes effect at the next start)
+      settingsSave();
+#endif
     } else {
       gSet.tidyPanel = !gSet.tidyPanel;         // the desktop's right-hand panel: TidyOS's or Pro's
       settingsSave();
@@ -4088,14 +4264,23 @@ public:
     show(1, gSet.meshOn, "ON", "OFF");
     if (gSet.meshOn && !msgStarted()) set(note[1], "Starts once Wi-Fi is up (home or the TidyOS hotspot). Coms boards nearby.");
     else set(note[1], gSet.meshOn ? (rf::radioOk() && gSet.mesh900 ? "Talking with Coms boards nearby (2.4 GHz + 900 MHz LoRa)." : "Talking with Coms boards nearby (2.4 GHz). Uses a few KB.") : "Off: no Coms mesh. Shelf messages on Wi-Fi still work.");
-#ifdef TIDYOS_XIAO
+#if defined(TIDYOS_P4)
+    show(2, p4ScreenFit() == 0, "Sharp", "Stretched");
+    set(note[2], p4ScreenFit() == 0 ? "640x480 pixel for pixel, crisp text, dark border round it." : "Fills the screen's height (800x600), smoothed: bigger, slightly soft.");
+#elif defined(TIDYOS_XIAO)
     show(2, gSet.vgaOn, "ON", "OFF");
     set(note[2], gSet.vgaOn ? "640x480, 8 colours on D0-D3 + D6. Uses ~7 KB and a little CPU." : "Off: the desktop is only in the browser. D0-D3 + D6 left alone.");
 #else
     show(2, gSet.ledOn, "ON", "OFF");
     set(note[2], gSet.ledOn ? "Breathing = ready, flicker = SD card busy. Uses ~2 KB." : "Off: the white LED stays dark. Saves ~2 KB.");
 #endif
-#if defined(TIDYOS_V3) || defined(TIDYOS_XIAO)
+#if defined(TIDYOS_P4)
+    show(3, false, "", p4TouchOk() ? "Set up" : "Not found");
+    set(note[3], p4TouchOk() ? "Tap 3 targets so taps land under your finger (also the Touch Setup icon)." : "No touch controller answered at start-up.");
+#elif defined(TIDYOS_XIAO)
+    show(3, gSet.oledOn, oledChoice(), "OFF");
+    set(note[3], std::string(oledChoiceNote()) + (gSet.oledPins && gSet.oledOn && !oledInlineLive() ? ". From the next start." : ""));
+#elif defined(TIDYOS_V3)
     show(3, gSet.oledOn, "ON", "OFF");
     set(note[3], gSet.oledOn ? "The board's own screen. Off saves ~10 KB (next start)." : "Off: the board's screen stays dark, ~10 KB saved (next start).");
 #else
@@ -4104,11 +4289,24 @@ public:
                  rf::gnssRunning() ? "GPS found on the header." : "No GPS found at start-up (or the SD card uses its pins).");
 #endif
     show(4, gSet.oledSleep, "ON", "OFF");
+#ifdef TIDYOS_P4
+    set(note[4], "No OLED on this board: nothing to do.");
+    if (0)
+#endif
     set(note[4], gSet.oledSleep ? "The board's screen goes off after 5 min (not while music plays). PRG wakes it." : "Off: the board's screen stays on (dims after 30 min).");
     show(5, gSet.cpuGraph, "ON", "OFF");
     set(note[5], gSet.cpuGraph ? "The last 40 s of CPU use, by the clock. Click it for Task Manager." : "Off: no CPU box by the clock.");
     show(6, gSet.tidyPanel, "TidyOS", "Pro");
     set(note[6], gSet.tidyPanel ? "TidyOS's: world time, affirmation, news, stocks, System Info." : "Pro's: field conditions, HF bands, news and stocks above the map.");
+#ifndef TIDYOS_P4
+    show(7, gSet.eco, "ON", "OFF");
+    set(note[7], !gSet.eco ? "Off: always full speed. On: rests when quiet, runs cooler." : ecoActive() ? "Resting now: slower CPU, Wi-Fi naps. Any key or click wakes it." : "Rests after 2 quiet minutes: slower CPU, Wi-Fi naps. Runs cooler.");
+#endif
+#ifdef TIDYOS_XIAO
+    show(8, gSet.btOn, "ON", "OFF");
+    set(note[8], gSet.btOn != inputBluetoothOn() ? "Restart to finish switching Bluetooth." :
+                 gSet.btOn ? "Bluetooth keyboard + mouse. Off: more memory for Wi-Fi." : "Off: no Bluetooth keyboard or mouse. More memory for Wi-Fi.");
+#endif
     char b[80];
     snprintf(b, sizeof(b), "Free memory now: %u KB   (switches are remembered)", (unsigned)(ramFree() / 1024));
     set(mem, b);

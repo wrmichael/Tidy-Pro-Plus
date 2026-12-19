@@ -7,7 +7,9 @@
 #include "esp_system.h"
 #include "esp_private/panic_internal.h"
 #include "esp_debug_helpers.h"
+#if __XTENSA__
 #include "xtensa/xtensa_context.h"
+#endif
 #include "board.h"
 
 #define CRASH_MAGIC 0x5E1FC0DEu
@@ -15,6 +17,20 @@ struct CrashRec { uint32_t magic; int32_t core; char reason[48]; uint32_t pc[12]
 static RTC_NOINIT_ATTR CrashRec s_rec;
 static char s_text[220];
 
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+static void shelfPanic(arduino_panic_info_t * info, void *)      // core 3.x (ESP32-P4): its own wrapper calls this
+{
+  s_rec.magic = CRASH_MAGIC;
+  s_rec.core = info->core;
+  s_rec.upSec = (uint32_t)(esp_timer_get_time() / 1000000);
+  const char * r = info->reason; int i = 0;
+  if (r) for (; i < 47 && r[i]; ++i) s_rec.reason[i] = r[i];
+  s_rec.reason[i] = 0;
+  s_rec.n = 0;
+  s_rec.pc[s_rec.n++] = (uint32_t)info->pc;
+  for (unsigned k = 0; k < info->backtrace_len && s_rec.n < 12; ++k) s_rec.pc[s_rec.n++] = info->backtrace[k];
+}
+#else
 extern "C" {
 void __real_esp_panic_handler(panic_info_t * info);
 IRAM_ATTR void __wrap_esp_panic_handler(panic_info_t * info)
@@ -35,9 +51,13 @@ IRAM_ATTR void __wrap_esp_panic_handler(panic_info_t * info)
   __real_esp_panic_handler(info);
 }
 }
+#endif
 
 void crashBegin()                    // first thing in setup(): keep the record, clear it for next time
 {
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  set_arduino_panic_handler(shelfPanic, nullptr);
+#endif
   s_text[0] = 0;
   if (s_rec.magic == CRASH_MAGIC) {
     s_rec.reason[47] = 0;
