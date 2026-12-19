@@ -13,7 +13,7 @@
 // first update to 1.9.0 has to go over USB from the installer page.
 #include "shelf.h"
 #ifdef SHELF_DUALBOOT
-  #define SHELF_OTA_BASE "https://hardwaremack-prog.github.io/Tidy-Pro-Plus/shelf/"   // dual-boot builds live with Tidy Pro Plus
+  #define SHELF_OTA_BASE "https://wrmichael.github.io/Tidy-Pro-Plus/shelf/"   // dual-boot builds live with Tidy Pro Plus
 #else
   #define SHELF_OTA_BASE "https://hardwaremack-prog.github.io/The-Shelf-Heltec-V4900mhzMesh/"
 #endif

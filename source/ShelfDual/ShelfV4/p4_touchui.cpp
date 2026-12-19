@@ -97,12 +97,11 @@ static void drawInfo() {
 }
 
 static void drawMain() {
-  {
-    std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock());
-    p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK);
-    p4lcd::frameAround();
-    p4lcd::lastValid = false;                                    // the screen pages come back on the next draw
-  }
+  std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock());   // whole screen at once (3.6.31):
+  // mirror task must not interleave and blank it when playback starts
+  p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK);
+  p4lcd::frameAround();
+  p4lcd::lastValid = false;                                    // the screen pages come back on the next draw
   drawSide(bNext); drawSide(bHold); drawSide(bWeb); drawSide(bOff); drawSide(bRadio); drawViz();
   heldShown = shelfUiHeld();
   p4lcd::fill(18, PY, 988, 220, PLATE);
@@ -193,8 +192,30 @@ static void openList() {
 }
 static void closeList() {
   listOpen = false;
-  p4lcd::mirrorOn = true;
+  { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn = true; }
+  screenWake(); p4lcd::backlight(100);
   drawMain();
+}
+static void playSongs(int index, bool shuffle) {   // Play all / Shuffle / row (3.6.31)
+  std::vector<String> playable;
+  int first = 0;
+  for (size_t i = 0; i < songs.size(); i++) if (spkCanPlay(songs[i])) {
+    if ((int)i == index) first = playable.size();
+    playable.push_back(songs[i]);
+  }
+  esp_rom_printf("[shelf touch %lu ms] playSongs index %d shuffle %d: %u of %u playable\n",
+                 (unsigned long)millis(), index, (int)shuffle, (unsigned)playable.size(), (unsigned)songs.size());
+  Serial.printf("[shelf] Play all: %u playable of %u songs\n", (unsigned)playable.size(), (unsigned)songs.size());
+  if (playable.empty()) {   // e.g. only Opus-converted uploads: say so, stay in list, no blank
+    drawList();
+    std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock());
+    p4lcd::fill(24, 500, 816, 44, WARN);
+    p4lcd::text(36, 508, "Speaker plays MP3/WAV/MIDI. These are web-only (Opus etc).", F_INFO, BLACK, WARN, 1, 792);
+    p4lcd::text(36, 548, "Use /upload-folder for original MP3s. Tap Close.", F_INFO, WARN, BLACK, 1, 792);
+    return;
+  }
+  spkPlayList(playable, shuffle ? -1 : first, shuffle);
+  closeList();
 }
 
 // ---- radio / SWL screen: allowed public streams play on the speaker;
@@ -212,6 +233,7 @@ static const Station STATIONS[] = {
 static bool radioOpen = false;
 static const Btn bStop2 = { 860, 384, 140, 70 };
 static void drawRadio() {
+  std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock());
   p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK);
   p4lcd::text(24, 14, "Radio / SWL", F_TITLE, INK, BLACK);
   for (int i = 0; i < 6; i++) {
@@ -303,13 +325,13 @@ static void act(int id) {
     case ID_MUTE: spkSetMuted(!spkMuted()); drawViz(); return;
     case ID_UP: if (listTop > 0) { listTop = std::max(0, listTop - ROWS); drawList(); return; } break;
     case ID_DOWN: if (listTop + ROWS < (int)songs.size()) { listTop += ROWS; drawList(); return; } break;
-    case ID_ALL: spkPlayList(songs, 0, false); closeList(); return;
-    case ID_SHUFALL: spkPlayList(songs, -1, true); closeList(); return;
-    case ID_CLOSE: if (radioOpen) { radioOpen = false; p4lcd::mirrorOn = true; drawMain(); return; } closeList(); return;
+    case ID_ALL: playSongs(0, false); return;
+    case ID_SHUFALL: playSongs(-1, true); return;
+    case ID_CLOSE: if (radioOpen) { radioOpen = false; { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn = true; } screenWake(); p4lcd::backlight(100); drawMain(); return; } closeList(); return;
     default:
       if (id >= ID_ROW && radioOpen) { spkPlayUrl(STATIONS[id - ID_ROW].url, STATIONS[id - ID_ROW].name);
-        radioOpen = false; p4lcd::mirrorOn = true; drawMain(); return; }
-      if (id >= ID_ROW) { spkPlayList(songs, listTop + id - ID_ROW, spkShuffle()); closeList(); return; }
+        radioOpen = false; { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn = true; } screenWake(); p4lcd::backlight(100); drawMain(); return; }
+      if (id >= ID_ROW) { playSongs(listTop + id - ID_ROW, spkShuffle()); return; }
   }
 }
 

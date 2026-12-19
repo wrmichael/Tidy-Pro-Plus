@@ -65,11 +65,16 @@ struct HttpReader : SpkReader {
     while (c->connected()) { line = c->readStringUntil('\n'); if (line.length() <= 1) break; }
     return true;
   }
-  int read(uint8_t* buf, int n) override {
-    uint32_t t0 = millis();
-    while (!c->available() && c->connected() && millis() - t0 < 6000) delay(10);
-    int got = c->read(buf, n);
-    return got > 0 ? got : 0;
+  int read(uint8_t* buf, int n) override {   // fill as much as asked: tiny TLS reads starve the decoder (static)
+    int got = 0; uint32_t t0 = millis();
+    while (got < n && millis() - t0 < 6000) {
+      int a = c->available();
+      if (a > 0) { int r = c->read(buf + got, std::min(n - got, a)); if (r > 0) { got += r; t0 = millis(); continue; } }
+      if (!c->connected() && !c->available()) break;
+      if (got >= 1024) break;              // enough for a frame; don't stall playback
+      delay(5);
+    }
+    return got;
   }
   bool seek(uint64_t) override { return false; }
   uint64_t size() override { return 0; }
@@ -155,6 +160,9 @@ struct Mp3Src : Src {
       int e = MP3Decode(dec, &inPtr, &inLeft, pcm, 0);
       if (e == ERR_MP3_NONE) {
         MP3FrameInfo fi; MP3GetLastFrameInfo(dec, &fi);
+        if (fi.samprate < 8000 || fi.samprate > 48000 || fi.nChans < 1 || fi.nChans > 2 || fi.outputSamps <= 0) {
+          if (inLeft > 0) { inPtr++; inLeft--; } continue;   // false sync: resync, don't emit static
+        }
         chans = fi.nChans; pcmFrames = fi.outputSamps / (fi.nChans ? fi.nChans : 1); pcmAt = 0;
         if (fi.samprate) rate = fi.samprate;
         return pcmFrames > 0;
@@ -170,13 +178,22 @@ struct Mp3Src : Src {
     in = (uint8_t*)heap_caps_malloc(IN, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     dec = MP3InitDecoder();
     if (!in || !dec) { err = "out of memory"; return false; }
-    uint32_t skip = 0; uint8_t h[10];
-    if (f->read(h, 10) == 10 && !memcmp(h, "ID3", 3)) skip = 10 + ((h[6] & 0x7F) << 21 | (h[7] & 0x7F) << 14 | (h[8] & 0x7F) << 7 | (h[9] & 0x7F));
-    f->seek(skip);
-    inPtr = in;
+    // Stream-safe (3.6.31): never consume bytes we can't seek back over.
+    // Old code read 10 bytes then seek()ed; HttpReader seek fails, so radio
+    // lost its first bytes and decoded garbled/static frames.
+    inPtr = in; inLeft = 0; refill();
+    uint32_t skip = 0;
+    if (inLeft >= 10 && !memcmp(in, "ID3", 3))
+      skip = 10 + ((in[6] & 0x7F) << 21 | (in[7] & 0x7F) << 14 | (in[8] & 0x7F) << 7 | (in[9] & 0x7F));
+    while (skip > 0) {
+      int k = std::min<int>(skip, inLeft);
+      inPtr += k; inLeft -= k; skip -= k;
+      if (skip && inLeft == 0) { refill(); if (inLeft == 0) break; }
+    }
     if (!frame()) { err = "not an MP3 it can play"; return false; }
     MP3FrameInfo fi; MP3GetLastFrameInfo(dec, &fi);
-    if (fi.bitrate > 0) lenMs = (uint32_t)((uint64_t)(f->size() - skip) * 8000 / fi.bitrate);
+    Serial.printf("[speaker] MP3 %d Hz %d ch %d bps\n", fi.samprate, fi.nChans, fi.bitrate);
+    if (fi.bitrate > 0 && f->size() > skip) lenMs = (uint32_t)((uint64_t)(f->size() - skip) * 8000 / fi.bitrate);
     return true;
   }
   int read(int16_t* out, int maxFrames) override {

@@ -541,7 +541,7 @@ void setup()
   Serial.begin(115200);
   delay(50);
   Serial.println("\n[TidyBoot] boot menu");
-  { extern bool loopTaskWDTEnabled; loopTaskWDTEnabled = false; esp_rom_printf("[tidyboot] boot menu 3.6.30 setup, loopTaskWDTEnabled=%d\n", (int)loopTaskWDTEnabled); }
+  { extern bool loopTaskWDTEnabled; loopTaskWDTEnabled = false; esp_rom_printf("[tidyboot] boot menu 3.6.31 setup, loopTaskWDTEnabled=%d\n", (int)loopTaskWDTEnabled); }
   {                                   // why the chip started, for TidyOS: it always starts from here with a "restart"
     Preferences p;                    // (a brownout or crash would otherwise look like an ordinary restart there)
     if (p.begin("tidyboot", false)) { p.putInt("rr", (int)esp_reset_reason()); p.end(); }
