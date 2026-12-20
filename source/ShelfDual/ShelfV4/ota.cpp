@@ -249,7 +249,7 @@ static bool devFetchGz(const char* file, uint32_t wantSize, int lo, int hi,
   if (code != 200) { http.end(); devSay(String("Download failed: the update site answered ") + code + " for the " + what + "."); return false; }
   WiFiClient* s = http.getStreamPtr();
   int total = http.getSize();                       // compressed bytes, may be -1
-  tinfl_decompressor* d = (tinfl_decompressor*)heap_caps_malloc(sizeof(tinfl_decompressor), MALLOC_CAP_8BIT);
+  tinfl_decompressor* d = (tinfl_decompressor*)heap_caps_malloc(sizeof(tinfl_decompressor), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   uint8_t* dict = (uint8_t*)heap_caps_malloc(TINFL_LZ_DICT_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   uint8_t* in = (uint8_t*)malloc(8192);
   bool ok = d && dict && in;

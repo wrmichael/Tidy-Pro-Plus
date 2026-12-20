@@ -62,8 +62,8 @@ static bool drawJpeg(const uint8_t* data, size_t len) {
                   info.width, info.height, (int)info.sample_method,
                   (unsigned long)outSize, (unsigned long)pitch);
   }
-  // scale to fit, letterbox
-  float sc = std::min((float)p4lcd::W / info.width, (float)p4lcd::H / info.height);
+  // scale to fit whole image, letterbox with a small margin (edges visible)
+  float sc = std::min((float)(p4lcd::W - 16) / info.width, (float)(p4lcd::H - 16) / info.height);
   int dw = (int)(info.width * sc), dh = (int)(info.height * sc);
   int dx = (p4lcd::W - dw) / 2, dy = (p4lcd::H - dh) / 2;
   std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock());
@@ -128,7 +128,7 @@ static bool drawJpegSw(File& f, int orient) {
   s.sh = (jd.height + (1 << scale) - 1) >> scale;
   int dispW = (orient == 6 || orient == 8) ? s.sh : s.sw;
   int dispH = (orient == 6 || orient == 8) ? s.sw : s.sh;
-  float sc = std::min((float)p4lcd::W / dispW, (float)p4lcd::H / dispH);
+  float sc = std::min((float)(p4lcd::W - 16) / dispW, (float)(p4lcd::H - 16) / dispH);
   s.dw = std::max(1, (int)(dispW * sc)); s.dh = std::max(1, (int)(dispH * sc));
   s.dx = (p4lcd::W - s.dw) / 2; s.dy = (p4lcd::H - s.dh) / 2;
   uint32_t t0 = millis();

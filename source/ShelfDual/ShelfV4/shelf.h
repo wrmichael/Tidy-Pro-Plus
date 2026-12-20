@@ -259,6 +259,9 @@ void screenShowing(const String& cat, const String& file);
 #define WX_HOURS 96
 void wxRemember(double lat, double lon);
 bool wxLocation(float& lat, float& lon);
+String wxZipCode();                       // saved weather ZIP ("" = none)
+String wxPlaceName();
+bool wxSetZip(const String& zip);         // validate + geocode in a task, save as manual location
 int wxHistoryCopy(float* out, int max, uint32_t* startUtc);   // hourly °F, oldest first
 void wxHistoryTick();
 void wxFromGps(double lat, double lon);
@@ -279,6 +282,7 @@ void alertTick();
 bool alertCopy(char* event, size_t eMax, char* headline, size_t hMax, char* severity, size_t sMax);
 bool alertNew(); void alertAck();
 void radarStart(); int radarCount(); bool radarFrame(int i, const uint8_t** buf, size_t* len, uint32_t* when);
+bool radarBase(const uint8_t** buf, size_t* len, int* cx, int* cy);   // basemap tile + location px in tile
 // gps.cpp: Heltec's GPS kit on the V4's GNSS connector
 extern bool sdOnAlt;                                    // the card is on CS 4 / MISO 6 / CLK 47 / MOSI 48
 void gpsBegin(); void gpsTick(); void gpsSleep();

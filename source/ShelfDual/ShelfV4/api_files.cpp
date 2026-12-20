@@ -51,7 +51,7 @@ static void listDirRecursive(const String& dir, std::vector<DirEnt>& out, const 
   for (auto& e : v) {
     if (e.name.startsWith(".")) continue;
     if (e.dir) { if (depth < 3) listDirRecursive(dir + "/" + e.name, out, prefix + e.name + "/", depth + 1); }
-    else { e.name = prefix + e.name; out.push_back(e); }
+    else { e.name = prefix + e.name; out.push_back(std::move(e)); }
     if (out.size() > 20000) return;
   }
 }
@@ -59,13 +59,25 @@ static void listDirRecursive(const String& dir, std::vector<DirEnt>& out, const 
 // ------------------------------------------------------------ category counts (cached)
 static int counts[NUM_CATEGORIES] = {-1, -1, -1, -1, -1, -1, -1, -1};
 void invalidateCounts() { for (int& c : counts) c = -1; statsDirty = true; }
+static int countDirRecursive(const String& dir, int depth) {
+  // Count in place, one entry at a time: building a DirEnt list just to count it
+  // allocated a small internal-RAM String per file (Music alone is ~2,000), and
+  // /api/categories recounts every shelf after each upload/edit/delete.
+  int n = 0;
+  std::vector<String> subs;
+  forEachEntry(dir, [&](const char* name, uint64_t, bool isDir) {
+    if (name[0] == '.') return true;
+    if (isDir) { if (depth < 3) subs.push_back(dir + "/" + name); }
+    else n++;
+    return true;
+  });
+  for (auto& s : subs) n += countDirRecursive(s, depth + 1);
+  return n;
+}
 int countCategory(const String& cat) {
   for (int i = 0; i < NUM_CATEGORIES; i++) if (cat == CATEGORIES[i]) {
     if (counts[i] >= 0) return counts[i];
-    int n = 0;
-    std::vector<DirEnt> v; listDirRecursive(catDir(cat), v);
-    for (auto& e : v) if (!e.dir && !e.name.startsWith(".")) n++;
-    return counts[i] = n;
+    return counts[i] = countDirRecursive(catDir(cat), 0);
   }
   return 0;
 }
@@ -511,9 +523,9 @@ static uint32_t rd16(const uint8_t* p) { return p[0] | (p[1] << 8); }
 static uint32_t rd32(const uint8_t* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
 
 static bool inflateEntry(File& zf, File& out, size_t compSize) {
-  tinfl_decompressor* d = (tinfl_decompressor*)heap_caps_malloc(sizeof(tinfl_decompressor), MALLOC_CAP_8BIT);
+  tinfl_decompressor* d = (tinfl_decompressor*)psAlloc.allocate(sizeof(tinfl_decompressor));
   uint8_t* dict = (uint8_t*)psAlloc.allocate(TINFL_LZ_DICT_SIZE);
-  uint8_t* in = (uint8_t*)malloc(4096);
+  uint8_t* in = (uint8_t*)psAlloc.allocate(4096);  // PSRAM, not internal
   bool ok = d && dict && in;
   if (ok) {
     tinfl_init(d);

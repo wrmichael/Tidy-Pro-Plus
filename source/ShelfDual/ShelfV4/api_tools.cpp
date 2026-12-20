@@ -219,6 +219,7 @@ static Preferences wxp; static bool wxpOpen = false;
 static float wxLat = NAN, wxLon = NAN;
 static bool wxManual = false;                       // set by hand on the settings page: browsers don't change it
 static String wxPlace;
+static String wxZip;                                // weather ZIP code setting (NVS wx/zip)
 static float hist[WX_HOURS]; static int histN = 0; static uint32_t histStart = 0;
 static uint32_t histAt = 0; static volatile bool histBusy = false;
 static portMUX_TYPE histMux = portMUX_INITIALIZER_UNLOCKED;
@@ -227,6 +228,7 @@ static void wxOpen() {
   wxp.begin("wx", false); wxpOpen = true;
   wxLat = wxp.getFloat("lat", NAN); wxLon = wxp.getFloat("lon", NAN);
   wxManual = wxp.getBool("manual", false); wxPlace = wxp.getString("place", "");
+  wxZip = wxp.getString("zip", "");
 }
 void wxRemember(double lat, double lon) {
   wxOpen();
@@ -248,6 +250,68 @@ static String urlEnc(const String& v) {
 //   GET  /api/board/location               {lat, lon, place, manual}
 //   GET  /api/board/location/search?q=...  places with that name (Open-Meteo's geocoding)
 //   POST /api/board/location               {lat, lon, place}  set it by hand;  {auto:true}  back to the browser's
+String wxZipCode() { wxOpen(); return wxZip; }
+String wxPlaceName() { wxOpen(); return wxPlace; }
+// ZIP code setting: geocode via Open-Meteo (name=ZIP matches postcodes),
+// save lat/lon as the manual weather location. Runs in its own task.
+static String zipPending; static volatile bool zipBusy = false;
+static void zipTask(void*) {
+  String zip = zipPending;
+  String u = "http://geocoding-api.open-meteo.com/v1/search?count=6&language=en&format=json&name=" + zip;
+  HTTPClient http; http.setTimeout(10000);
+  bool done = false;
+  if (http.begin(u)) {
+    int code = http.GET();
+    if (code == 200) {
+      JsonDocument f; JsonObject fe = f["results"][0].to<JsonObject>();
+      fe["name"] = true; fe["latitude"] = true; fe["longitude"] = true;
+      fe["admin1"] = true; fe["country"] = true; fe["postcodes"] = true;
+      JsonDocument j(&psAlloc);
+      if (!deserializeJson(j, http.getStream(), DeserializationOption::Filter(f))) {
+        for (JsonObject p : j["results"].as<JsonArray>()) {
+          bool match = false;
+          for (const char* pc : p["postcodes"].as<JsonArray>()) if (zip == pc) match = true;
+          if (!match && j["results"].size() > 1) continue;
+          float la = p["latitude"] | NAN, lo = p["longitude"] | NAN;
+          if (isnan(la) || isnan(lo)) continue;
+          String nm = p["name"] | "";
+          if (!p["admin1"].isNull()) nm += String(", ") + (const char*)p["admin1"];
+          wxLat = la; wxLon = lo; wxManual = true; wxZip = zip;
+          wxPlace = nm + " " + zip;
+          wxp.putFloat("lat", wxLat); wxp.putFloat("lon", wxLon);
+          wxp.putBool("manual", true); wxp.putString("place", wxPlace); wxp.putString("zip", wxZip);
+          histAt = 0; wxKey = ""; curAt = 0;
+          portENTER_CRITICAL(&histMux); histN = 0; portEXIT_CRITICAL(&histMux);
+          wxErr = "";
+          Serial.printf("[shelf] weather ZIP %s -> %s (%.3f,%.3f)\n", zip.c_str(), wxPlace.c_str(), la, lo);
+          done = true;
+          break;
+        }
+      }
+    } else Serial.printf("[shelf] weather ZIP lookup answered %d\n", code);
+    http.end();
+  }
+  if (!done) {
+    wxErr = "ZIP " + zip + " not found - check it and try again.";
+    Serial.printf("[shelf] weather ZIP %s not found\n", zip.c_str());
+  }
+  zipBusy = false;
+  vTaskDelete(nullptr);
+}
+bool wxSetZip(const String& in) {
+  wxOpen();
+  String d;
+  for (size_t i = 0; i < in.length() && d.length() < 5; i++)
+    if (isdigit((unsigned char)in[i])) d += in[i];
+  if (d.length() != 5) return false;
+  if (zipBusy) return false;
+  zipPending = d; zipBusy = true;
+  wxErr = "Looking up ZIP " + d + "...";
+  if (xTaskCreatePinnedToCore(zipTask, "wxzip", 8192, nullptr, 1, nullptr, 1) != pdPASS) {
+    zipBusy = false; return false;
+  }
+  return true;
+}
 static void wxPush(AsyncWebServerRequest* r);
 static void newsPush(AsyncWebServerRequest* r);
 bool handleLocationApi(AsyncWebServerRequest* r, const String& url, WebRequestMethod m) {
@@ -284,8 +348,11 @@ bool handleLocationApi(AsyncWebServerRequest* r, const String& url, WebRequestMe
   }
   if (m == HTTP_POST) {
     JsonDocument b; parseBody(r, b);
-    if (b["auto"] | false) {
-      wxManual = false; wxPlace = ""; wxp.putBool("manual", false); wxp.remove("place");
+    if (!b["zip"].isNull()) {
+      if (!wxSetZip(String(b["zip"] | ""))) { sendErr(r, 400, "Enter a 5-digit ZIP code."); return true; }
+    } else if (b["auto"] | false) {
+      wxManual = false; wxPlace = ""; wxZip = "";
+      wxp.putBool("manual", false); wxp.remove("place"); wxp.remove("zip");
       wxLat = wxLon = NAN; wxp.remove("lat"); wxp.remove("lon"); histAt = 0;   // found again: browser or internet address
     } else {
       float la = b["lat"] | NAN, lo = b["lon"] | NAN;
@@ -297,7 +364,7 @@ bool handleLocationApi(AsyncWebServerRequest* r, const String& url, WebRequestMe
   }
   JsonDocument o;
   if (isnan(wxLat)) { o["lat"] = nullptr; o["lon"] = nullptr; } else { o["lat"] = wxLat; o["lon"] = wxLon; }
-  o["place"] = wxPlace; o["manual"] = wxManual;
+  o["place"] = wxPlace; o["manual"] = wxManual; o["zip"] = wxZip;
   o["hours"] = histN; o["error"] = wxErr; o["online"] = staOK;
   if (histAt && histN) o["minutesAgo"] = (millis() - histAt) / 60000;
   sendDoc(r, o);
@@ -656,6 +723,12 @@ static uint8_t* radarPng[RADAR_FRAMES] = {0};
 static size_t radarLen[RADAR_FRAMES] = {0};
 static uint32_t radarWhen[RADAR_FRAMES] = {0};
 static volatile int radarN = 0; static volatile bool radarBusy = false;
+static uint8_t* radarBasePng = nullptr; static size_t radarBaseLen = 0;
+static int radarCx = 128, radarCy = 128;   // weather location inside the tile, px
+bool radarBase(const uint8_t** buf, size_t* len, int* cx, int* cy) {
+  if (!radarBasePng) return false;
+  *buf = radarBasePng; *len = radarBaseLen; *cx = radarCx; *cy = radarCy; return true;
+}
 int radarCount() { return radarN; }
 bool radarFrame(int i, const uint8_t** buf, size_t* len, uint32_t* when) {
   if (i < 0 || i >= radarN || !radarPng[i]) return false;
@@ -692,10 +765,53 @@ static void radarTask(void*) {
     String host = j["host"] | "https://tilecache.rainviewer.com";
     JsonArray past = j["radar"]["past"];
     int start = past.size() > RADAR_FRAMES ? past.size() - RADAR_FRAMES : 0;
-    const int Z = 6;
-    int tx = (int)((lon + 180.0) / 360.0 * (1 << Z));
+    const int Z = 7;
+    double fx = (lon + 180.0) / 360.0 * (1 << Z);
     double latR = lat * M_PI / 180.0;
-    int ty = (int)((1.0 - log(tan(latR) + 1.0 / cos(latR)) / M_PI) / 2.0 * (1 << Z));
+    double fy = (1.0 - log(tan(latR) + 1.0 / cos(latR)) / M_PI) / 2.0 * (1 << Z);
+    int tx = (int)fx, ty = (int)fy;
+    radarCx = (int)((fx - tx) * 256); radarCy = (int)((fy - ty) * 256);
+    // Basemap under the radar (RainViewer tiles are transparent precip only,
+    // so without this the panel was a blank plate). CARTO light tiles,
+    // OpenStreetMap data; attribution shown on screen. Cached on the SD
+    // card at /Radar/base_<z>_<x>_<y>.png: loaded from card when present
+    // (validated PNG magic + size, bad cache removed), downloaded and
+    // saved on a miss. Moving/ZIP change = a different tile file.
+    { char cachePath[64];
+      snprintf(cachePath, sizeof cachePath, "/Radar/base_%d_%d_%d.png", Z, tx, ty);
+      uint8_t* b = nullptr; size_t n = 0; bool fromCard = false;
+      if (store->exists(cachePath)) {
+        File cf = store->open(cachePath, FILE_READ);
+        if (cf) {
+          size_t sz = cf.size();
+          if (sz > 1000 && sz < 512 * 1024) {
+            b = (uint8_t*)heap_caps_malloc(sz, MALLOC_CAP_SPIRAM);
+            if (b && cf.read(b, sz) == sz && !memcmp(b, "\x89PNG", 4)) { n = sz; fromCard = true; }
+            else { free(b); b = nullptr; }
+          }
+          cf.close();
+        }
+        if (!fromCard) { store->remove(cachePath); Serial.printf("[radar] basemap cache %s bad, removed\n", cachePath); }
+      }
+      if (!b) {
+        char url[160];
+        snprintf(url, sizeof url, "https://basemaps.cartocdn.com/light_all/%d/%d/%d.png", Z, tx, ty);
+        if (downloadBytes(url, &b, &n)) {
+          mkdirs("/Radar");
+          File cf = store->open(cachePath, FILE_WRITE);
+          if (cf) { size_t w = cf.write(b, n); cf.close();
+            Serial.printf("[radar] basemap cached to %s (%u/%u bytes)\n", cachePath, (unsigned)w, (unsigned)n);
+            if (w != n) store->remove(cachePath);
+          }
+        }
+      }
+      if (b) {
+        if (radarBasePng) free(radarBasePng);
+        radarBasePng = b; radarBaseLen = n;
+        Serial.printf("[radar] basemap tile %d/%d/%d (%u bytes, %s)\n", Z, tx, ty, (unsigned)n,
+                      fromCard ? "SD cache" : "downloaded");
+      } else Serial.println("[radar] basemap tile failed");
+    }
     for (size_t i = start; i < past.size() && got < RADAR_FRAMES; i++) {
       String path = past[i]["path"] | "";
       if (!path.length()) continue;

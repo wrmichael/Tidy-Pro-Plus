@@ -18,7 +18,7 @@
 #define PIPE_BLOCKS 40                 // most blocks there can be (PSRAM pool: 40 x 16 KB = 640 KB)
 #define PIPE_FAST_MAX 16               // internal-RAM pool: up to 16 blocks...
 #define PIPE_FAST_MIN 8                // ...and at least 8 (4 connections each filling one, plus a queue)
-#define PIPE_KEEP_FREE (36 * 1024)     // internal DMA memory left for Wi-Fi and everything else
+#define PIPE_KEEP_FREE (96 * 1024)     // internal DMA memory left for Wi-Fi, lwIP, mutexes and web handlers (36 KB starved them: 2026-12-20 abort)
 #define PIPE_SLOTS  8                  // requests writing at once
 #define SPEED_FILE  TMP_ROOT "/speed/pipe.bin"
 
@@ -129,11 +129,11 @@ static bool poolFill() {               // with poolMux held, and no blocks out
 bool pipeTrim() {
   if (!poolMux) return false;
   xSemaphoreTake(poolMux, portMAX_DELAY);
-  bool idle = poolReady && poolFast && uxQueueMessagesWaiting(jobQ) == 0 && (int)uxQueueMessagesWaiting(freeQ) == poolBlocks;
+  bool idle = poolReady && uxQueueMessagesWaiting(jobQ) == 0 && (int)uxQueueMessagesWaiting(freeQ) == poolBlocks;
   for (int i = 0; idle && i < PIPE_SLOTS; i++) if (slots[i].used) idle = false;
   if (idle) {
-    uint8_t* b;
-    while (xQueueReceive(freeQ, &b, 0) == pdTRUE) free(b);
+    if (poolFast) { uint8_t* b; while (xQueueReceive(freeQ, &b, 0) == pdTRUE) free(b); }
+    if (bounce) { free(bounce); bounce = nullptr; }   // PSRAM-pool bounce buffer: don't pin 16 KB internal for good
     poolReady = false; poolBlocks = 0;
   }
   xSemaphoreGive(poolMux);

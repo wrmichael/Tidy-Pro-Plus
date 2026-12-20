@@ -217,7 +217,7 @@ struct BodyReader {
   Body* b; size_t pos = 0; File f;
   uint8_t* rb = nullptr; size_t rbLen = 0, rbPos = 0;
   explicit BodyReader(Body* body) : b(body) {
-    if (b && b->inFile) { f = store->open(b->path, FILE_READ); rb = (uint8_t*)malloc(4096); }
+    if (b && b->inFile) { f = store->open(b->path, FILE_READ); rb = (uint8_t*)psAlloc.allocate(4096); }  // PSRAM: a 4096 malloc lands in internal RAM
   }
   ~BodyReader() { if (f) f.close(); free(rb); }
   bool ok() const { return b && (!b->inFile || (f && rb)); }
@@ -481,8 +481,12 @@ void sendFileRanged(AsyncWebServerRequest* r, const String& p, bool download, bo
   size_t len = size ? end - start + 1 : 0;
   std::shared_ptr<StreamGuard> guard;
   bool small = lowMem();
-  if (len > 256 * 1024) {   // counted on every board: background scans wait while music streams
-    const size_t MAX_STREAMS = 2;
+  { // Every stream holds an open File (VFS object + newlib lock) and socket buffers in
+    // internal RAM, whatever its size: a page of thumbnails in parallel used to be
+    // uncapped and could starve internal RAM until a mutex allocation aborted the
+    // board (2026-12-20, async_tcp lock_init_generic). Cap all streams; big ones
+    // (video/songs) still get the tighter limit, and the oldest gives way.
+    const size_t MAX_STREAMS = len > 256 * 1024 ? 2 : 6;
     while (streams.size() >= MAX_STREAMS) {             // the oldest stream gives way
       StreamGuard* old = streams.front();
       streams.erase(streams.begin());
@@ -630,8 +634,8 @@ static uint64_t fatTimeMs(WORD fdate, WORD ftime) {
 bool listDir(const String& path, std::vector<DirEnt>& out, size_t max) {
   if (!fatDrive[0] && !findDrive()) return false;
   String fp = String(fatDrive) + (path.startsWith("/") ? path : "/" + path);
-  FF_DIR* d = (FF_DIR*)malloc(sizeof(FF_DIR));
-  FILINFO* fi = (FILINFO*)malloc(sizeof(FILINFO));
+  FF_DIR* d = (FF_DIR*)psAlloc.allocate(sizeof(FF_DIR));
+  FILINFO* fi = (FILINFO*)psAlloc.allocate(sizeof(FILINFO));
   bool ok = d && fi && f_opendir(d, fp.c_str()) == FR_OK;
   if (ok) {
     // count first, then make room once: growing the list as it goes needs two copies at once,
@@ -655,8 +659,8 @@ bool listDir(const String& path, std::vector<DirEnt>& out, size_t max) {
 void forEachEntry(const String& path, const std::function<bool(const char*, uint64_t, bool)>& fn) {
   if (!fatDrive[0] && !findDrive()) return;
   String fp = String(fatDrive) + (path.startsWith("/") ? path : "/" + path);
-  FF_DIR* d = (FF_DIR*)malloc(sizeof(FF_DIR));
-  FILINFO* fi = (FILINFO*)malloc(sizeof(FILINFO));
+  FF_DIR* d = (FF_DIR*)psAlloc.allocate(sizeof(FF_DIR));
+  FILINFO* fi = (FILINFO*)psAlloc.allocate(sizeof(FILINFO));
   if (d && fi && f_opendir(d, fp.c_str()) == FR_OK) {
     while (f_readdir(d, fi) == FR_OK && fi->fname[0]) {
       if (fi->fname[0] == '.') continue;
@@ -693,9 +697,21 @@ bool hasHash(const std::vector<uint64_t>& h, const String& hex16) { return std::
 volatile uint32_t sdRetries = 0, sdFailures = 0;
 void* cardBufAlloc(size_t n) {
 #if defined(SHELF_MMC)
+  // Internal DMA RAM is also where Wi-Fi, lwIP and every FreeRTOS mutex live.
+  // Each upload/body context pins ~16 KB of it; several in parallel (a browser
+  // converting pictures) fragmented it until xQueueCreateMutex failed and the
+  // board aborted (2026-12-20). When internal RAM is already tight, take the
+  // buffer from PSRAM instead: card writes through it are a little slower,
+  // which beats rebooting. (free() releases either kind.)
+  if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) < 64 * 1024) {
+    void* q = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (q) return q;
+  }
   void* p = heap_caps_malloc(n, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
   if (p) return p;
   if (pipeTrim()) { p = heap_caps_malloc(n, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA); if (p) return p; }   // the card writer was holding it
+  void* q = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (q) return q;
 #endif
   return malloc(n);
 }

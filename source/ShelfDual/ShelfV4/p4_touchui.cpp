@@ -317,6 +317,13 @@ static void openList() {
 }
 static void closeList() {
   listOpen = false;
+  // Hand the song paths back: allSongs + songs duplicate a String per track in
+  // internal RAM (~2,000 tracks), and keeping them for the whole boot shrank
+  // the margin the web server needs (2026-12-20 async_tcp abort). The speaker
+  // keeps its own playlist copy, so playback is unaffected; reopening rescans.
+  { std::vector<String> empty; songs.swap(empty); }
+  { std::vector<String> empty; allSongs.swap(empty); }
+  { std::vector<std::pair<String,int>> empty; songCats.swap(empty); }
   screenWake(); p4lcd::backlight(100);
   if (appsOpen) { drawLauncher(); return; }
   { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn = true; }
@@ -1173,9 +1180,10 @@ static const Btn sbMute={24,64,476,64}, sbVolDn={524,64,228,64}, sbVolUp={768,64
 // Accounts
 static const Btn sbEqCall={24,64,476,64}, sbEqPass={524,64,476,64},
                  sbEqQth={24,144,476,64}, sbKiwiCall={524,144,476,64},
-                 sbEqFrame={24,224,476,64}, sbEqDl={524,224,476,64};
+                 sbEqFrame={24,224,476,64}, sbEqDl={524,224,232,64}, sbEqRedl={768,224,232,64};
+static uint32_t eqRedlArmAt = 0;   // tap-again confirm for re-download-all
 // News / Weather
-static const Btn sbWxAlert={24,64,976,64}, sbNewsCats={24,144,976,64};
+static const Btn sbWxAlert={24,64,976,64}, sbNewsCats={24,144,976,64}, sbWxZip={24,224,976,64};
 // System
 static const Btn sbReboot={24,64,310,72}, sbReset={358,64,310,72}, sbMaster={692,64,308,72};
 static const Btn sbUpdCheck={24,160,476,64}, sbUpdInstall={524,160,476,64};
@@ -1237,6 +1245,8 @@ static void drawSettings() {
       row(sbKiwiCall,"Kiwi callsign: "+kiwiCfg("call","AC9HP"));
       p4lcd::button(sbEqFrame,"eQSL Frame",F_BTN,FACE,INK,EDGE);
       p4lcd::button(sbEqDl,eqslDownloading()?"Stop eQSL dl":"Download eQSL",F_BTN,FACE,INK,EDGE);
+      { bool rArm = eqRedlArmAt && millis() - eqRedlArmAt < 8000;
+        p4lcd::button(sbEqRedl,eqslDownloading()?"...":(rArm?"Tap again: RE-DL ALL":"Re-download all"),F_BTN,rArm?WARN:FACE,rArm?BLACK:INK,EDGE); }
       p4lcd::text(24,324,eqslStatus().c_str(),F_INFO,DIM,BLACK,1,976);
       p4lcd::text(24,360,"QTH nickname: only if several eQSL accounts share your callsign.",F_INFO,DIM,BLACK,1,976);
       p4lcd::text(24,396,"The Kiwi callsign is how this Shelf identifies to a KiwiSDR.",F_INFO,DIM,BLACK,1,976);
@@ -1246,8 +1256,16 @@ static void drawSettings() {
       if (pr.begin("shelfui", true)) { al = pr.getBool("wxalert", true); pr.end(); }
       p4lcd::button(sbWxAlert,al?"Wx alert alarm: ON":"Wx alert alarm: OFF (ignore)",F_BTN,al?ACCENT:FACE,al?BLACK:INK,EDGE);
       p4lcd::button(sbNewsCats,"Exclude news categories",F_BTN,FACE,INK,EDGE);
-      p4lcd::text(24,244,"ON: a severe-weather alert sounds the alarm and opens Weather.",F_INFO,DIM,BLACK,1,976);
-      p4lcd::text(24,280,"Excluded news categories apply at the next headline fetch.",F_INFO,DIM,BLACK,1,976);
+      { String z = wxZipCode();
+        p4lcd::button(sbWxZip,(z.length() ? "Weather ZIP code: " + z + "  (tap to change)"
+                                          : String("Weather ZIP code: not set  (tap to set)")).c_str(),
+                      F_BTN,FACE,INK,EDGE); }
+      { String pl = wxPlaceName();
+        p4lcd::text(24,308,(pl.length() ? "Weather location: " + pl
+                                        : String("Weather location: automatic (browser / internet address)")).c_str(),
+                    F_INFO,DIM,BLACK,1,976); }
+      p4lcd::text(24,344,"ON: a severe-weather alert sounds the alarm and opens Weather.",F_INFO,DIM,BLACK,1,976);
+      p4lcd::text(24,380,"Excluded news categories apply at the next headline fetch.",F_INFO,DIM,BLACK,1,976);
       break; }
     default: {                                          // 6: System
       bool rArm = rebootArmAt && millis() - rebootArmAt < 6000;
@@ -1381,7 +1399,7 @@ static void frameScanDir(const String& dir,int depth,bool photosOnly=false){
          (!photosOnly&&(e2.endsWith(".mjpeg")||e2.endsWith(".mjpg")||e2.endsWith(".avi"))))
         frameFiles.push_back(p); } }
 }
-static bool drawPngTile(const uint8_t* png, size_t len, int dx, int dy, int scale);
+static bool drawPngTile(const uint8_t* png, size_t len, int dx, int dy, int scale, bool fit = false);
 static bool frameShowPhotoFile(const String& path){
   String e=path; e.toLowerCase();
   if(!e.endsWith(".png")) return frameShowJpegFile(path);
@@ -1390,7 +1408,7 @@ static bool frameShowPhotoFile(const String& path){
   uint8_t* b=(uint8_t*)heap_caps_malloc(n,MALLOC_CAP_SPIRAM); if(!b){f.close();return false;}
   size_t got=f.read(b,n); f.close();
   { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::fill(0,0,p4lcd::W,p4lcd::H,0); }
-  bool ok=got==n && drawPngTile(b,n,0,0,2);
+  bool ok=got==n && drawPngTile(b,n,0,0,1,true);   // scale to fit whole card, letterboxed (was fixed 2x at origin: cropped right/bottom)
   free(b); Serial.printf("[frame] png %s %s\n",path.c_str(),ok?"ok":"FAIL (needs 8-bit <=1024px)");
   return ok;
 }
@@ -1709,7 +1727,7 @@ static bool wxOpen = false, newsOpen = false, newsCatsOpen = false;
 static int radarIdx = 0; static uint32_t radarNextAt = 0;
 // minimal PNG decoder (8-bit, color types 0/2/3/4/6) via ROM miniz inflate
 #include <miniz.h>
-static bool drawPngTile(const uint8_t* png, size_t len, int dx, int dy, int scale) {
+static bool drawPngTile(const uint8_t* png, size_t len, int dx, int dy, int scale, bool fit) {
   if (len < 8 || memcmp(png, "\x89PNG", 4)) return false;
   int w = 0, h = 0, bitDepth = 0, colorType = 0;
   uint8_t pal[256][3]; int palN = 0; uint8_t trns[256]; int trnsN = 0;
@@ -1759,26 +1777,56 @@ static bool drawPngTile(const uint8_t* png, size_t len, int dx, int dy, int scal
       px[i] = v & 255;
     }
   }
+  int alpha = 255;
+  auto pxCol = [&](int x, int y, uint16_t& col) -> bool {
+    const uint8_t* p = raw + (size_t)y * (stride + 1) + 1 + x * ch;
+    int r, g, b, a = 255;
+    if (colorType == 3) { if (p[0] >= palN) return false; r = pal[p[0]][0]; g = pal[p[0]][1]; b = pal[p[0]][2]; a = p[0] < trnsN ? trns[p[0]] : 255; }
+    else if (colorType == 0) { r = g = b = p[0]; }
+    else if (colorType == 4) { r = g = b = p[0]; a = p[1]; }
+    else { r = p[0]; g = p[1]; b = p[2]; if (ch == 4) a = p[3]; }
+    if (a < 24) return false;
+    col = p4lcd::rgb(r, g, b);
+    alpha = a;
+    return true;
+  };
   std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock());
-  for (int y = 0; y < h; y++) {
-    uint8_t* px = raw + (size_t)y * (stride + 1) + 1;
-    for (int x = 0; x < w; x++) {
-      const uint8_t* p = px + x * ch;
-      int r, g, b, a = 255;
-      if (colorType == 3) { if (p[0] >= palN) continue; r = pal[p[0]][0]; g = pal[p[0]][1]; b = pal[p[0]][2]; a = p[0] < trnsN ? trns[p[0]] : 255; }
-      else if (colorType == 0) { r = g = b = p[0]; }
-      else if (colorType == 4) { r = g = b = p[0]; a = p[1]; }
-      else { r = p[0]; g = p[1]; b = p[2]; if (ch == 4) a = p[3]; }
-      if (a < 24) continue;
-      uint16_t col = p4lcd::rgb(r, g, b);
-      for (int sy = 0; sy < scale; sy++) {
-        int yy = dy + y * scale + sy; if (yy < 0 || yy >= p4lcd::H) continue;
-        uint16_t* row = p4lcd::fb + (size_t)yy * p4lcd::W;
-        for (int sx = 0; sx < scale; sx++) { int xx = dx + x * scale + sx; if (xx >= 0 && xx < p4lcd::W) row[xx] = col; }
+  if (fit) {
+    // Whole image scaled to fit the screen with a small margin, centred
+    // (letterbox): eQSL cards were cropped on the right/bottom at fixed 2x.
+    float sc = std::min((float)(p4lcd::W - 16) / w, (float)(p4lcd::H - 16) / h);
+    int dw = std::max(1, (int)(w * sc)), dh = std::max(1, (int)(h * sc));
+    int ox = (p4lcd::W - dw) / 2, oy = (p4lcd::H - dh) / 2;
+    Serial.printf("[frame] png %dx%d fit %dx%d at %d,%d\n", w, h, dw, dh, ox, oy);
+    for (int Y = 0; Y < dh; Y++) {
+      uint16_t* row = p4lcd::fb + (size_t)(oy + Y) * p4lcd::W + ox;
+      int sy = Y * h / dh;
+      for (int X = 0; X < dw; X++) { uint16_t col; if (pxCol(X * w / dw, sy, col)) row[X] = col; }
+    }
+    p4lcd::flush(0, 0, p4lcd::W, p4lcd::H);
+  } else {
+    for (int y = 0; y < h; y++) {
+      for (int x = 0; x < w; x++) {
+        uint16_t col; if (!pxCol(x, y, col)) continue;
+        for (int sy = 0; sy < scale; sy++) {
+          int yy = dy + y * scale + sy; if (yy < 0 || yy >= p4lcd::H) continue;
+          uint16_t* row = p4lcd::fb + (size_t)yy * p4lcd::W;
+          for (int sx = 0; sx < scale; sx++) {
+            int xx = dx + x * scale + sx; if (xx < 0 || xx >= p4lcd::W) continue;
+            if (alpha >= 250) row[xx] = col;
+            else {   // blend over the basemap
+              uint16_t bg = row[xx];
+              int r = (((col >> 11) & 31) * alpha + ((bg >> 11) & 31) * (255 - alpha)) / 255;
+              int g = (((col >> 5) & 63) * alpha + ((bg >> 5) & 63) * (255 - alpha)) / 255;
+              int b = ((col & 31) * alpha + (bg & 31) * (255 - alpha)) / 255;
+              row[xx] = (r << 11) | (g << 5) | b;
+            }
+          }
+        }
       }
     }
+    p4lcd::flush(dx, dy, w * scale, h * scale);
   }
-  p4lcd::flush(dx, dy, w * scale, h * scale);
   free(raw);
   return true;
 }
@@ -1801,11 +1849,15 @@ static void drawWeather() {
   if (n > 0) {
     const uint8_t* buf; size_t len; uint32_t when;
     p4lcd::fill(256, 228, 512, 340, PLATE, false);
+    const uint8_t* bb; size_t bl; int cx = 128, cy = 128;
+    if (radarBase(&bb, &bl, &cx, &cy))
+      drawPngTile(bb, bl, 256, 228, 2);     // basemap first
     if (radarFrame(radarIdx % n, &buf, &len, &when))
-      drawPngTile(buf, len, 256, 228, 2);   // 256 tile at 2x, cropped by screen bottom area
-    p4lcd::discAA(512, 398, 6, WARN); p4lcd::ringAA(512, 398, 12, WARN, 2);
+      drawPngTile(buf, len, 256, 228, 2);   // RainViewer precip over it, alpha-blended
+    int mx = 256 + cx * 2, my = 228 + cy * 2;
+    if (my < 560) { p4lcd::discAA(mx, my, 6, WARN); p4lcd::ringAA(mx, my, 12, WARN, 2); }
     char b[64]; struct tm t; time_t lt = when + (time_t)shelfTzMin() * 60; gmtime_r(&lt, &t);
-    snprintf(b, sizeof b, "Radar %d/%d  %d:%02d %s  -  RainViewer", radarIdx % n + 1, n,
+    snprintf(b, sizeof b, "Radar %d/%d  %d:%02d %s  -  RainViewer / OpenStreetMap / CARTO", radarIdx % n + 1, n,
              t.tm_hour % 12 ? t.tm_hour % 12 : 12, t.tm_min, t.tm_hour < 12 ? "AM" : "PM");
     p4lcd::text((p4lcd::W - p4lcd::textW(b, F_INFO)) / 2, 540, b, F_INFO, DIM, BLACK);
   } else {
@@ -1875,11 +1927,11 @@ static bool fingerOnPage = false, swallow = false;
 //   New singletons: use 28-99. (ID_RADIO/ID_BOOKS keep their values even
 //   though Radio/Books left the front page: Books is still a Settings
 //   control, and renumbering the 100s would churn every ID after them.)
-enum { ID_SETCAT = 20, ID_SETBACK = 26, ID_PHOTOSLIDE = 27, ID_EQQTH = 28, ID_UPDCHECK = 29, ID_UPDINSTALL = 30, ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_RADIO, ID_MUTE, ID_SAVER, ID_SET, ID_SSID, ID_PASS, ID_SAVE, ID_FORGET, ID_THEME, ID_FRAME, ID_HOT, ID_EQCALL, ID_EQPASS, ID_EQFRAME, ID_EQDL, ID_KIWI, ID_KSTATION, ID_KMODE, ID_KBW, ID_KPLAY, ID_BOOKS, ID_RPREV, ID_RNEXT, ID_RREAD, ID_APPS, ID_WXNOAA, ID_WXRADAR, ID_WXSTOP, ID_WXALERT, ID_NEWSCATS, ID_KCALL, ID_SAVERPICK, ID_RESET, ID_DIGI, ID_DIGIBAND, ID_DIGICLEAR, ID_KBAND, ID_MASTER, ID_MASTERYES, ID_MASTERNO, ID_REBOOT = 149, ID_DIGIMODE = 160, ID_KF = 150, ID_ROW = 200, ID_BROW = 300, ID_APP = 400, ID_MROW = 500, ID_SONGCHIP = 600, ID_AZ = 610 };
+enum { ID_SETCAT = 20, ID_SETBACK = 26, ID_PHOTOSLIDE = 27, ID_EQQTH = 28, ID_UPDCHECK = 29, ID_UPDINSTALL = 30, ID_EQREDL = 31, ID_WXZIP = 32, ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_RADIO, ID_MUTE, ID_SAVER, ID_SET, ID_SSID, ID_PASS, ID_SAVE, ID_FORGET, ID_THEME, ID_FRAME, ID_HOT, ID_EQCALL, ID_EQPASS, ID_EQFRAME, ID_EQDL, ID_KIWI, ID_KSTATION, ID_KMODE, ID_KBW, ID_KPLAY, ID_BOOKS, ID_RPREV, ID_RNEXT, ID_RREAD, ID_APPS, ID_WXNOAA, ID_WXRADAR, ID_WXSTOP, ID_WXALERT, ID_NEWSCATS, ID_KCALL, ID_SAVERPICK, ID_RESET, ID_DIGI, ID_DIGIBAND, ID_DIGICLEAR, ID_KBAND, ID_MASTER, ID_MASTERYES, ID_MASTERNO, ID_REBOOT = 149, ID_DIGIMODE = 160, ID_KF = 150, ID_ROW = 200, ID_BROW = 300, ID_APP = 400, ID_MROW = 500, ID_SONGCHIP = 600, ID_AZ = 610 };
 // ID audit guards: every range must stay disjoint from its neighbours, so a
 // future ID inserted in the 100s (shifting the rest) fails the build instead
 // of silently aliasing another control (Download eQSL vs Master Reset).
-static_assert(M_SHUF < ID_SETCAT && ID_SETCAT + 6 <= ID_SETBACK && ID_PHOTOSLIDE < ID_EQQTH && ID_UPDINSTALL < ID_NEXT, "touch ID ranges overlap");
+static_assert(M_SHUF < ID_SETCAT && ID_SETCAT + 6 <= ID_SETBACK && ID_PHOTOSLIDE < ID_EQQTH && ID_EQREDL < ID_NEXT, "touch ID ranges overlap");
 static_assert(ID_NEXT <= ID_EQDL && ID_EQDL < ID_MASTER && ID_MASTER < ID_REBOOT && ID_REBOOT < ID_KF, "touch ID ranges overlap");
 static_assert(ID_KF + 6 <= ID_DIGIMODE && ID_DIGIMODE + DIGI_NMODES <= ID_ROW, "touch ID ranges overlap");
 static_assert(ID_ROW + ROWS <= ID_BROW && ID_BROW + 23 <= ID_APP && ID_APP + NAPPS <= ID_MROW, "touch ID ranges overlap");
@@ -1943,15 +1995,26 @@ static int hit(int x, int y) {
     return -1;
   }
   if (listOpen) {
-    if (p4lcd::inBtn(bUp, x, y)) return ID_UP;
-    if (p4lcd::inBtn(bDown, x, y)) return ID_DOWN;
-    if (p4lcd::inBtn(bAll, x, y)) return ID_ALL;
-    if (p4lcd::inBtn(bShufAll, x, y)) return ID_SHUFALL;
-    if (p4lcd::inBtn(bClose, x, y)) return ID_CLOSE;
-    for (int i = 0; i < 4; i++) if (p4lcd::inBtn({400 + i * 152, 8, 144, 44}, x, y)) return ID_SONGCHIP + i;
-    for (int i = 0; i < 9; i++) if (p4lcd::inBtn({792, RY + i * 52, 56, 46}, x, y)) return ID_AZ + i;
+    // Hit areas audited against drawList geometry (2026-12-20: "touch seems
+    // wrong"): drawn rects matched, but the 6-10 px gaps between rows,
+    // chips, A-Z rail and side buttons were dead zones, and a tap that
+    // drifted a few px before lift-off was dropped. Expand each hit rect
+    // to fill its gap (drawn size unchanged); nearest control wins.
+    auto hitPad = [&](Btn b, int pad) {
+      return x >= b.x - pad && x < b.x + b.w + pad && y >= b.y - pad && y < b.y + b.h + pad;
+    };
+    if (hitPad(bUp, 5)) return ID_UP;
+    if (hitPad(bDown, 5)) return ID_DOWN;
+    if (hitPad(bAll, 5)) return ID_ALL;
+    if (hitPad(bShufAll, 5)) return ID_SHUFALL;
+    if (hitPad(bClose, 5)) return ID_CLOSE;
+    for (int i = 0; i < 4; i++) if (hitPad({400 + i * 152, 8, 144, 44}, 4)) return ID_SONGCHIP + i;
+    for (int i = 0; i < 9; i++) if (hitPad({792, RY + i * 52, 56, 46}, 3)) return ID_AZ + i;
     int total = (songView == 1 || songView == 2) ? (int)songCats.size() : (int)songs.size();
-    for (int r = 0; r < ROWS; r++) if (listTop + r < total && p4lcd::inBtn(rowBtn(r), x, y)) return ID_ROW + r;
+    for (int r = 0; r < ROWS; r++) {
+      Btn b = rowBtn(r); b.h = RH;                    // full row pitch, no dead gap
+      if (listTop + r < total && p4lcd::inBtn(b, x, y)) return ID_ROW + r;
+    }
     return -1;
   }
   if (newsCatsOpen) {
@@ -2018,10 +2081,12 @@ static int hit(int x, int y) {
         if (p4lcd::inBtn(sbKiwiCall,x,y)) return ID_KCALL;
         if (p4lcd::inBtn(sbEqFrame,x,y)) return ID_EQFRAME;
         if (p4lcd::inBtn(sbEqDl,x,y)) return ID_EQDL;
+        if (p4lcd::inBtn(sbEqRedl,x,y)) return ID_EQREDL;
         break;
       case 5:
         if (p4lcd::inBtn(sbWxAlert,x,y)) return ID_WXALERT;
         if (p4lcd::inBtn(sbNewsCats,x,y)) return ID_NEWSCATS;
+        if (p4lcd::inBtn(sbWxZip,x,y)) return ID_WXZIP;
         break;
       default:   // 6 System
         if (p4lcd::inBtn(sbReboot,x,y)) return ID_REBOOT;
@@ -2057,6 +2122,7 @@ static void drawId(int id, bool pressed) {
   bool childOpen = setOpen || kbOpen || booksOpen || readerOpen || kiwiOpen || radioOpen || listOpen ||
                    mediaOpen || digiOpen || newsCatsOpen || newsOpen || wxOpen || voiceOpen || saverOpen || masterStep;
   if (id >= ID_APP && id < ID_APP + NAPPS && appsOpen && !childOpen) { drawAppTile(id - ID_APP, pressed); return; }
+  if (listOpen && id >= ID_ROW && id < ID_ROW + ROWS) { drawRow(id - ID_ROW, pressed); return; }
   if (childOpen || appsOpen) return;   // overlays redraw whole after act; no main-screen paint-over
   if (id < 8) drawM(id, pressed);
   else if (id == ID_APPS) drawSide(bApps, pressed);
@@ -2089,9 +2155,9 @@ static const char* idName(int id) {
     case ID_RPREV: return "Reader prev"; case ID_RNEXT: return "Reader next"; case ID_RREAD: return "Read aloud";
     case ID_WXNOAA: return "NOAA radio"; case ID_WXRADAR: return "Radar"; case ID_WXSTOP: return "Wx stop audio";
     case ID_SET: return "Settings"; case ID_THEME: return "Theme"; case ID_FRAME: return "Photo Frame";
-    case ID_SSID: return "Wi-Fi name"; case ID_PASS: return "Wi-Fi pass"; case ID_SAVE: return "Save Wi-Fi"; case ID_FORGET: return "Forget Wi-Fi"; case ID_HOT: return "Hotspot"; case ID_EQCALL: return "eQSL call"; case ID_EQPASS: return "eQSL pass"; case ID_EQQTH: return "eQSL QTH nickname"; case ID_EQFRAME: return "eQSL Frame"; case ID_EQDL: return "Download eQSL"; case ID_BOOKS: return "Books"; case ID_KIWI: return "KiwiSDR"; case ID_KSTATION: return "Kiwi station"; case ID_KMODE: return "Kiwi mode"; case ID_KBW: return "Kiwi BW"; case ID_KPLAY: return "Kiwi play"; case ID_MUTE: return "Speaker on/off";
+    case ID_SSID: return "Wi-Fi name"; case ID_PASS: return "Wi-Fi pass"; case ID_SAVE: return "Save Wi-Fi"; case ID_FORGET: return "Forget Wi-Fi"; case ID_HOT: return "Hotspot"; case ID_EQCALL: return "eQSL call"; case ID_EQPASS: return "eQSL pass"; case ID_EQQTH: return "eQSL QTH nickname"; case ID_EQFRAME: return "eQSL Frame"; case ID_EQDL: return "Download eQSL"; case ID_EQREDL: return "Re-download eQSL"; case ID_BOOKS: return "Books"; case ID_KIWI: return "KiwiSDR"; case ID_KSTATION: return "Kiwi station"; case ID_KMODE: return "Kiwi mode"; case ID_KBW: return "Kiwi BW"; case ID_KPLAY: return "Kiwi play"; case ID_MUTE: return "Speaker on/off";
     case ID_RESET: return "Reset"; case ID_KCALL: return "Kiwi callsign"; case ID_SAVERPICK: return "Saver picker"; case ID_MASTER: return "Master Reset"; case ID_MASTERYES: return "Master confirm"; case ID_MASTERNO: return "Master cancel"; case ID_REBOOT: return "Reboot"; case ID_KBAND: return "Kiwi band"; case ID_DIGI: return "Digi"; case ID_DIGIBAND: return "Digi band"; case ID_DIGICLEAR: return "Digi clear";
-    case ID_SETBACK: return "Settings back"; case ID_UPDCHECK: return "Check for update"; case ID_UPDINSTALL: return "Install update"; case ID_WXALERT: return "Wx alert alarm"; case ID_NEWSCATS: return "News categories";
+    case ID_SETBACK: return "Settings back"; case ID_UPDCHECK: return "Check for update"; case ID_UPDINSTALL: return "Install update"; case ID_WXALERT: return "Wx alert alarm"; case ID_NEWSCATS: return "News categories"; case ID_WXZIP: return "Weather ZIP code";
     case ID_UP: return "List Up"; case ID_DOWN: return "List Down";
     case ID_ALL: return "Play all"; case ID_SHUFALL: return "Shuffle all"; case ID_CLOSE: return "Close";
     default: return id >= ID_SONGCHIP && id < ID_SONGCHIP + 4 ? "Songs view" : id >= ID_AZ && id < ID_AZ + 9 ? "A-Z jump" : id >= ID_MROW && id <= ID_MROW + 20 ? "Media row" : id >= ID_APP && id < ID_APP + NAPPS ? APPS[id - ID_APP].label : id >= ID_BROW && id <= ID_BROW + 22 ? "Book row" : id >= ID_ROW && id < ID_ROW + ROWS ? "Row" : id >= ID_KF && id < ID_KF + 6 ? "Kiwi freq" : "none";
@@ -2156,6 +2222,7 @@ static void act(int id) {
     case ID_WXSTOP: spkStop(); drawWeather(); return;
     case ID_WXALERT: { Preferences pr; if (pr.begin("shelfui", false)) { pr.putBool("wxalert", !pr.getBool("wxalert", true)); pr.end(); } drawSettings(); return; }
     case ID_NEWSCATS: newsCatsOpen = true; drawNewsCats(); return;
+    case ID_WXZIP: kbField=9; kbBuf=wxZipCode(); kbTitle="Weather ZIP code (5 digits)"; kbSym=true; kbOpen=true; drawKeyboard(); return;
     case ID_NEXT: shelfUiNextPage(); break;
     case ID_HOLD: shelfUiToggleHold(); break;
     case ID_WEB: shelfUiStatusPage(); break;
@@ -2185,7 +2252,13 @@ static void act(int id) {
     case ID_EQPASS: kbField=3; kbBuf=setEqPass; kbTitle="eQSL password"; kbOpen=true; drawKeyboard(); return;
     case ID_EQQTH: kbField=8; kbBuf=setEqQth; kbTitle="eQSL QTH nickname"; kbOpen=true; drawKeyboard(); return;
     case ID_EQDL: { Preferences e; if(e.begin("eqsl",false)){ e.putString("call",setEqCall); e.putString("pass",setEqPass); e.putString("qth",setEqQth); e.end(); }
-                    eqslStartDownload(); drawSettings(); return; }
+                    eqslStartDownload(false); drawSettings(); return; }
+    case ID_EQREDL: {
+                    if (eqslDownloading()) { drawSettings(); return; }
+                    if (!eqRedlArmAt || millis() - eqRedlArmAt >= 8000) { eqRedlArmAt = millis(); drawSettings(); return; }
+                    eqRedlArmAt = 0;
+                    Preferences e; if(e.begin("eqsl",false)){ e.putString("call",setEqCall); e.putString("pass",setEqPass); e.putString("qth",setEqQth); e.end(); }
+                    eqslStartDownload(true); drawSettings(); return; }
     case ID_BOOKS: booksOpen = true; drawBooks(); return;
     case ID_RPREV: readerOff = readerOff > 1600 ? readerOff - 1600 : 0; readerSave(); drawReader(); return;
     case ID_RNEXT: readerOff += 1600; readerSave(); drawReader(); return;
@@ -2359,10 +2432,100 @@ static void drawSplash() {   // AC9HP in gold Audiowide (RigDeck splash), audiow
   }   // present before the pause
   delay(2000);
 }
+// Startup touch calibration: "Touch in 10 seconds to calibrate" with a
+// countdown; no touch = skip (existing calibration kept). A touch opens
+// the 3-target setup (same targets/keys as TidyOS Pro: NVS "p4board"
+// tcal/tsw/tx0/tx1/ty0/ty1), saved on success and loaded at once.
+static bool waitRawTap(int& rx, int& ry, uint32_t timeoutMs) {
+  uint32_t t0 = millis(); long sx = 0, sy = 0; int cnt = 0; bool down = false;
+  while (millis() - t0 < timeoutMs) {
+    int x, y; bool d = p4lcd::touchPanel(x, y);
+    if (d) { down = true; if (cnt < 40 && p4lcd::gtRawX >= 0) { sx += p4lcd::gtRawX; sy += p4lcd::gtRawY; cnt++; } }
+    else if (down) { if (cnt) { rx = sx / cnt; ry = sy / cnt; return true; } down = false; }
+    delay(15);
+  }
+  return false;
+}
+static void drawCalTarget(int cx, int cy, uint16_t c) {
+  p4lcd::Batch batch;
+  p4lcd::ringAA(cx, cy, 26, c, 3); p4lcd::ringAA(cx, cy, 15, c, 3); p4lcd::discAA(cx, cy, 4, c);
+  p4lcd::fill(cx - 40, cy - 1, 81, 3, c, false); p4lcd::fill(cx - 1, cy - 40, 3, 81, c, false);
+  p4lcd::flush(cx - 44, cy - 44, 89, 89);
+}
+static void touchCalibrateStartup() {
+  if (!p4lcd::gtAddr) return;
+  // offer screen with countdown
+  uint32_t t0 = millis(); int shownSec = -1; bool touched = false;
+  while (millis() - t0 < 10000) {
+    int left = 10 - (int)((millis() - t0) / 1000);
+    if (left != shownSec) {
+      shownSec = left;
+      p4lcd::Batch batch;
+      p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK);
+      const char* h = "Touch in 10 seconds to calibrate";
+      p4lcd::text((p4lcd::W - p4lcd::textW(h, F_TITLE)) / 2, 220, h, F_TITLE, INK, BLACK);
+      char b[48]; snprintf(b, sizeof b, "Skipping in %d...", left);
+      p4lcd::text((p4lcd::W - p4lcd::textW(b, F_INFO)) / 2, 300, b, F_INFO, DIM, BLACK);
+      const char* s = p4lcd::cal.ok ? "Saved calibration is kept if you skip."
+                                    : "No saved calibration yet - touch to set it up.";
+      p4lcd::text((p4lcd::W - p4lcd::textW(s, F_INFO)) / 2, 340, s, F_INFO, DIM, BLACK);
+    }
+    int x, y;
+    if (p4lcd::touchPanel(x, y)) { touched = true; break; }
+    delay(20);
+  }
+  if (!touched) { Serial.println("[shelf] touch calibration skipped (timeout)"); return; }
+  // wait for lift-off so the offer tap isn't target 1
+  { int x, y; uint32_t t = millis(); while (p4lcd::touchPanel(x, y) && millis() - t < 3000) delay(20); }
+  const int tx[3] = {p4lcd::CX0, p4lcd::CX1, p4lcd::CX0};
+  const int ty[3] = {p4lcd::CY0, p4lcd::CY0, p4lcd::CY1};
+  for (int tries = 0; tries < 3; tries++) {
+    { p4lcd::Batch batch;
+      p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK);
+      const char* h = "Touch calibration";
+      p4lcd::text((p4lcd::W - p4lcd::textW(h, F_TITLE)) / 2, 240, h, F_TITLE, INK, BLACK);
+      const char* s = tries ? "That didn't line up - once more"
+                            : "Tap the middle of each target as it appears";
+      p4lcd::text((p4lcd::W - p4lcd::textW(s, F_INFO)) / 2, 320, s, F_INFO, DIM, BLACK); }
+    delay(900);
+    int rx[3], ry[3]; bool ok = true;
+    for (int i = 0; i < 3 && ok; i++) {
+      { p4lcd::Batch batch; p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK); }
+      drawCalTarget(tx[i], ty[i], WARN);
+      ok = waitRawTap(rx[i], ry[i], 60000);
+      Serial.printf("[shelf] touch cal target %d (%d,%d): raw %d,%d\n", i + 1, tx[i], ty[i], ok ? rx[i] : -1, ok ? ry[i] : -1);
+    }
+    if (!ok) { Serial.println("[shelf] touch calibration timed out, keeping old"); return; }
+    int dx1 = rx[1] - rx[0], dy1 = ry[1] - ry[0];
+    bool sw = abs(dy1) > abs(dx1);
+    p4lcd::Cal c; c.swap = sw;
+    c.x0 = sw ? ry[0] : rx[0]; c.x1 = sw ? ry[1] : rx[1];
+    c.y0 = sw ? rx[0] : ry[0]; c.y1 = sw ? rx[2] : ry[2];
+    if (abs(c.x1 - c.x0) < 100 || abs(c.y1 - c.y0) < 60) continue;
+    c.ok = true; p4lcd::cal = c;
+    Preferences p;
+    if (p.begin("p4board", false)) {
+      p.putInt("tcal", 1); p.putInt("tsw", c.swap);
+      p.putInt("tx0", c.x0); p.putInt("tx1", c.x1);
+      p.putInt("ty0", c.y0); p.putInt("ty1", c.y1);
+      p.end();
+    }
+    Serial.printf("[shelf] touch calibration saved: %s x %d..%d y %d..%d\n",
+                  c.swap ? "axes swapped" : "axes straight", c.x0, c.x1, c.y0, c.y1);
+    { p4lcd::Batch batch;
+      p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK);
+      const char* h = "Touch is set up";
+      p4lcd::text((p4lcd::W - p4lcd::textW(h, F_TITLE)) / 2, 260, h, F_TITLE, ACCENT, BLACK); }
+    delay(1200);
+    return;
+  }
+  Serial.println("[shelf] touch calibration failed, keeping old");
+}
 void p4UiBegin() {
   { Preferences pr; int t=0; if(pr.begin("shelfui",true)){ t=pr.getInt("theme",0); pr.end(); } applyTheme(t,false); }
   for (int i = 0; i < 8; i++) bm[i] = { 30 + i * 122, PY + 108, 112, 98 };
   drawSplash();
+  touchCalibrateStartup();
   Serial.println("[shelf] touch buttons: drawing");
   drawMain();
   Serial.println("[shelf] touch buttons: up; starting the speaker");
@@ -2539,6 +2702,8 @@ bool p4UiTick() {
                             if (kbField==6) { String c=kbBuf; c.trim(); c.toUpperCase();
                               String clean; for (size_t i=0;i<c.length();i++) if (isalnum((uint8_t)c[i])||c[i]=='-'||c[i]=='/') clean+=c[i];
                               if (clean.length()) kiwiCfgSet("call", clean); drawSettings(); }
+                            else if (kbField==9) { if (!wxSetZip(kbBuf)) Serial.println("[shelf] weather ZIP rejected (need 5 digits)");
+                              drawSettings(); }
                             else if (kbField==8) { setEqQth=kbBuf; setEqQth.trim();
                               Preferences e; if (e.begin("eqsl",false)) { e.putString("qth",setEqQth); e.end(); }
                               drawSettings(); }
@@ -2587,7 +2752,7 @@ bool p4UiTick() {
                      (unsigned long)millis(), fx, fy, id, idName(id), hit(fx, fy), (int)screenIsOn());
       if (id >= 0) {
         drawId(id, false);
-        if (hit(fx, fy) == id) {
+        if (hit(fx, fy) == id || listOpen) {   // song page: where the finger went down is the tap
           esp_rom_printf("[shelf touch %lu ms] act %d (%s) begin\n", (unsigned long)millis(), id, idName(id));
           Serial.printf("[shelf touch] act %d (%s) begin\n", id, idName(id));
           uint32_t genBefore = p4lcd::presentGen;

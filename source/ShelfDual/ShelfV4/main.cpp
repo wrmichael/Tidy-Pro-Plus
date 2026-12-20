@@ -872,6 +872,19 @@ class ShelfHandler : public AsyncWebHandler {
     if (lockGate(r, url, m)) { cleanup(r); return; }   // a locked folder: viewing password, and read-only
     // read-only mode: only looking, playing and chatting get through until write mode is unlocked
     if (!allowedWhenReadOnly(url, m) && !canWrite(r)) { sendReadOnly(r); cleanup(r); return; }
+    // Internal-RAM guard: Wi-Fi, lwIP, FreeRTOS mutexes and newlib locks all live
+    // there, and when it ran dry a lock allocation aborted the whole board
+    // (2026-12-20, async_tcp in lock_init_generic). Refuse new web work with a
+    // retryable 503 while internal RAM is critical, keeping a margin for the
+    // system itself. Board info, the log and the update page stay available.
+    if (ESP.getFreeHeap() < 40 * 1024 &&
+        url != "/api/board/info" && url != "/log" && url != "/api/log" &&
+        url != "/update" && !url.startsWith("/api/board/update/")) {
+      Serial.printf("[shelf] low internal heap (%u free, largest %u): 503 for %s\n",
+                    ESP.getFreeHeap(), ESP.getMaxAllocHeap(), url.c_str());
+      sendErr(r, 503, "The board is short of memory right now. Try again in a moment.");
+      cleanup(r); return;
+    }
 
     if (url == "/" || url == "/index.html") {
       if (firstSetup) { r->redirect("/board/"); return; }
@@ -1183,10 +1196,23 @@ void loop() {
   if (statsDirty || now - lastStats > 60000) { refreshStats(); lastStats = now; }
   musicMetaLoop();
   btTick();
-#if defined(SHELF_ESP32)
-  static uint32_t lastHeapLog = 0;                // for the serial log: how much room is left
-  if (now - lastHeapLog > 15000) { lastHeapLog = now; Serial.printf("[shelf] heap free %u, largest block %u, lowest %u\n", ESP.getFreeHeap(), ESP.getMaxAllocHeap(), ESP.getMinFreeHeap()); }
-#endif
+  { // Internal-heap watch + emergency reserve. A mutex allocation failing in
+    // async_tcp aborted the board on 2026-12-20; holding a reserve block and
+    // handing it back when internal RAM gets critical keeps the system (Wi-Fi,
+    // lwIP, locks) alive while web work is refused by the handler guard.
+    static void* heapReserve = nullptr;
+    static uint32_t lastHeapLog = 0;
+    uint32_t freeHeap = ESP.getFreeHeap();
+    if (!heapReserve && freeHeap > 110 * 1024)
+      heapReserve = heap_caps_malloc(24 * 1024, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    else if (heapReserve && freeHeap < 56 * 1024) {
+      free(heapReserve); heapReserve = nullptr;
+      Serial.printf("[shelf] low internal heap: released reserve (%u free, largest %u, lowest %u)\n",
+                    freeHeap, ESP.getMaxAllocHeap(), ESP.getMinFreeHeap());
+    }
+    if (now - lastHeapLog > 30000) { lastHeapLog = now;
+      Serial.printf("[shelf] heap free %u, largest block %u, lowest %u\n", freeHeap, ESP.getMaxAllocHeap(), ESP.getMinFreeHeap()); }
+  }
 
 #if !defined(SHELF_P4)
   if (scrAutoSleep && screenOn && now - lastActivity > 300000 && !btnDown && !nowPlayingFresh()

@@ -14,7 +14,7 @@
 #include <WiFiClientSecure.h>
 #include <Preferences.h>
 
-static volatile bool s_run = false, s_stop = false;
+static volatile bool s_run = false, s_stop = false, s_force = false;
 static String s_status = "eQSL: idle";
 bool eqslDownloading() { return s_run; }
 String eqslStatus() { return s_status; }
@@ -230,13 +230,15 @@ static bool httpsGetFile(const String& url, const String& dest) {
   if (!readHttpHead(*c, h) || h.code != 200) return false;
   File f = store->open(dest, "w");
   if (!f) return false;
-  size_t total = 0; bool jpeg = false, png = false, tooLarge = false; uint8_t magic[12] = {0};
+  size_t total = 0; bool jpeg = false, png = false, tooLarge = false; uint8_t magic[12] = {0}; uint8_t tail[12] = {0};
   int rc = readHttpBody(*c, h, [&](const uint8_t* p, size_t n) {
     if (total == 0) { jpeg = n > 2 && p[0] == 0xFF && p[1] == 0xD8;
       png = n > 4 && p[0] == 0x89 && p[1] == 'P' && p[2] == 'N' && p[3] == 'G';
       memcpy(magic, p, n < 12 ? n : 12); }
     if (total + n > 8 * 1024 * 1024) { tooLarge = true; return false; }
     if (f.write(p, n) != n) return false;
+    if (n >= 12) memcpy(tail, p + n - 12, 12);
+    else { memmove(tail, tail + n, 12 - n); memcpy(tail + 12 - n, p, n); }
     total += n;
     return true;
   });
@@ -245,7 +247,11 @@ static bool httpsGetFile(const String& url, const String& dest) {
                 h.code, h.contentLength, h.chunked ? 1 : 0,
                 (unsigned)total, rc);
   bool wantPng = dest.endsWith(".png");
-  if (rc != 200 || tooLarge || (wantPng ? !png : !jpeg) || total < 1000) {
+  // Whole file, not just the head: a truncated card (JPEG without its FFD9
+  // end marker, PNG without IEND) must not be kept and then skipped forever.
+  bool tailOk = wantPng ? !memcmp(tail + 4, "IEND", 4)
+                        : (tail[10] == 0xFF && tail[11] == 0xD9);
+  if (rc != 200 || tooLarge || (wantPng ? !png : !jpeg) || total < 1000 || !tailOk) {
     // Name what actually arrived (e.g. ftyp....avif) so a format change
     // at eQSL is diagnosable from the log instead of a silent failure.
     Serial.printf("[eqsl] card rejected: not %s, magic %02x%02x%02x%02x %.4s%.4s\n",
@@ -694,12 +700,31 @@ static int fetchInboxAdif(const String& user, const String& pass,
   Serial.printf("[eqsl] inbox %s: ADIF %u bytes\n", label, (unsigned)adifOut.length());
   return 1;
 }
+// A card already on the card is only worth skipping if it is whole:
+// right magic for its extension, a sane size, and its end marker. Bad
+// files (truncated download, AVIF/WebP saved as .jpg, zero-byte) are
+// removed and fetched again instead of being skipped forever.
+static bool cardFileValid(const String& path) {
+  File f = store->open(path, "r");
+  if (!f) return false;
+  size_t n = f.size();
+  if (n < 1000) { f.close(); return false; }
+  uint8_t head[8] = {0}, tail[12] = {0};
+  bool ok = f.read(head, 8) == 8 && f.seek(n - 12) && f.read(tail, 12) == 12;
+  f.close();
+  if (!ok) return false;
+  if (path.endsWith(".png"))
+    return head[0] == 0x89 && head[1] == 'P' && head[2] == 'N' && head[3] == 'G' &&
+           !memcmp(tail + 4, "IEND", 4);
+  return head[0] == 0xFF && head[1] == 0xD8 && tail[10] == 0xFF && tail[11] == 0xD9;
+}
 // Download card graphics for every record in one ADIF chunk. Existing
-// files are skipped, so overlapping windows are harmless. Returns false
-// on an account-level GeteQSL error (every card would fail the same way).
+// valid files are skipped (unless force), so overlapping windows are
+// harmless. Returns false on an account-level GeteQSL error (every card
+// would fail the same way).
 static bool processAdifCards(const String& adif, const String& user,
                              const String& pass, int& total, int& got,
-                             int& skipped, int& failed) {
+                             int& skipped, int& failed, int& repaired) {
   int pos = 0;
   while (!s_stop) {
     int eor = adif.indexOf("<EOR>", pos); if (eor < 0) eor = adif.indexOf("<eor>", pos);
@@ -711,7 +736,17 @@ static bool processAdifCards(const String& adif, const String& user,
     total++;
     String safe = call; safe.replace("/", "-");
     String dest = "/Pictures/eQSL/" + safe + "_" + date + "_" + time.substring(0, 4) + "_" + band + "_" + mode + ".jpg";
-    if (store->exists(dest) || store->exists(dest.substring(0, dest.length() - 4) + ".png")) { skipped++; continue; }
+    String pngDest = dest.substring(0, dest.length() - 4) + ".png";
+    if (!s_force) {
+      bool haveJpg = store->exists(dest), havePng = store->exists(pngDest);
+      if ((haveJpg && cardFileValid(dest)) || (havePng && cardFileValid(pngDest))) { skipped++; continue; }
+      if (haveJpg || havePng) {   // bad/corrupt: remove and fetch it again
+        Serial.printf("[eqsl] card %s: existing file bad/corrupt, removing and re-downloading\n", call.c_str());
+        if (haveJpg) store->remove(dest);
+        if (havePng) store->remove(pngDest);
+        repaired++;
+      }
+    }
     s_status = "eQSL: " + String(got + skipped + failed + 1) + " " + call + " (paced 11s/card)";
     String gp = "/qslcard/GeteQSL.cfm?Username=" + urlEnc(user) + "&Password=" + urlEnc(pass) +
                 "&CallsignFrom=" + urlEnc(call) +
@@ -758,13 +793,13 @@ static void eqslTask(void*) {
   user.trim(); qth.trim();   // password untouched: spaces/case may matter
   if (!user.length() || !pass.length()) { s_status = "eQSL: set callsign + password in Settings"; s_run = false; vTaskDelete(nullptr); return; }
   mkdirs("/Pictures/eQSL");
-  int total = 0, got = 0, skipped = 0, failed = 0;
+  int total = 0, got = 0, skipped = 0, failed = 0, repaired = 0;
   s_status = "eQSL: fetching inbox list...";
   String adif;
   int r = fetchInboxAdif(user, pass, qth, "", "all", adif);
   if (r < 0) { s_run = false; vTaskDelete(nullptr); return; }
   if (r == 1) {
-    processAdifCards(adif, user, pass, total, got, skipped, failed);
+    processAdifCards(adif, user, pass, total, got, skipped, failed, repaired);
   } else {
     // Whole-inbox build died server-side (header-only page, or the
     // 50000-records-at-once refusal). Walk LimitDateLo/Hi windows,
@@ -788,7 +823,7 @@ static void eqslTask(void*) {
         int rr = fetchInboxAdif(user, pass, qth, extra, label, chunk);
         if (rr < 0) { s_run = false; vTaskDelete(nullptr); return; }
         if (rr == 1) {
-          if (!processAdifCards(chunk, user, pass, total, got, skipped, failed)) {
+          if (!processAdifCards(chunk, user, pass, total, got, skipped, failed, repaired)) {
             s_run = false; vTaskDelete(nullptr); return;
           }
           if (sp == 0 || sp == 2) yearDone = true;
@@ -798,13 +833,14 @@ static void eqslTask(void*) {
     }
   }
   s_status = "eQSL: done " + String(got) + " new, " + String(skipped) + " already had, " +
-             String(failed) + " failed of " + String(total);
+             String(repaired) + " repaired, " + String(failed) + " failed of " + String(total);
   Serial.printf("[eqsl] %s\n", s_status.c_str());
   s_run = false;
   vTaskDelete(nullptr);
 }
-void eqslStartDownload() {
+void eqslStartDownload(bool force) {
   if (s_run) { eqslStopDownload(); return; }
+  s_force = force;
   xTaskCreatePinnedToCore(eqslTask, "eqsl", 12288, nullptr, 2, nullptr, 0);
 }
 #endif
