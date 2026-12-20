@@ -45,7 +45,7 @@ static void applyTheme(int i, bool save) {
 #define F_INFO u8g2_font_helvR18_tf
 
 // ---- the main screen
-static const Btn bNext = { 692, 18, 308, 40 }, bHold = { 692, 64, 308, 40 }, bWeb = { 692, 110, 308, 40 }, bOff = { 692, 156, 308, 40 }, bSaver = { 692, 202, 308, 40 }, bSet = { 692, 248, 308, 40 }, bRadio = { 692, 294, 308, 40 };
+static const Btn bNext = { 692, 14, 308, 36 }, bHold = { 692, 54, 308, 36 }, bWeb = { 692, 94, 308, 36 }, bOff = { 692, 134, 308, 36 }, bSaver = { 692, 174, 308, 36 }, bSet = { 692, 214, 308, 36 }, bRadio = { 692, 254, 308, 36 }, bBooksMain = { 692, 294, 308, 36 };
 static const int PY = 368;                                       // the music panel
 static Btn bm[8];                                                // Songs Prev Play Next Stop Vol- Vol+ Shuffle
 enum { M_SONGS, M_PREV, M_PLAY, M_NEXT, M_STOP, M_VDN, M_VUP, M_SHUF };
@@ -77,7 +77,7 @@ static const char* mLabel(int i) {
 static uint16_t mFace(int i) { return (i == M_SHUF && spkShuffle()) || (i == M_PLAY && spkActive() && !spkPaused()) ? ACCENT : FACE; }
 static void drawM(int i, bool pressed = false) { p4lcd::button(bm[i], mLabel(i), F_BTN, pressed ? INK : mFace(i), pressed ? BLACK : INK, EDGE); }
 static void drawSide(const Btn& b, bool pressed = false) {
-  const char* t = &b == &bNext ? "Next page" : &b == &bHold ? (shelfUiHeld() ? "Turn pages" : "Hold page") : &b == &bWeb ? "Web address" : &b == &bRadio ? "Radio / SWL" : &b == &bSaver ? "Screen saver" : &b == &bSet ? "Settings" : "Screen off";
+  const char* t = &b == &bBooksMain ? "Books / Audiobooks" : &b == &bNext ? "Next page" : &b == &bHold ? (shelfUiHeld() ? "Turn pages" : "Hold page") : &b == &bWeb ? "Web address" : &b == &bRadio ? "Radio / SWL" : &b == &bSaver ? "Screen saver" : &b == &bSet ? "Settings" : "Screen off";
   uint16_t face = &b == &bHold && shelfUiHeld() ? ACCENT : FACE;
   p4lcd::button(b, t, F_BTN, pressed ? INK : face, pressed ? BLACK : INK, EDGE);
 }
@@ -125,7 +125,7 @@ static void drawMain() {
   p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK);
   p4lcd::frameAround();
   p4lcd::lastValid = false;                                    // the screen pages come back on the next draw
-  drawSide(bNext); drawSide(bHold); drawSide(bWeb); drawSide(bOff); drawSide(bSaver); drawSide(bSet); drawSide(bRadio); drawViz();
+  drawSide(bNext); drawSide(bHold); drawSide(bWeb); drawSide(bOff); drawSide(bSaver); drawSide(bSet); drawSide(bRadio); drawSide(bBooksMain); drawViz();
   heldShown = shelfUiHeld();
   p4lcd::fill(18, PY, 988, 220, PLATE);
   for (int i = 0; i < 8; i++) drawM(i);
@@ -297,12 +297,21 @@ String kiwiCfg(const char* k, const char* dflt) {
 void kiwiCfgSet(const char* k, const String& v) {
   if (kiwiPref.begin("kiwi", false)) { kiwiPref.putString(k, v); kiwiPref.end(); }
 }
+struct KiwiStation { const char* name; const char* host; int port; };
+static const KiwiStation KIWI_STATIONS[] = {
+  {"AB9MQ Carlock IL","ab9mq.hopto.org",8073},{"K9MQ NW Indiana","sdr.k9mq.com",8073},
+  {"NA5B Washington DC","na5b.com",8073},{"N8GA Cable OH","hill.n8ga.org",8073},
+  {"KFS Half Moon Bay CA","69.27.184.58",8073},{"KPH Point Reyes CA","kphsdr.com",8073},
+  {"WA2ZKD Rochester NY","jimlill.com",8073},{"W1CLM Champaign IL","kiwisdr.moxley.us",8073},
+};
+static const int NKIWI = sizeof(KIWI_STATIONS)/sizeof(KIWI_STATIONS[0]);
+static int kiwiStation = 0;
 static double kiwiFreq = 7100.0;                       // kHz
 static int kiwiMode = 1, kiwiBw = 2;                   // LSB, 2400
 static const char* KIWI_MODES[] = {"am", "lsb", "usb", "cw"};
 static const int KIWI_BWS[] = {500, 1800, 2400, 4500, 9000};
 static const Btn kbF[6] = {{24,180,150,70},{190,180,150,70},{356,180,150,70},{522,180,150,70},{688,180,150,70},{854,180,150,70}};
-static const Btn kbMode = {24,280,220,70}, kbBw = {270,280,220,70}, kbPlay = {516,280,220,70}, kbStop = {762,280,242,70};
+static const Btn kbMode = {24,280,220,70}, kbBw = {270,280,220,70}, kbPlay = {516,280,220,70}, kbStop = {762,280,242,70}, kbStation = {24,368,620,56};
 static void drawKiwi() {
   std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock());
   p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK);
@@ -310,8 +319,8 @@ static void drawKiwi() {
   char b[96];
   snprintf(b, sizeof b, "%.1f kHz   %s   BW %d Hz", kiwiFreq, KIWI_MODES[kiwiMode], KIWI_BWS[kiwiBw]);
   p4lcd::text(24, 80, b, F_TITLE, ACCENT, BLACK);
-  String relay = kiwiCfg("relay", ""), host = kiwiCfg("host", "");
-  String cfg = relay.length() ? "Relay " + relay + ":8766   Kiwi " + host : "Not set up: open /websdr on the web page, run kiwi-relay.py on PC";
+  String relay = kiwiCfg("relay", ""), host = kiwiCfg("host", "ab9mq.hopto.org");
+  String cfg = String("Direct: ") + KIWI_STATIONS[kiwiStation].host + "  (relay fallback at /websdr)"; (void)relay; (void)host;
   p4lcd::text(24, 128, cfg.c_str(), F_INFO, relay.length() ? DIM : WARN, BLACK, 1, 980);
   const char* fl[6] = {"-100", "-10", "-1", "+1", "+10", "+100"};
   for (int i = 0; i < 6; i++) p4lcd::button(kbF[i], fl[i], F_BTN, FACE, INK, EDGE);
@@ -319,31 +328,24 @@ static void drawKiwi() {
   p4lcd::button(kbBw, "Bandwidth", F_BTN, FACE, INK, EDGE);
   p4lcd::button(kbPlay, "Play", F_BTN, ACCENT, BLACK, EDGE);
   p4lcd::button(kbStop, "Stop", F_BTN, FACE, INK, EDGE);
-  p4lcd::text(24, 400, "One personal connection via your PC, identified as AC9HP.", F_INFO, DIM, BLACK);
-  p4lcd::text(24, 432, "Respect the receiver owner's slot and time limits; Stop frees it.", F_INFO, DIM, BLACK);
+  p4lcd::button(kbStation, (String("Station: ") + KIWI_STATIONS[kiwiStation].name + "  >").c_str(), F_BTN, FACE, INK, EDGE);
+  p4lcd::text(24, 440, "Direct from Shelf (no relay). One personal connection via your PC, identified as AC9HP. Default Kiwi: AB9MQ (Illinois).", F_INFO, DIM, BLACK, 1, 980);
+  p4lcd::text(24, 472, "Respect the receiver owner's slot and time limits; Stop frees it.", F_INFO, DIM, BLACK);
   p4lcd::button(bClose, "Close", F_BTN, FACE, INK, EDGE);
 }
 static String kiwiQuery() {
   char b[256];
   snprintf(b, sizeof b, "host=%s&port=%s&freq=%.1f&mode=%s&bw=%d&user=AC9HP",
-           kiwiCfg("host", "").c_str(), kiwiCfg("port", "8073").c_str(), kiwiFreq,
+           kiwiCfg("host", "ab9mq.hopto.org").c_str(), kiwiCfg("port", "8073").c_str(), kiwiFreq,
            KIWI_MODES[kiwiMode], KIWI_BWS[kiwiBw]);
   return b;
 }
-static void kiwiTune() {   // retune live session on relay (best effort, short)
-  String relay = kiwiCfg("relay", "");
-  if (!relay.length() || !spkActive()) return;
-  WiFiClient c; c.setTimeout(2000);
-  if (c.connect(relay.c_str(), 8766)) {
-    c.printf("GET /tune?%s HTTP/1.0\r\nHost: %s\r\n\r\n", kiwiQuery().c_str(), relay.c_str());
-    uint32_t t0 = millis(); while (c.connected() && millis() - t0 < 1500) { if (c.available()) c.read(); else delay(10); }
-  }
-}
+static void kiwiTune() { spkKiwiTune(kiwiFreq, kiwiMode, KIWI_BWS[kiwiBw]); }
 static void kiwiPlay() {
-  String relay = kiwiCfg("relay", "");
-  if (!relay.length() || !kiwiCfg("host", "").length()) { drawKiwi(); return; }
-  String url = "http://" + relay + ":8766/kiwi.wav?" + kiwiQuery();
-  char t[64]; snprintf(t, sizeof t, "KiwiSDR %.1f kHz %s", kiwiFreq, KIWI_MODES[kiwiMode]);
+  spkKiwiTune(kiwiFreq, kiwiMode, KIWI_BWS[kiwiBw]);
+  String url = String("kiwi://") + KIWI_STATIONS[kiwiStation].host + ":" + KIWI_STATIONS[kiwiStation].port;
+  char t[80]; snprintf(t, sizeof t, "KiwiSDR %s %.1f kHz %s", KIWI_STATIONS[kiwiStation].name, kiwiFreq, KIWI_MODES[kiwiMode]);
+  Serial.printf("[kiwi] direct play %s\n", url.c_str());
   spkPlayUrl(url, t);
 }
 
@@ -543,7 +545,7 @@ static void booksPlayLv(const String& dir) {
 // ---- touches
 static int pressedId = -1;                                       // what the finger went down on
 static bool fingerOnPage = false, swallow = false;
-enum { ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_RADIO, ID_MUTE, ID_SAVER, ID_SET, ID_SSID, ID_PASS, ID_SAVE, ID_FORGET, ID_THEME, ID_FRAME, ID_HOT, ID_EQCALL, ID_EQPASS, ID_EQFRAME, ID_EQDL, ID_KIWI, ID_KMODE, ID_KBW, ID_KPLAY, ID_BOOKS, ID_RPREV, ID_RNEXT, ID_RREAD, ID_KF = 150, ID_ROW = 200, ID_BROW = 300 };
+enum { ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_RADIO, ID_MUTE, ID_SAVER, ID_SET, ID_SSID, ID_PASS, ID_SAVE, ID_FORGET, ID_THEME, ID_FRAME, ID_HOT, ID_EQCALL, ID_EQPASS, ID_EQFRAME, ID_EQDL, ID_KIWI, ID_KSTATION, ID_KMODE, ID_KBW, ID_KPLAY, ID_BOOKS, ID_RPREV, ID_RNEXT, ID_RREAD, ID_KF = 150, ID_ROW = 200, ID_BROW = 300 };
 static int hit(int x, int y) {
   if (kbOpen || frameOpen) return -1;
   if (readerOpen) {
@@ -580,6 +582,7 @@ static int hit(int x, int y) {
     for (int i = 0; i < 6; i++) if (p4lcd::inBtn(kbF[i], x, y)) return ID_KF + i;
     if (p4lcd::inBtn(kbMode, x, y)) return ID_KMODE;
     if (p4lcd::inBtn(kbBw, x, y)) return ID_KBW;
+    if (p4lcd::inBtn(kbStation, x, y)) return ID_KSTATION;
     if (p4lcd::inBtn(kbPlay, x, y)) return ID_KPLAY;
     if (p4lcd::inBtn(kbStop, x, y)) return M_STOP;
     return -1;
@@ -609,6 +612,7 @@ static int hit(int x, int y) {
   if (p4lcd::inBtn(bSaver, x, y)) return ID_SAVER;
   if (p4lcd::inBtn(bSet, x, y)) return ID_SET;
   if (p4lcd::inBtn(bRadio, x, y)) return ID_RADIO;
+  if (p4lcd::inBtn(bBooksMain, x, y)) return ID_BOOKS;
   if (x >= 692 && x < 1000 && y >= 342 && y < 364) return ID_MUTE;
   for (int i = 0; i < 8; i++) if (p4lcd::inBtn(bm[i], x, y)) return i;
   return -1;
@@ -623,7 +627,9 @@ static void drawId(int id, bool pressed) {
   else if (id == ID_RADIO) drawSide(bRadio, pressed);
   else if (id == ID_SAVER) drawSide(bSaver, pressed);
   else if (id == ID_SET) drawSide(bSet, pressed);
+  else if (id == ID_BOOKS) drawSide(bBooksMain, pressed);
   else if (id == ID_MUTE) drawViz();
+  else if (setOpen || kbOpen || booksOpen || readerOpen || kiwiOpen || radioOpen) { /* overlay screens redraw whole after act */ }
   else if (id >= ID_ROW) drawRow(id - ID_ROW, pressed);
   else {
     const Btn& b = id == ID_UP ? bUp : id == ID_DOWN ? bDown : id == ID_ALL ? bAll : id == ID_SHUFALL ? bShufAll : bClose;
@@ -640,7 +646,7 @@ static const char* idName(int id) {
     case ID_WEB: return "Web address"; case ID_OFF: return "Screen off";
     case ID_RADIO: return "Radio"; case ID_SAVER: return "Screen saver";
     case ID_SET: return "Settings"; case ID_THEME: return "Theme"; case ID_FRAME: return "Photo Frame";
-    case ID_KIWI: return "KiwiSDR"; case ID_KMODE: return "Kiwi mode"; case ID_KBW: return "Kiwi BW"; case ID_KPLAY: return "Kiwi play"; case ID_MUTE: return "Speaker on/off";
+    case ID_SSID: return "Wi-Fi name"; case ID_PASS: return "Wi-Fi pass"; case ID_SAVE: return "Save Wi-Fi"; case ID_FORGET: return "Forget Wi-Fi"; case ID_HOT: return "Hotspot"; case ID_EQCALL: return "eQSL call"; case ID_EQPASS: return "eQSL pass"; case ID_EQFRAME: return "eQSL Frame"; case ID_EQDL: return "Download eQSL"; case ID_BOOKS: return "Books"; case ID_KIWI: return "KiwiSDR"; case ID_KSTATION: return "Kiwi station"; case ID_KMODE: return "Kiwi mode"; case ID_KBW: return "Kiwi BW"; case ID_KPLAY: return "Kiwi play"; case ID_MUTE: return "Speaker on/off";
     case ID_UP: return "List Up"; case ID_DOWN: return "List Down";
     case ID_ALL: return "Play all"; case ID_SHUFALL: return "Shuffle all"; case ID_CLOSE: return "Close";
     default: return id >= ID_ROW ? "Row" : id >= ID_KF ? "Kiwi freq" : "none";
@@ -698,11 +704,12 @@ static void act(int id) {
     case ID_KIWI: kiwiOpen = true; drawKiwi(); return;
     case ID_KMODE: kiwiMode = (kiwiMode + 1) % 4; kiwiTune(); drawKiwi(); return;
     case ID_KBW: kiwiBw = (kiwiBw + 1) % 5; kiwiTune(); drawKiwi(); return;
+    case ID_KSTATION: kiwiStation = (kiwiStation + 1) % NKIWI; kiwiCfgSet("host", KIWI_STATIONS[kiwiStation].host); if (spkActive()) kiwiPlay(); drawKiwi(); return;
     case ID_KPLAY: kiwiPlay(); drawKiwi(); return;
     case ID_ALL: playSongs(0, false); return;
     case ID_SHUFALL: playSongs(-1, true); return;
     case ID_CLOSE: if (readerOpen) { readerOpen=false; readerSave(); drawBooks(); return; }
-                   if (booksOpen) { booksOpen=false; drawSettings(); return; }
+                   if (booksOpen) { booksOpen=false; if (setOpen) drawSettings(); else { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn=true; drawMain(); } return; }
                    if (setOpen) { setOpen=false; { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn=true; } screenWake(); p4lcd::backlight(100); drawMain(); return; }
                    if (kiwiOpen) { kiwiOpen = false; drawRadio(); return; }
                    if (radioOpen) { radioOpen = false; { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn = true; } screenWake(); p4lcd::backlight(100); drawMain(); return; } closeList(); return;
@@ -813,7 +820,7 @@ bool p4UiTick() {
         screenWake(); p4lcd::backlight(100); drawMain(); }
       else if (saverOpen) { saverOpen = false; swallow = true; { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn = true; } screenWake(); p4lcd::backlight(100); drawMain(); }
       else if (!screenIsOn()) { screenWake(); p4lcd::backlight(100); swallow = true; if (listOpen) drawList(); else if (kiwiOpen) drawKiwi(); else if (radioOpen) drawRadio(); }
-      else if (!listOpen && !radioOpen && x >= p4lcd::X0 - 6 && x < p4lcd::X0 + 128 * p4lcd::SCALE + 6 && y >= p4lcd::Y0 - 6 && y < p4lcd::Y0 + 64 * p4lcd::SCALE + 6) { fingerOnPage = true; screenWake(); }
+      else if (!listOpen && !radioOpen && !setOpen && !kbOpen && !booksOpen && !readerOpen && !kiwiOpen && !saverOpen && !frameOpen && x >= p4lcd::X0 - 6 && x < p4lcd::X0 + 128 * p4lcd::SCALE + 6 && y >= p4lcd::Y0 - 6 && y < p4lcd::Y0 + 64 * p4lcd::SCALE + 6) { fingerOnPage = true; screenWake(); }
       else { screenWake(); pressedId = hit(x, y);
              esp_rom_printf("[shelf touch %lu ms] pressed id %d (%s)\n", (unsigned long)millis(), pressedId, idName(pressedId));
              drawId(pressedId, true); }
@@ -842,7 +849,7 @@ bool p4UiTick() {
     down = d;
   }
   if ((listOpen || radioOpen) && now - lastInfo >= 1000) { lastInfo = now; screenWake(); }
-  if (!listOpen && !radioOpen && now - lastInfo >= 200) {                      // keep the player and buttons up to date
+  if (!listOpen && !radioOpen && !setOpen && !kbOpen && !booksOpen && !readerOpen && !kiwiOpen && !saverOpen && !frameOpen && now - lastInfo >= 200) {                      // keep the player and buttons up to date
     lastInfo = now;
     uint32_t pos, len; spkTime(pos, len);
     if (spkChanged() != shownChanged) {

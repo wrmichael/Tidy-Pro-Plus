@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <math.h>
 #include <esp_heap_caps.h>
+#include <mbedtls/base64.h>
 #include "mp3dec.h"
 #include "opus_ogg.h"
 extern "C" {
@@ -142,6 +143,111 @@ struct WavSrc : Src {
     return got;
   }
 };
+
+// ---- KiwiSDR direct (no relay): websocket SND, ADPCM/BE-PCM decode, 12 kHz mono
+static volatile double s_kiwiFreq = 7100; static volatile int s_kiwiMode = 1, s_kiwiBw = 2400;
+static volatile bool s_kiwiTunePending = false;
+void spkKiwiTune(double freqKhz, int mode, int bw) { s_kiwiFreq = freqKhz; s_kiwiMode = mode; s_kiwiBw = bw; s_kiwiTunePending = true; }
+struct KiwiSrc : Src {
+  WiFiClient c; uint8_t rx[8192]; int rxLen = 0, rxAt = 0;
+  int16_t pcm[4096]; int pcmN = 0, pcmAt = 0;
+  int adIdx = 0, adPrev = 0; uint32_t lastKeep = 0;
+  static const int16_t STEP[89];
+  int adOne(int code) {
+    static const int8_t IDX[16] = {-1,-1,-1,-1,2,4,6,8,-1,-1,-1,-1,2,4,6,8};
+    int step = STEP[adIdx]; adIdx = constrain(adIdx + IDX[code], 0, 88);
+    int d = step >> 3; if (code & 1) d += step >> 2; if (code & 2) d += step >> 1; if (code & 4) d += step;
+    if (code & 8) d = -d; adPrev = constrain(adPrev + d, -32768, 32767); return adPrev;
+  }
+  void sendTxt(const String& t) {
+    uint8_t mask[4]; for (int i = 0; i < 4; i++) mask[i] = esp_random() & 255;
+    uint8_t hdr[4]; int hn = 0; hdr[hn++] = 0x81;
+    if (t.length() < 126) hdr[hn++] = 0x80 | t.length();
+    else { hdr[hn++] = 0x80 | 126; hdr[hn++] = t.length() >> 8; hdr[hn++] = t.length() & 255; }
+    c.write(hdr, hn); c.write(mask, 4);
+    for (size_t i = 0; i < t.length(); i++) { uint8_t b = t[i] ^ mask[i % 4]; c.write(&b, 1); }
+  }
+  String tuneCmd() {
+    static const char* M[4] = {"am","lsb","usb","cw"};
+    static const float LO[4] = {-0.5f,-1.0f,0.125f,0.125f}, HI[4] = {0.5f,-0.125f,1.0f,0.3f};
+    char b[128]; snprintf(b, sizeof b, "SET mod=%s low_cut=%d high_cut=%d freq=%.3f",
+      M[s_kiwiMode & 3], (int)(s_kiwiBw * LO[s_kiwiMode & 3]), (int)(s_kiwiBw * HI[s_kiwiMode & 3]), (double)s_kiwiFreq);
+    return b;
+  }
+  bool open(const String& url, String& err) {  // kiwi://host:port
+    rate = 12000;
+    String rest = url.substring(7); int colon = rest.indexOf(':');
+    String host = colon < 0 ? rest : rest.substring(0, colon);
+    int port = colon < 0 ? 8073 : rest.substring(colon + 1).toInt();
+    c.setTimeout(8000);
+    if (!c.connect(host.c_str(), port)) { err = "KiwiSDR didn't answer (" + host + ")"; return false; }
+    uint8_t key[16]; for (int i = 0; i < 16; i++) key[i] = esp_random() & 255;
+    char kb[40]; mbedtls_base64_encode((uint8_t*)kb, sizeof kb, nullptr, key, 16);
+    c.printf("GET /%lu/SND HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\nUser-Agent: TheShelf/1.22 (personal, AC9HP)\r\n\r\n",
+             (unsigned long)millis(), host.c_str(), port, kb);
+    String line = c.readStringUntil('\n');
+    if (line.indexOf("101") < 0) { err = "KiwiSDR refused: " + line; return false; }
+    while (c.connected()) { line = c.readStringUntil('\n'); if (line.length() <= 1) break; }
+    sendTxt("SET auth t=kiwi p=");
+    sendTxt("SET ident_user=AC9HP");
+    sendTxt("SET compression=0");
+    sendTxt(tuneCmd());
+    sendTxt("SET agc=1 hang=0 thresh=-100 slope=6 decay=1000 manGain=50");
+    sendTxt("SET squelch=0 max=0");
+    Serial.printf("[kiwi] direct %s:%d %.1f kHz\n", host.c_str(), port, (double)s_kiwiFreq);
+    return true;
+  }
+  bool fillRx(int need) {
+    while (rxLen - rxAt < need) {
+      if (rxAt > 0) { memmove(rx, rx + rxAt, rxLen - rxAt); rxLen -= rxAt; rxAt = 0; }
+      if (rxLen >= (int)sizeof rx) return false;
+      int a = c.available();
+      if (a > 0) { int r = c.read(rx + rxLen, std::min((int)sizeof rx - rxLen, a)); if (r > 0) rxLen += r; }
+      else { if (!c.connected()) return false; delay(2); }
+    }
+    return true;
+  }
+  bool nextFrame() {  // one websocket frame -> pcm[]
+    if (!fillRx(2)) return false;
+    int op = rx[rxAt] & 0x0F; uint32_t ln = rx[rxAt + 1] & 0x7F; rxAt += 2;
+    if (ln == 126) { if (!fillRx(2)) return false; ln = rx[rxAt] << 8 | rx[rxAt + 1]; rxAt += 2; }
+    else if (ln == 127) { if (!fillRx(8)) return false; ln = 0; for (int i = 0; i < 8; i++) ln = ln << 8 | rx[rxAt++]; }
+    if (ln > 7000) { // skip oversize
+      uint32_t left = ln; while (left) { if (!fillRx(1)) return false; int take = std::min<uint32_t>(left, rxLen - rxAt); rxAt += take; left -= take; } return true;
+    }
+    if (!fillRx(ln)) return false;
+    const uint8_t* p = rx + rxAt; rxAt += ln;
+    if (op == 8) return false;
+    if (ln > 10 && !memcmp(p, "SND", 3)) {
+      int flags = p[3]; const uint8_t* d = p + 10; int dn = ln - 10; pcmN = 0;
+      if (flags & 0x10) { for (int i = 0; i < dn && pcmN < 4096; i++) { pcm[pcmN++] = adOne(d[i] & 15); if (pcmN < 4096) pcm[pcmN++] = adOne(d[i] >> 4); } }
+      else for (int i = 0; i + 1 < dn && pcmN < 4096; i += 2) pcm[pcmN++] = (int16_t)(d[i] << 8 | d[i + 1]);  // BE on wire
+      pcmAt = 0;
+    } else if (ln > 4 && !memcmp(p, "MSG", 3)) {
+      String m((const char*)p + 4, ln - 4);
+      int i = m.indexOf("audio_rate=");
+      if (i >= 0) sendTxt("SET AR OK in=" + String(m.substring(i + 11).toInt()) + " out=44100");
+      i = m.indexOf("audio_adpcm_state=");
+      if (i >= 0) { String v = m.substring(i + 18); adIdx = v.toInt(); adPrev = v.substring(v.indexOf(',') + 1).toInt(); }
+      if (m.indexOf("too_busy") >= 0 || m.indexOf("password") >= 0) Serial.printf("[kiwi] %s\n", m.c_str());
+    }
+    return true;
+  }
+  int read(int16_t* out, int maxFrames) override {
+    if (s_kiwiTunePending) { s_kiwiTunePending = false; sendTxt(tuneCmd()); }
+    if (millis() - lastKeep > 5000) { lastKeep = millis(); sendTxt("SET keepalive"); }
+    int n = 0;
+    while (n < maxFrames) {
+      if (pcmAt >= pcmN) { if (!nextFrame()) break; if (pcmN == 0) continue; }
+      int take = std::min(maxFrames - n, pcmN - pcmAt);
+      for (int i = 0; i < take; i++) { out[(n + i) * 2] = out[(n + i) * 2 + 1] = pcm[pcmAt + i]; }
+      pcmAt += take; n += take;
+      if (n >= 256) break;
+    }
+    return n;
+  }
+};
+const int16_t KiwiSrc::STEP[89] = {7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,73,80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,337,371,408,449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,1878,2066,2272,2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,6484,7132,7845,8630,9493,10442,11487,12635,13899,15289,16818,18500,20350,22385,24623,27086,29794,32767};
 
 // ---- MP3
 struct Mp3Src : Src {
@@ -506,7 +612,8 @@ static void playerTask(void*) {
         String e = ext(path), err;
         Src* s = nullptr;
         SpkReader* reader = nullptr;
-        if (path.startsWith("http://") || path.startsWith("https://")) {
+        if (path.startsWith("kiwi://")) { auto* k = new KiwiSrc(); if (k->open(path, err)) s = k; else delete k; }
+        else if (path.startsWith("http://") || path.startsWith("https://")) {
           auto* hr = new HttpReader(); if (hr->open(path, err)) { reader = hr; e = path.indexOf(".wav") >= 0 ? "wav" : "mp3"; } else delete hr;
         }
         else if (path.startsWith("smb:")) reader = smbOpenReader(path.substring(4), err);

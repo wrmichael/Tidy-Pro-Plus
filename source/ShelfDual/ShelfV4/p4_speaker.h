@@ -43,5 +43,6 @@ void spkVizLevels(uint8_t out[16]);
 bool spkMuted(); void spkSetMuted(bool m);          // speaker on/off (amp + codec), saved
 String kiwiCfg(const char* k, const char* dflt);    // KiwiSDR relay config (p4_touchui.cpp)
 void kiwiCfgSet(const char* k, const String& v);
+void spkKiwiTune(double freqKhz, int mode, int bw);  // direct KiwiSDR retune
 void spkPlayUrl(const String& url, const String& title);   // internet radio MP3 stream                 // audio-reactive bars 0..255, from the PCM being played                              // goes up each time the song or state changes
 #endif

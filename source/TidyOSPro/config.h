@@ -46,7 +46,7 @@
 // Git-Store: the Cloudflare relay every board uses unless one is typed in (see gitstore/README.md)
 #define TIDYOS_STORE_URL ""
 
-#define TIDYOS_VERSION "3.6.31"
+#define TIDYOS_VERSION "3.6.34"
 
 #ifdef __cplusplus
 #include "idf5compat.h"

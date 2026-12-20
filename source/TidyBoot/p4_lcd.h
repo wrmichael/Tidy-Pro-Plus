@@ -311,6 +311,47 @@ inline int textGold(int x, int y, const char* t, const uint8_t* font, uint16_t b
   return pen;
 }
 
+
+// ---- native color drawing (charts/clock): AA lines, discs, gradients
+inline uint16_t rgb(int r,int g,int b){return (uint16_t)(((r>>3)<<11)|((g>>2)<<5)|(b>>3));}
+inline void gradV(int x,int y,int w,int h,uint16_t top,uint16_t bot){
+  std::lock_guard<std::recursive_mutex> lk(drawLock()); if(!fb)return;
+  for(int j=0;j<h;j++){int yy=y+j; if(yy<0||yy>=H)continue; uint16_t c=blend565(bot,top,h>1?j*255/(h-1):0);
+    uint16_t*row=fb+(size_t)yy*W; for(int i=0;i<w;i++){int xx=x+i; if(xx>=0&&xx<W)row[xx]=c;}}
+  flush(x,y,w,h);
+}
+inline void pxBlend(int x,int y,uint16_t c,int a){ // a 0..255, caller holds drawLock
+  if(x<0||x>=W||y<0||y>=H||a<=0)return; uint16_t&r=fb[(size_t)y*W+x]; r=a>=250?c:blend565(c,r,a);
+}
+inline void lineAA(float x0,float y0,float x1,float y1,uint16_t c,float width=2.0f){
+  std::lock_guard<std::recursive_mutex> lk(drawLock()); if(!fb)return;
+  float dx=x1-x0,dy=y1-y0,len=sqrtf(dx*dx+dy*dy); if(len<0.01f)len=0.01f;
+  int steps=(int)(len*2)+1; float r=width/2;
+  for(int s=0;s<=steps;s++){float t=(float)s/steps,cx=x0+dx*t,cy=y0+dy*t;
+    for(int j=(int)floorf(cy-r-1);j<=(int)ceilf(cy+r+1);j++)for(int i=(int)floorf(cx-r-1);i<=(int)ceilf(cx+r+1);i++){
+      float d=sqrtf((i-cx)*(i-cx)+(j-cy)*(j-cy)); int a=(int)((r+0.5f-d)*255); if(a>255)a=255; pxBlend(i,j,c,a);}}
+  flush((int)min(x0,x1)-4,(int)min(y0,y1)-4,(int)fabsf(dx)+9,(int)fabsf(dy)+9);
+}
+inline void discAA(float cx,float cy,float r,uint16_t c){
+  std::lock_guard<std::recursive_mutex> lk(drawLock()); if(!fb)return;
+  for(int j=(int)floorf(cy-r-1);j<=(int)ceilf(cy+r+1);j++)for(int i=(int)floorf(cx-r-1);i<=(int)ceilf(cx+r+1);i++){
+    float d=sqrtf((i-cx)*(i-cx)+(j-cy)*(j-cy)); int a=(int)((r+0.5f-d)*255); if(a>255)a=255; pxBlend(i,j,c,a);}
+  flush((int)(cx-r)-2,(int)(cy-r)-2,(int)(2*r)+5,(int)(2*r)+5);
+}
+inline void ringAA(float cx,float cy,float r,uint16_t c,float width=2.0f){
+  std::lock_guard<std::recursive_mutex> lk(drawLock()); if(!fb)return;
+  float ro=r+width/2;
+  for(int j=(int)floorf(cy-ro-1);j<=(int)ceilf(cy+ro+1);j++)for(int i=(int)floorf(cx-ro-1);i<=(int)ceilf(cx+ro+1);i++){
+    float d=fabsf(sqrtf((i-cx)*(i-cx)+(j-cy)*(j-cy))-r); int a=(int)((width/2+0.5f-d)*255); if(a>255)a=255; pxBlend(i,j,c,a);}
+  flush((int)(cx-ro)-2,(int)(cy-ro)-2,(int)(2*ro)+5,(int)(2*ro)+5);
+}
+inline void roundRect(int x,int y,int w,int h,int rad,uint16_t c){
+  std::lock_guard<std::recursive_mutex> lk(drawLock()); if(!fb)return;
+  fillLocked(x+rad,y,w-2*rad,h,c,false); fillLocked(x,y+rad,w,h-2*rad,c,false);
+  discAA(x+rad,y+rad,rad,c); discAA(x+w-rad-1,y+rad,rad,c); discAA(x+rad,y+h-rad-1,rad,c); discAA(x+w-rad-1,y+h-rad-1,rad,c);
+  flush(x,y,w,h);
+}
+
 struct Btn { int x, y, w, h; };
 inline bool inBtn(const Btn & b, int px, int py) { return px >= b.x && px < b.x + b.w && py >= b.y && py < b.y + b.h; }
 // a rounded-ish button with its label in the middle
