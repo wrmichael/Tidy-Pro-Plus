@@ -44,6 +44,7 @@ bool spkMuted(); void spkSetMuted(bool m);          // speaker on/off (amp + cod
 String kiwiCfg(const char* k, const char* dflt);    // KiwiSDR relay config (p4_touchui.cpp)
 void kiwiCfgSet(const char* k, const String& v);
 void spkKiwiTune(double freqKhz, int mode, int bw);  // direct KiwiSDR retune
+bool spkIsKiwi();                                    // current source is the direct KiwiSDR stream
 void spkPlayUrl(const String& url, const String& title);
 bool spkMicBegin();                                 // ES7210 dual-mic ADC (I2C 0x40, DIN GPIO11)
 int spkMicLevel();

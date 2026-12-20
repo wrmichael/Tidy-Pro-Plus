@@ -163,7 +163,7 @@ struct KiwiSrc : Src {
     Serial.println("[kiwi] closed");
   }
   int16_t pcm[4096]; int pcmN = 0, pcmAt = 0;
-  int adIdx = 0, adPrev = 0; uint32_t lastKeep = 0;
+  int adIdx = 0, adPrev = 0; uint32_t lastKeep = 0; bool dead = false;   // too_busy/password: end at once so the player retries
   static const int16_t STEP[89];
   int adOne(int code) {
     static const int8_t IDX[16] = {-1,-1,-1,-1,2,4,6,8,-1,-1,-1,-1,2,4,6,8};
@@ -244,12 +244,13 @@ struct KiwiSrc : Src {
       if (i >= 0) sendTxt("SET AR OK in=" + String(m.substring(i + 11).toInt()) + " out=44100");
       i = m.indexOf("audio_adpcm_state=");
       if (i >= 0) { String v = m.substring(i + 18); adIdx = v.toInt(); adPrev = v.substring(v.indexOf(',') + 1).toInt(); }
-      if (m.indexOf("too_busy") >= 0 || m.indexOf("password") >= 0) Serial.printf("[kiwi] %s\n", m.c_str());
+      if (m.indexOf("too_busy") >= 0 || m.indexOf("password") >= 0) { Serial.printf("[kiwi] %s\n", m.c_str()); dead = true; }
     }
     return true;
   }
   int read(int16_t* out, int maxFrames) override {
-    if (s_kiwiTunePending) { s_kiwiTunePending = false; sendTxt(tuneCmd()); }
+    if (dead) return 0;
+    if (s_kiwiTunePending) { s_kiwiTunePending = false; sendTxt(tuneCmd()); lastData = millis(); Serial.printf("[kiwi] retune %.1f kHz\n", (double)s_kiwiFreq); }
     if (millis() - lastKeep > 5000) { lastKeep = millis(); sendTxt("SET keepalive"); }
     int n = 0;
     while (n < maxFrames) {
@@ -611,6 +612,11 @@ static void codecRate(int rate) {
   if (s_codec) { p4lcd::I2CGuard g; es8311_sample_frequency_config(s_codec, rate * 256, rate); }
 }
 
+static int s_kiwiRetries = 0;                       // consecutive Kiwi restarts without 10 s of good audio
+static uint32_t s_kiwiGoodSince = 0;
+static bool curIsKiwi() { std::lock_guard<std::mutex> lk(s_mx);
+  return s_at >= 0 && s_at < (int)s_order.size() && s_list[s_order[s_at]].startsWith("kiwi://"); }
+bool spkIsKiwi() { return curIsKiwi(); }
 static void playerTask(void*) {
   const int N = 512;
   int16_t* buf = (int16_t*)heap_caps_malloc(N * 4, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
@@ -649,9 +655,16 @@ static void playerTask(void*) {
           if (s_pendingSeekMs) { if (src->seekMs(s_pendingSeekMs)) s_posMs = s_pendingSeekMs; s_pendingSeekMs = 0; } }
         else {
           Serial.printf("[speaker] can't play %s: %s\n", path.c_str(), err.c_str());
-          std::lock_guard<std::mutex> lk(s_mx);
-          if (++failures < (int)s_order.size() && s_at + 1 < (int)s_order.size()) { s_at++; s_cmd = 1; }   // try the next one
-          else { s_at = -1; }
+          if (path.startsWith("kiwi://") && s_kiwiRetries < 5) {   // slot may not be free yet after a switch: retry, don't give up
+            s_kiwiRetries++;
+            Serial.printf("[kiwi] retry %d/5 in 1.5 s\n", s_kiwiRetries);
+            for (int i = 0; i < 30 && !s_cmd; i++) vTaskDelay(pdMS_TO_TICKS(50));
+            if (!s_cmd) s_cmd = 1;
+          } else {
+            std::lock_guard<std::mutex> lk(s_mx);
+            if (++failures < (int)s_order.size() && s_at + 1 < (int)s_order.size()) { s_at++; s_cmd = 1; }   // try the next one
+            else { s_at = -1; }
+          }
         }
       } else { std::lock_guard<std::mutex> lk(s_mx); s_at = -1; }
       s_changed++;
@@ -668,9 +681,19 @@ static void playerTask(void*) {
     if (!ampOn && !s_muted) { digitalWrite(PIN_AMP, HIGH); ampOn = true; delay(20); }
     if (ampOn && s_muted) { digitalWrite(PIN_AMP, LOW); ampOn = false; }
     int n = src->read(buf, N);
+    if (n > 0 && curIsKiwi()) { if (!s_kiwiGoodSince) s_kiwiGoodSince = millis();
+      if (millis() - s_kiwiGoodSince > 10000) s_kiwiRetries = 0; }
     if (n <= 0) {                                    // the end of this song: on to the next, or stop
-      delete src; src = nullptr;
+      bool wasKiwi = curIsKiwi();
+      delete src; src = nullptr; s_kiwiGoodSince = 0;
       if (s_cmd) continue;                           // a stop/switch is queued: let it win
+      if (wasKiwi && s_kiwiRetries < 5) {            // Kiwi dropped (too_busy, retune pause, network): reconnect
+        s_kiwiRetries++;
+        Serial.printf("[kiwi] stream ended, retry %d/5 in 1.5 s\n", s_kiwiRetries);
+        for (int i = 0; i < 30 && !s_cmd; i++) vTaskDelay(pdMS_TO_TICKS(50));
+        if (!s_cmd) { s_cmd = 1; continue; }
+        continue;
+      }
       std::lock_guard<std::mutex> lk(s_mx);
       if (s_at + 1 < (int)s_order.size()) { s_at++; s_cmd = 1; } else { s_at = -1; s_changed++; }
       continue;
@@ -852,6 +875,7 @@ void spkSetMuted(bool m) { s_muted = m; s_pref.putBool("mute", m); codecVolume()
   Serial.printf("[speaker] %s\n", m ? "muted (amp off)" : "on"); }
 void spkPlayUrl(const String& url, const String& title) {
   if (!s_ok) return;
+  s_kiwiRetries = 0; s_kiwiGoodSince = 0;
   spkAbort();
   { std::lock_guard<std::mutex> lk(s_mx); s_list = {url}; s_titleOverride = title; makeOrder(0); }
   s_paused = false; s_cmd = 1; s_changed++;

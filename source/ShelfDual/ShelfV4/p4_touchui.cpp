@@ -400,7 +400,7 @@ static void kiwiPlay() {
 
 // ---- digi decoder screen: FT8/FT4/PSK31/RTTY/CW from Kiwi audio
 static bool digiOpen = false;
-static int digiBand = 3;   // 20m default
+static int digiBand = 1;   // 40m, matches the 7100 kHz Kiwi start freq (synced from kiwiFreq on open)
 static const char* DIGI_BANDS[8] = {"80m","40m","30m","20m","17m","15m","12m","10m"};
 // standard HF watering holes, kHz (dial)
 static const double DIGI_FREQ[DIGI_NMODES][8] = {
@@ -410,13 +410,23 @@ static const double DIGI_FREQ[DIGI_NMODES][8] = {
   {3580, 7040, 10130, 14080, 18100, 21080, 24920, 28100},        // RTTY
   {3550, 7030, 10120, 14030, 18080, 21030, 24910, 28030},        // CW
 };
+static int digiBandOfFreq(double f) {                // DIGI_BANDS index containing f, or -1
+  int k = kiwiBandOf(f); if (k < 0) return -1;
+  for (int i = 0; i < 8; i++) if (!strcmp(DIGI_BANDS[i], KIWI_BANDS[k].name)) return i;
+  return -1;
+}
+static void digiSyncFromKiwi() { int d = digiBandOfFreq(kiwiFreq); if (d >= 0) digiBand = d; }
 static void digiTune(bool play) {
   int m = digiMode();
   kiwiFreq = DIGI_FREQ[m][digiBand];
   kiwiMode = (m == DIGI_CW) ? 3 : 2;                 // CW / USB
   kiwiBw = (m == DIGI_CW) ? 0 : (m == DIGI_FT8 || m == DIGI_FT4) ? 3 : 2;
+  int k = kiwiBandOf(kiwiFreq); if (k >= 0) kiwiBand = k;
   digiSetActive(true);
-  if (play) kiwiPlay(); else kiwiTune();
+  // Already on the Kiwi: retune live. Reconnecting (old way) raced the old
+  // session's slot - the new one got too_busy/no audio and never came back.
+  if (play && spkActive() && spkIsKiwi() && !spkPaused()) { kiwiTune(); Serial.printf("[digi] live retune %.1f kHz\n", kiwiFreq); }
+  else if (play) kiwiPlay(); else kiwiTune();
 }
 static void drawDigi() {
   p4lcd::Batch batch;
@@ -424,6 +434,7 @@ static void drawDigi() {
   p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK);
   p4lcd::text(24, 12, "Digi decoder", F_TITLE, INK, BLACK);
   char b[128];
+  digiSyncFromKiwi();   // label always follows the actual Kiwi freq
   snprintf(b, sizeof b, "%s  %s  %.1f kHz %s", digiModeName(digiMode()), DIGI_BANDS[digiBand], kiwiFreq, KIWI_MODES[kiwiMode]);
   p4lcd::text(330, 18, b, F_BTN, ACCENT, BLACK, 1, 670);
   for (int i = 0; i < DIGI_NMODES; i++) {
@@ -1357,7 +1368,10 @@ static void act(int id) {
     case ID_KCALL: kbField=6; kbBuf=kiwiCfg("call","AC9HP"); kbTitle="KiwiSDR callsign"; kbSym=false; kbOpen=true; drawKeyboard(); return;
     case ID_SAVERPICK: { int sp=saverPick()+1; if (sp>=8) sp=-1;
       Preferences pr; if (pr.begin("shelfui",false)) { pr.putInt("saver",sp); pr.end(); } drawSettings(); return; }
-    case ID_DIGI: digiOpen=true; digiSetActive(true); drawDigi(); return;
+    case ID_DIGI: digiOpen=true; digiSetActive(true); digiSyncFromKiwi();
+      if (!(spkActive() && spkIsKiwi())) { int m = digiMode(); kiwiFreq = DIGI_FREQ[m][digiBand];
+        kiwiMode = (m == DIGI_CW) ? 3 : 2; kiwiBw = (m == DIGI_CW) ? 0 : (m == DIGI_FT8 || m == DIGI_FT4) ? 3 : 2; }
+      drawDigi(); return;
     case ID_DIGIBAND: digiBand=(digiBand+1)%8; digiTune(true); drawDigi(); return;
     case ID_DIGICLEAR: digiClear(); drawDigi(); return;
     case ID_WXNOAA: spkPlayUrl("http://wxradio.dyndns.org:8000/kec74indianapolis", "NOAA KEC74 Indianapolis"); drawWeather(); return;
@@ -1412,7 +1426,7 @@ static void act(int id) {
     case ID_KBAND: { int cur = kiwiBandOf(kiwiFreq); kiwiBand = ((cur >= 0 ? cur : kiwiBand) + 1) % NKBAND;
         kiwiFreq = KIWI_BANDS[kiwiBand].freq; kiwiMode = KIWI_BANDS[kiwiBand].mode; kiwiBw = KIWI_BANDS[kiwiBand].bw;
         Serial.printf("[kiwi] band %s %.1f kHz %s\n", KIWI_BANDS[kiwiBand].name, kiwiFreq, KIWI_MODES[kiwiMode]);
-        kiwiTune(); drawKiwi(); return; }
+        digiSyncFromKiwi(); kiwiTune(); drawKiwi(); return; }
     case ID_KSTATION: kiwiStation = (kiwiStation + 1) % NKIWI; kiwiCfgSet("host", KIWI_STATIONS[kiwiStation].host); if (spkActive()) kiwiPlay(); drawKiwi(); return;
     case ID_KPLAY: if (digiOpen) { digiTune(true); drawDigi(); } else { kiwiPlay(); drawKiwi(); } return;
     case ID_ALL: playSongs(0, false); return;
@@ -1462,7 +1476,7 @@ static void act(int id) {
         } }
       if (id >= ID_KF && id < ID_ROW) { static const double d[6] = {-100,-10,-1,1,10,100};
         kiwiFreq += d[id - ID_KF]; if (kiwiFreq < 10) kiwiFreq = 10; if (kiwiFreq > 30000) kiwiFreq = 30000;
-        kiwiTune(); drawKiwi(); return; }
+        digiSyncFromKiwi(); kiwiTune(); drawKiwi(); return; }
       if (id >= ID_BROW && id < ID_APP) { int i = id - ID_BROW;
         if (i == 20 || i == 21) { bookSearchKind = i - 20; kbField = 4 + bookSearchKind; kbBuf = bookQuery;
           kbTitle = bookSearchKind ? "Gutenberg search" : "LibriVox search (title start)";
