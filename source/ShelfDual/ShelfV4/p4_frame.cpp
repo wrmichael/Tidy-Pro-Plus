@@ -4,8 +4,11 @@
 // with "no mem for ... decode buffer" - those (and EXIF-rotated photos) go
 // through vendored TJpgDec R0.03 (ChaN, src/tjpgd) with 1/2..1/8 descaling,
 // streaming from SD straight into the framebuffer.
-// MP4/H.264+AAC is a later phase: esp_h264 SW decoder exists in the core libs,
-// but MP4 demux + AAC decode + A/V sync is its own chunk of work.
+// MP4/MOV is NOT decoded on the board: the P4's hardware H.264 is
+// encode-only, the esp_h264 decoder is software (too slow for phone
+// 1080p), and iPhone video is usually HEVC, which the P4 cannot decode
+// at all. Instead the web page converts MOV/MP4 uploads to MJPEG + WAV
+// sidecar in the browser (see tools/patch_p4_www.py).
 #if defined(SHELF_P4)
 #include "shelf.h"
 #include "p4_frame.h"
@@ -194,7 +197,7 @@ bool frameShowJpegFile(const String& path) {
 bool MjpegPlayer::open(const String& path) { f = store->open(path, "r"); return (bool)f; }
 void MjpegPlayer::close() { if (f) f.close(); }
 // Scan forward to next JPEG SOI, collect to EOI (works for .mjpeg and MJPEG .avi)
-bool MjpegPlayer::nextFrame() {
+bool MjpegPlayer::nextFrame(bool draw) {
   if (!f) return false;
   std::vector<uint8_t> jpg; jpg.reserve(65536);
   int prev = -1; bool inJpg = false;
@@ -211,7 +214,7 @@ bool MjpegPlayer::nextFrame() {
         if (prev == 0xFF && c == 0xD9) {
           // rewind unread tail of this chunk so next frame isn't lost
           f.seek(f.position() - (n - i - 1));
-          return drawJpeg(jpg.data(), jpg.size());
+          return draw ? drawJpeg(jpg.data(), jpg.size()) : true;  // draw=false: drop frame (A/V sync)
         }
         if (jpg.size() > 4 * 1024 * 1024) return false;
       }

@@ -4,6 +4,6 @@
 #include <Arduino.h>
 bool frameShowJpegFile(const String& path);          // decode + draw full screen
 struct MjpegPlayer {
-  File f; bool open(const String& path); bool nextFrame(); void close();
+  File f; bool open(const String& path); bool nextFrame(bool draw = true); void close();
 };
 #endif

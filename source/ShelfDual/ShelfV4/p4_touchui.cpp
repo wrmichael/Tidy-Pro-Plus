@@ -1593,7 +1593,7 @@ static void drawMedia() {
   p4lcd::button(bDown, "Down", F_BTN, FACE, INK, EDGE);
   p4lcd::button(bClose, "Close", F_BTN, FACE, INK, EDGE);
   p4lcd::text(24, 548, mediaKind == 0 ? "Tap a photo to view it; tap again to come back."
-                                      : "Tap to play (MJPEG/AVI + sidecar .mp3 audio; MP4 not decoded yet). Tap to stop.", F_INFO, DIM, BLACK, 1, 980);
+                                      : "Tap to play (MJPEG/AVI + sidecar audio). MOV/MP4 convert on web upload. Tap to stop.", F_INFO, DIM, BLACK, 1, 980);
 }
 static void openMedia(int kind) {
   mediaKind = kind; mediaFiles.clear(); mediaTop = 0; mediaView = false;
@@ -1620,12 +1620,13 @@ static void mediaPlay(int i) {
   if (e.endsWith(".mp4") || e.endsWith(".mov")) { drawMedia();
     std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock());
     p4lcd::fill(24, 500, 816, 44, WARN);
-    p4lcd::text(36, 508, "MP4/MOV (H.264) not decoded yet - use MJPEG/AVI.", F_INFO, BLACK, WARN, 1, 792);
+    p4lcd::text(36, 508, "MOV/MP4 cannot play on the board - re-upload via the web page (Shrink on) to convert.", F_INFO, BLACK, WARN, 1, 792);
     return; }
   if (!mediaVid.open(p) || !mediaVid.nextFrame()) { mediaVid.close(); drawMedia(); return; }
   mediaView = true; mediaNextAt = millis() + 100;
-  String side = p.substring(0, p.lastIndexOf('.')) + ".mp3";
-  if (store->exists(side)) spkPlayList({side}, 0, false);
+  String base = p.substring(0, p.lastIndexOf('.'));
+  for (const char* ext : {".mp3", ".wav", ".opus"})   // .wav = web-converted MOV/MP4 audio
+    if (store->exists(base + ext)) { spkPlayList({base + ext}, 0, false); break; }
 }
 
 
@@ -2449,8 +2450,19 @@ bool p4UiTick() {
     wxOpen = true; drawWeather();   // bring the alert on screen
   }
   if (mediaView && mediaKind == 1 && (int32_t)(millis() - mediaNextAt) >= 0) {
-    if (mediaVid.nextFrame()) mediaNextAt = millis() + 100;
-    else { mediaView = false; mediaVid.close(); drawMedia(); }
+    // 10 fps schedule from the previous due time (not from now), dropping
+    // frames when decode/SD falls behind so audio stays in sync.
+    int skips = 0;
+    while (mediaView && (int32_t)(millis() - mediaNextAt) > 300 && skips < 30) {
+      if (!mediaVid.nextFrame(false)) { mediaView = false; mediaVid.close(); drawMedia(); break; }
+      mediaNextAt += 100; skips++;
+    }
+    if (mediaView) {
+      if (mediaVid.nextFrame()) {
+        mediaNextAt += 100;
+        if ((int32_t)(millis() - mediaNextAt) > 1000) mediaNextAt = millis() + 100;
+      } else { mediaView = false; mediaVid.close(); drawMedia(); }
+    }
   }
   if (frameOpen && (int32_t)(millis() - frameNextAt) >= 0) {
     if (frameIsVideo) { if (frameVid.nextFrame()) frameNextAt = millis() + 100; else frameNext(); }

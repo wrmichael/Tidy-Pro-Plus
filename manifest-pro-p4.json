@@ -1,10 +1,10 @@
 {
   "name": "TidyOS Pro for Waveshare ESP32-P4-WIFI6-Touch-LCD-7B",
-  "version": "3.6.45",
+  "version": "3.6.46",
   "tidyos": {
-    "version": "3.6.45",
+    "version": "3.6.46",
     "app": "firmware/tidyos-pro-p4-full.bin",
     "size": 3863680,
-    "sha256": "af58d5aca83248c8b59bda3e64adf8ad7c07cb2eb45e8e00ccff3b26bb797cbf"
+    "sha256": "e8ef82927801d41c1831aa4f68656e24a1130a869c366cc0037babab48a98c7d"
   }
 }
