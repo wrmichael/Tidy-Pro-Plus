@@ -163,6 +163,15 @@ bool handleBtApi(AsyncWebServerRequest* r, const String& url, WebRequestMethod m
 bool isOtaUpload(const String& url);
 void otaBody(AsyncWebServerRequest* r, uint8_t* data, size_t len, size_t index, size_t total);
 bool handleOtaApi(AsyncWebServerRequest* r, const String& url, WebRequestMethod m);
+// ota.cpp: on-device update (Settings > System on the P4 touch screen): the board itself
+// fetches the OTA JSON + .gz pieces from SHELF_OTA_BASE, gunzips and installs them.
+void otaDeviceCheck();                 // start a check on its own task (no-op if busy)
+void otaDeviceInstall();               // check (if needed) + download + install + restart
+bool otaDeviceBusy();
+bool otaDeviceAvailable();             // a newer version was found by the last check
+int otaDevicePercent();                // -1 idle, else 0..100 across both pieces
+String otaDeviceStatus();              // one line for the screen
+String otaDeviceLatest();              // newest version seen, "" until checked
 // speedtest.cpp: the settings page's speed test (Wi-Fi in and out, and the card on its own)
 bool isSpeedUpload(const String& url);
 void speedBody(AsyncWebServerRequest* r, uint8_t* data, size_t len, size_t index, size_t total);

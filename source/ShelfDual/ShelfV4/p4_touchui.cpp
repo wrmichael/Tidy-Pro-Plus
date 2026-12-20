@@ -1153,7 +1153,7 @@ static const char* SET_CATS[6] = {"Network / Wi-Fi", "Display / Theme / Visualiz
                                   "Accounts", "News / Weather alerts", "System"};
 static const char* SET_SUBS[6] = {"Wi-Fi name, password, hotspot", "Theme, screen saver, photo frame, books",
                                   "Speaker on/off and volume", "eQSL login, KiwiSDR callsign",
-                                  "Weather alert alarm, news categories", "Reboot, Reset settings, Master Reset"};
+                                  "Weather alert alarm, news categories", "Firmware update, Reboot, Reset, Master Reset"};
 static uint32_t resetArmAt = 0, rebootArmAt = 0;
 static String kbBuf, kbTitle; static int kbField = 0;   // 0 ssid, 1 pass, 2 eqsl call, 3 eqsl pass, 4/5 books, 6 kiwi call, 7 song search, 8 eqsl QTH nickname
 static bool kbShift = false, kbSym = false;
@@ -1178,6 +1178,7 @@ static const Btn sbEqCall={24,64,476,64}, sbEqPass={524,64,476,64},
 static const Btn sbWxAlert={24,64,976,64}, sbNewsCats={24,144,976,64};
 // System
 static const Btn sbReboot={24,64,310,72}, sbReset={358,64,310,72}, sbMaster={692,64,308,72};
+static const Btn sbUpdCheck={24,160,476,64}, sbUpdInstall={524,160,476,64};
 static void drawSettings() {
   p4lcd::Batch batch;   // compose in shadow, present once (no flicker)
   p4lcd::fill(0,0,p4lcd::W,p4lcd::H,BLACK);
@@ -1254,9 +1255,22 @@ static void drawSettings() {
       p4lcd::button(sbReboot,rArm?"Tap again: REBOOT":"Reboot",F_BTN,rArm?WARN:FACE,rArm?BLACK:INK,EDGE);
       p4lcd::button(sbReset,sArm?"Tap again: RESET":"Reset settings",F_BTN,sArm?WARN:FACE,sArm?BLACK:INK,EDGE);
       p4lcd::button(sbMaster,"Master Reset",F_BTN,WARN,BLACK,EDGE);
-      p4lcd::text(24,176,"Reboot: restart only. Reset settings: erase Wi-Fi, themes, passwords",F_INFO,DIM,BLACK,1,976);
-      p4lcd::text(24,212,"and callsigns, then restart. Both keep every file on the SD card.",F_INFO,DIM,BLACK,1,976);
-      p4lcd::text(24,260,"Master Reset erases settings AND all SD files, behind three warnings.",F_INFO,WARN,BLACK,1,976);
+      bool updBusy = otaDeviceBusy(), updAvail = otaDeviceAvailable();
+      String updLatest = otaDeviceLatest();
+      p4lcd::button(sbUpdCheck,updBusy?"Working...":"Check for update",F_BTN,FACE,INK,EDGE);
+      p4lcd::button(sbUpdInstall,updAvail?(String("Install v")+updLatest).c_str():(updLatest.length()?"Reinstall":"Install update"),
+                    F_BTN,updAvail?ACCENT:FACE,updAvail?BLACK:INK,EDGE);
+      p4lcd::text(24,240,(String("Firmware v")+FW_VERSION+" - "+otaDeviceStatus()).c_str(),F_INFO,updAvail?ACCENT:DIM,BLACK,1,976);
+      int updPct = otaDevicePercent();
+      if (updPct >= 0) {
+        p4lcd::fill(24,280,976,22,EDGE,false);
+        p4lcd::fill(26,282,972*std::min(updPct,100)/100,18,ACCENT);
+        char pb[64]; snprintf(pb,sizeof pb,"%d%% - don't unplug; it restarts by itself when done",updPct);
+        p4lcd::text(24,312,pb,F_INFO,WARN,BLACK,1,976);
+      }
+      p4lcd::text(24,356,"Reboot: restart only. Reset settings: erase Wi-Fi, themes, passwords",F_INFO,DIM,BLACK,1,976);
+      p4lcd::text(24,392,"and callsigns, then restart. Both keep every file on the SD card.",F_INFO,DIM,BLACK,1,976);
+      p4lcd::text(24,440,"Master Reset erases settings AND all SD files, behind three warnings.",F_INFO,WARN,BLACK,1,976);
       break; }
   }
   p4lcd::button(sbBack,"< Back",F_BTN,FACE,INK,EDGE);
@@ -1845,11 +1859,11 @@ static bool fingerOnPage = false, swallow = false;
 //   New singletons: use 28-99. (ID_RADIO/ID_BOOKS keep their values even
 //   though Radio/Books left the front page: Books is still a Settings
 //   control, and renumbering the 100s would churn every ID after them.)
-enum { ID_SETCAT = 20, ID_SETBACK = 26, ID_PHOTOSLIDE = 27, ID_EQQTH = 28, ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_RADIO, ID_MUTE, ID_SAVER, ID_SET, ID_SSID, ID_PASS, ID_SAVE, ID_FORGET, ID_THEME, ID_FRAME, ID_HOT, ID_EQCALL, ID_EQPASS, ID_EQFRAME, ID_EQDL, ID_KIWI, ID_KSTATION, ID_KMODE, ID_KBW, ID_KPLAY, ID_BOOKS, ID_RPREV, ID_RNEXT, ID_RREAD, ID_APPS, ID_WXNOAA, ID_WXRADAR, ID_WXSTOP, ID_WXALERT, ID_NEWSCATS, ID_KCALL, ID_SAVERPICK, ID_RESET, ID_DIGI, ID_DIGIBAND, ID_DIGICLEAR, ID_KBAND, ID_MASTER, ID_MASTERYES, ID_MASTERNO, ID_REBOOT = 149, ID_DIGIMODE = 160, ID_KF = 150, ID_ROW = 200, ID_BROW = 300, ID_APP = 400, ID_MROW = 500, ID_SONGCHIP = 600, ID_AZ = 610 };
+enum { ID_SETCAT = 20, ID_SETBACK = 26, ID_PHOTOSLIDE = 27, ID_EQQTH = 28, ID_UPDCHECK = 29, ID_UPDINSTALL = 30, ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_RADIO, ID_MUTE, ID_SAVER, ID_SET, ID_SSID, ID_PASS, ID_SAVE, ID_FORGET, ID_THEME, ID_FRAME, ID_HOT, ID_EQCALL, ID_EQPASS, ID_EQFRAME, ID_EQDL, ID_KIWI, ID_KSTATION, ID_KMODE, ID_KBW, ID_KPLAY, ID_BOOKS, ID_RPREV, ID_RNEXT, ID_RREAD, ID_APPS, ID_WXNOAA, ID_WXRADAR, ID_WXSTOP, ID_WXALERT, ID_NEWSCATS, ID_KCALL, ID_SAVERPICK, ID_RESET, ID_DIGI, ID_DIGIBAND, ID_DIGICLEAR, ID_KBAND, ID_MASTER, ID_MASTERYES, ID_MASTERNO, ID_REBOOT = 149, ID_DIGIMODE = 160, ID_KF = 150, ID_ROW = 200, ID_BROW = 300, ID_APP = 400, ID_MROW = 500, ID_SONGCHIP = 600, ID_AZ = 610 };
 // ID audit guards: every range must stay disjoint from its neighbours, so a
 // future ID inserted in the 100s (shifting the rest) fails the build instead
 // of silently aliasing another control (Download eQSL vs Master Reset).
-static_assert(M_SHUF < ID_SETCAT && ID_SETCAT + 6 <= ID_SETBACK && ID_PHOTOSLIDE < ID_EQQTH && ID_EQQTH < ID_NEXT, "touch ID ranges overlap");
+static_assert(M_SHUF < ID_SETCAT && ID_SETCAT + 6 <= ID_SETBACK && ID_PHOTOSLIDE < ID_EQQTH && ID_UPDINSTALL < ID_NEXT, "touch ID ranges overlap");
 static_assert(ID_NEXT <= ID_EQDL && ID_EQDL < ID_MASTER && ID_MASTER < ID_REBOOT && ID_REBOOT < ID_KF, "touch ID ranges overlap");
 static_assert(ID_KF + 6 <= ID_DIGIMODE && ID_DIGIMODE + DIGI_NMODES <= ID_ROW, "touch ID ranges overlap");
 static_assert(ID_ROW + ROWS <= ID_BROW && ID_BROW + 23 <= ID_APP && ID_APP + NAPPS <= ID_MROW, "touch ID ranges overlap");
@@ -1997,6 +2011,8 @@ static int hit(int x, int y) {
         if (p4lcd::inBtn(sbReboot,x,y)) return ID_REBOOT;
         if (p4lcd::inBtn(sbReset,x,y)) return ID_RESET;
         if (p4lcd::inBtn(sbMaster,x,y)) return ID_MASTER;
+        if (p4lcd::inBtn(sbUpdCheck,x,y)) return ID_UPDCHECK;
+        if (p4lcd::inBtn(sbUpdInstall,x,y)) return ID_UPDINSTALL;
         break;
     }
     return -1;
@@ -2059,7 +2075,7 @@ static const char* idName(int id) {
     case ID_SET: return "Settings"; case ID_THEME: return "Theme"; case ID_FRAME: return "Photo Frame";
     case ID_SSID: return "Wi-Fi name"; case ID_PASS: return "Wi-Fi pass"; case ID_SAVE: return "Save Wi-Fi"; case ID_FORGET: return "Forget Wi-Fi"; case ID_HOT: return "Hotspot"; case ID_EQCALL: return "eQSL call"; case ID_EQPASS: return "eQSL pass"; case ID_EQQTH: return "eQSL QTH nickname"; case ID_EQFRAME: return "eQSL Frame"; case ID_EQDL: return "Download eQSL"; case ID_BOOKS: return "Books"; case ID_KIWI: return "KiwiSDR"; case ID_KSTATION: return "Kiwi station"; case ID_KMODE: return "Kiwi mode"; case ID_KBW: return "Kiwi BW"; case ID_KPLAY: return "Kiwi play"; case ID_MUTE: return "Speaker on/off";
     case ID_RESET: return "Reset"; case ID_KCALL: return "Kiwi callsign"; case ID_SAVERPICK: return "Saver picker"; case ID_MASTER: return "Master Reset"; case ID_MASTERYES: return "Master confirm"; case ID_MASTERNO: return "Master cancel"; case ID_REBOOT: return "Reboot"; case ID_KBAND: return "Kiwi band"; case ID_DIGI: return "Digi"; case ID_DIGIBAND: return "Digi band"; case ID_DIGICLEAR: return "Digi clear";
-    case ID_SETBACK: return "Settings back"; case ID_WXALERT: return "Wx alert alarm"; case ID_NEWSCATS: return "News categories";
+    case ID_SETBACK: return "Settings back"; case ID_UPDCHECK: return "Check for update"; case ID_UPDINSTALL: return "Install update"; case ID_WXALERT: return "Wx alert alarm"; case ID_NEWSCATS: return "News categories";
     case ID_UP: return "List Up"; case ID_DOWN: return "List Down";
     case ID_ALL: return "Play all"; case ID_SHUFALL: return "Shuffle all"; case ID_CLOSE: return "Close";
     default: return id >= ID_SONGCHIP && id < ID_SONGCHIP + 4 ? "Songs view" : id >= ID_AZ && id < ID_AZ + 9 ? "A-Z jump" : id >= ID_MROW && id <= ID_MROW + 20 ? "Media row" : id >= ID_APP && id < ID_APP + NAPPS ? APPS[id - ID_APP].label : id >= ID_BROW && id <= ID_BROW + 22 ? "Book row" : id >= ID_ROW && id < ID_ROW + ROWS ? "Row" : id >= ID_KF && id < ID_KF + 6 ? "Kiwi freq" : "none";
@@ -2080,6 +2096,10 @@ static void act(int id) {
     case M_VUP: spkSetVol(spkVol() + 5); break;
     case M_SHUF: spkSetShuffle(!spkShuffle()); break;
     case ID_APPS: appsOpen = true; drawLauncher(); return;
+    case ID_UPDCHECK: otaDeviceCheck(); drawSettings(); return;
+    case ID_UPDINSTALL:
+      if (!otaDeviceBusy()) { spkStop(); eqslStopDownload(); otaDeviceInstall(); }
+      drawSettings(); return;
     case ID_MASTER: masterStep = 1; drawMasterReset(); return;
     case ID_MASTERNO: masterStep = 0; drawSettings(); return;
     case ID_MASTERYES: if (masterStep < 3) { masterStep++; drawMasterReset(); } else masterResetNow(); return;
@@ -2436,6 +2456,14 @@ bool p4UiTick() {
     int c = booksSearchCount();
     if (millis() - bookRedrawAt > 1500 && (c != lastCount || booksStatus() != lastStatus)) {
       bookRedrawAt = millis(); lastCount = c; lastStatus = booksStatus(); drawBooks();
+    }
+  }
+  if (setOpen && setPage == 6 && !kbOpen && !masterStep) {
+    static uint32_t updRedrawAt = 0; static String updLastStatus; static int updLastPct = -2;
+    if (millis() - updRedrawAt > 400 &&
+        (otaDeviceBusy() || otaDeviceStatus() != updLastStatus || otaDevicePercent() != updLastPct)) {
+      updRedrawAt = millis(); updLastStatus = otaDeviceStatus(); updLastPct = otaDevicePercent();
+      drawSettings();
     }
   }
   if (wxOpen && radarCount() > 1 && millis() > radarNextAt) {

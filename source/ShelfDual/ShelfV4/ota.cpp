@@ -19,6 +19,15 @@
 #endif
 #include <Update.h>
 #include <LittleFS.h>
+#include <HTTPClient.h>
+#include <WiFiClientSecure.h>
+#if CONFIG_IDF_TARGET_ESP32
+#include <esp32/rom/miniz.h>
+#elif CONFIG_IDF_TARGET_ESP32P4
+#include "miniz.h"
+#else
+#include <esp32s3/rom/miniz.h>
+#endif
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
 
@@ -166,6 +175,216 @@ void otaBody(AsyncWebServerRequest* r, uint8_t* data, size_t len, size_t index, 
     q->ok = true; otaOwner = nullptr; otaPercent = -1;
   }
 }
+
+// ---------------------------------------------------------------- on-device update
+// Settings > System (P4 touch screen): the board fetches ota/<id>.json from
+// SHELF_OTA_BASE itself, then streams each .gz through the ROM inflate into
+// the same places the web /update page sends them: www straight to its
+// partition, the app to the card for the boot menu to install on restart.
+// Runs on its own task (TLS needs the stack); the screen polls the status.
+static volatile bool devBusy = false, devAvail = false;
+static volatile int devPct = -1;
+static char devStatus[128] = "Not checked yet.";
+static char devLatest[24] = "";
+static char devApp[64] = "", devWww[64] = "";
+static uint32_t devAppSize = 0, devWwwSize = 0;
+static bool devChecked = false;
+
+bool otaDeviceBusy() { return devBusy; }
+bool otaDeviceAvailable() { return devAvail; }
+int otaDevicePercent() { return devPct; }
+String otaDeviceStatus() { return String(devStatus); }
+String otaDeviceLatest() { return String(devLatest); }
+static void devSay(const String& s) {
+  strlcpy(devStatus, s.c_str(), sizeof devStatus);
+  Serial.printf("[ota] %s\n", devStatus);
+}
+static bool devNewer(const char* a, const char* b) {   // is a newer than b? ("1.22.23")
+  int x[3] = {0,0,0}, y[3] = {0,0,0};
+  sscanf(a, "%d.%d.%d", &x[0], &x[1], &x[2]);
+  sscanf(b, "%d.%d.%d", &y[0], &y[1], &y[2]);
+  for (int i = 0; i < 3; i++) if (x[i] != y[i]) return x[i] > y[i];
+  return false;
+}
+static bool devHttpBegin(HTTPClient& http, WiFiClientSecure& tls, const String& url) {
+  http.setTimeout(20000);
+  http.setUserAgent("TheShelf/" FW_VERSION " (on-device update)");
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  tls.setInsecure(); tls.setHandshakeTimeout(15);
+  return http.begin(tls, url);
+}
+static bool devCheck() {
+  if (WiFi.status() != WL_CONNECTED) { devSay("Not on Wi-Fi - join a network first (Settings > Network)."); return false; }
+  devSay("Checking for an update...");
+  HTTPClient http; WiFiClientSecure tls;
+  String url = String(SHELF_OTA_BASE) + "ota/" FW_ID ".json";
+  if (!devHttpBegin(http, tls, url)) { devSay("Couldn't start the check."); return false; }
+  int code = http.GET();
+  if (code != 200) { http.end(); devSay("Check failed: the update site answered " + String(code) + "."); return false; }
+  JsonDocument doc;
+  DeserializationError e = deserializeJson(doc, http.getStream());
+  http.end();
+  if (e || !doc["version"].is<const char*>()) { devSay("Check failed: couldn't read the update list."); return false; }
+  strlcpy(devLatest, doc["version"] | "", sizeof devLatest);
+  strlcpy(devApp, doc["app"] | "", sizeof devApp);
+  strlcpy(devWww, doc["www"] | "", sizeof devWww);
+  devAppSize = doc["appSize"] | 0;
+  devWwwSize = doc["wwwSize"] | 0;
+  devChecked = true;
+  devAvail = devNewer(devLatest, FW_VERSION);
+  devSay(devAvail ? String("v") + devLatest + " is ready to install (this board: v" FW_VERSION ")."
+                  : String("Up to date: v" FW_VERSION " is the newest."));
+  return true;
+}
+// Stream one .gz from the update site, gunzip on the fly, hand each piece to
+// sink(). Progress maps onto [lo,hi] of the whole install. Exact output size
+// must match wantSize (from the JSON) or the piece is rejected.
+typedef bool (*DevSink)(void* ctx, const uint8_t* data, size_t len);
+static bool devFetchGz(const char* file, uint32_t wantSize, int lo, int hi,
+                       DevSink sink, void* ctx, const char* what) {
+  HTTPClient http; WiFiClientSecure tls;
+  String url = String(SHELF_OTA_BASE) + "ota/" + file;
+  if (!devHttpBegin(http, tls, url)) { devSay(String("Couldn't start downloading the ") + what + "."); return false; }
+  int code = http.GET();
+  if (code != 200) { http.end(); devSay(String("Download failed: the update site answered ") + code + " for the " + what + "."); return false; }
+  WiFiClient* s = http.getStreamPtr();
+  int total = http.getSize();                       // compressed bytes, may be -1
+  tinfl_decompressor* d = (tinfl_decompressor*)heap_caps_malloc(sizeof(tinfl_decompressor), MALLOC_CAP_8BIT);
+  uint8_t* dict = (uint8_t*)heap_caps_malloc(TINFL_LZ_DICT_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  uint8_t* in = (uint8_t*)malloc(8192);
+  bool ok = d && dict && in;
+  if (!ok) devSay("Out of memory for the update.");
+  size_t inAvail = 0, inPos = 0, dictOfs = 0;
+  uint32_t got = 0, out = 0, lastData = millis();
+  int hdr = 0;                                       // gzip header bytes still to skip
+  bool hdrDone = false, streamDone = false;
+  if (ok) tinfl_init(d);
+  while (ok && !streamDone) {
+    if (inAvail == 0) {
+      int n = s->available();
+      if (n <= 0) {
+        if (!http.connected() && s->available() <= 0) { ok = false; devSay(String("The download dropped partway (") + what + "). Try again."); break; }
+        if (millis() - lastData > 30000) { ok = false; devSay(String("The download stalled (") + what + "). Try again."); break; }
+        delay(5); continue;
+      }
+      n = s->read(in, std::min(n, 8192));
+      if (n <= 0) { delay(5); continue; }
+      inAvail = n; inPos = 0; got += n; lastData = millis();
+      if (!hdrDone) {                                // parse/skip the gzip header once
+        if (got == (uint32_t)n) {                    // first chunk holds the header
+          if (n < 18 || in[0] != 0x1f || in[1] != 0x8b || in[2] != 8) { ok = false; devSay(String("That ") + what + " download wasn't gzip."); break; }
+          uint8_t flg = in[3]; size_t p = 10;
+          if (flg & 4) { if (p + 2 > (size_t)n) { ok = false; break; } p += 2 + (in[p] | (in[p+1] << 8)); }
+          if (flg & 8) { while (p < (size_t)n && in[p]) p++; p++; }
+          if (flg & 16) { while (p < (size_t)n && in[p]) p++; p++; }
+          if (flg & 2) p += 2;
+          if (p >= (size_t)n) { ok = false; devSay("Bad gzip header."); break; }
+          hdr = (int)p;
+        }
+        inPos += hdr; inAvail -= hdr; hdrDone = true;
+        if (inAvail == 0) continue;
+      }
+      devPct = total > 0 ? lo + (int)((hi - lo) * (int64_t)got / total)
+                         : lo + (int)((hi - lo) * (int64_t)out / (wantSize ? wantSize : 1));
+      if (devPct > hi) devPct = hi;
+    }
+    size_t inBytes = inAvail, outBytes = TINFL_LZ_DICT_SIZE - dictOfs;
+    tinfl_status st = tinfl_decompress(d, in + inPos, &inBytes, dict, dict + dictOfs, &outBytes,
+                                       TINFL_FLAG_HAS_MORE_INPUT);
+    inPos += inBytes; inAvail -= inBytes;
+    if (outBytes) {
+      if (!sink(ctx, dict + dictOfs, outBytes)) { ok = false; break; }
+      out += outBytes;
+      if (out > wantSize) { ok = false; devSay(String("The ") + what + " is bigger than the update list says. Stopped."); break; }
+    }
+    dictOfs = (dictOfs + outBytes) & (TINFL_LZ_DICT_SIZE - 1);
+    if (st == TINFL_STATUS_DONE) streamDone = true;
+    else if (st < 0) { ok = false; devSay(String("The ") + what + " download was corrupt. Try again."); }
+    else if (st == TINFL_STATUS_NEEDS_MORE_INPUT && inAvail == 0) { /* loop reads more */ }
+    else if (!inBytes && !outBytes) delay(1);
+  }
+  http.end();
+  free(d); free(dict); free(in);
+  if (ok && out != wantSize) { devSay(String("The ") + what + " download was incomplete (" + out + " of " + wantSize + " bytes). Try again."); ok = false; }
+  return ok;
+}
+static bool devSinkWww(void*, const uint8_t* data, size_t len) {
+  if (Update.write((uint8_t*)data, len) != len) { devSay(String("Writing the web app failed: ") + Update.errorString()); return false; }
+  return true;
+}
+struct DevCardCtx { OtaReq q; size_t index; size_t total; };
+static bool devSinkApp(void* c, const uint8_t* data, size_t len) {
+  DevCardCtx* x = (DevCardCtx*)c;
+#ifdef OTA_VIA_CARD
+  FsGuard g;
+  cardWrite(&x->q, (uint8_t*)data, len, x->index, x->total);
+  x->index += len;
+  if (x->q.err[0]) { devSay(x->q.err); return false; }
+  return true;
+#else
+  (void)x; (void)data; (void)len;
+  devSay("This board updates from the web page (/update).");
+  return false;
+#endif
+}
+static bool devInstall() {
+  if (!devChecked && !devCheck()) return false;
+  if (!devApp[0] || !devAppSize) { devSay("The update list has no firmware for this board."); return false; }
+  if (otaPercent >= 0) { devSay("A web update is already running."); return false; }
+#ifdef OTA_VIA_CARD
+  if (!loaderPart() || !shelfPart()) { devSay("This board needs one USB install first."); return false; }
+  if (devAppSize > shelfPart()->size) { devSay("That firmware is too big for this board."); return false; }
+#endif
+  devPct = 0; otaWhat = 'w'; otaPercent = 0; screenWake();
+  // web app first (straight to flash), then firmware to the card - same
+  // order as the web /update page, so a cut-off still leaves a working board
+  if (devWww[0] && devWwwSize) {
+    const esp_partition_t* p = wwwPart();
+    if (!p || devWwwSize > p->size) { devSay("The web app doesn't fit this board."); otaPercent = -1; devPct = -1; return false; }
+    devSay(String("Downloading the web app (v") + devLatest + ")...");
+    LittleFS.end();                                  // it's about to be rewritten
+    if (!Update.begin(devWwwSize, U_SPIFFS)) { devSay(String("Couldn't start: ") + Update.errorString()); otaPercent = -1; devPct = -1; return false; }
+    if (!devFetchGz(devWww, devWwwSize, 0, 40, devSinkWww, nullptr, "web app")) {
+      Update.abort(); otaPercent = -1; devPct = -1; return false;
+    }
+    if (!Update.end(true)) { devSay(String("The new web app didn't check out: ") + Update.errorString()); otaPercent = -1; devPct = -1; return false; }
+  }
+  devSay(String("Downloading the firmware (v") + devLatest + ")...");
+  otaWhat = 'a';
+#ifdef OTA_VIA_CARD
+  DevCardCtx ctx; memset(&ctx, 0, sizeof ctx); ctx.total = devAppSize;
+  { FsGuard g; if (!cardBegin(&ctx.q, devAppSize)) { devSay(ctx.q.err[0] ? ctx.q.err : "Couldn't save the update on the card."); otaPercent = -1; devPct = -1; return false; } }
+  bool ok = devFetchGz(devApp, devAppSize, 40, 100, devSinkApp, &ctx, "firmware");
+  if (!ok || !ctx.q.ok) {
+    if (ok) devSay("The firmware didn't save properly. Try again.");
+    FsGuard g; if (cardFile) cardFile.close(); store->remove(CARD_UPDATE); toCard = false;
+    otaPercent = -1; devPct = -1; return false;
+  }
+#else
+  devSay("This board updates from the web page (/update).");
+  otaPercent = -1; devPct = -1; return false;
+#endif
+  devPct = 100; otaPercent = -1;
+  devSay(String("Installed v") + devLatest + " - restarting. The boot menu finishes the job.");
+  delay(1500);
+  ESP.restart();
+  return true;
+}
+static void devTask(void* arg) {
+  bool install = arg != nullptr;
+  if (install) devInstall(); else devCheck();
+  devBusy = false;
+  vTaskDelete(nullptr);
+}
+static void devStart(bool install) {
+  if (devBusy) return;
+  devBusy = true;
+  if (xTaskCreatePinnedToCore(devTask, "ota-dev", 16384, install ? (void*)1 : nullptr, 2, nullptr, 0) != pdPASS) {
+    devBusy = false; devSay("Couldn't start the update task.");
+  }
+}
+void otaDeviceCheck() { devStart(false); }
+void otaDeviceInstall() { devStart(true); }
 
 static const char UPDATE_PAGE[] PROGMEM = R"HTML(<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
