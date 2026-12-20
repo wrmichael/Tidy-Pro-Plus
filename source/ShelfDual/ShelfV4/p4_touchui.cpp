@@ -429,6 +429,19 @@ static void digiTune(bool play) {
   else if (play) kiwiPlay(); else kiwiTune();
 }
 static void drawDigi() {
+  // Skip the 600 ms repaint when nothing visible changed: a full-screen
+  // present that often tears against the DPI scanout (ghost/double text).
+  // presentGen tells us another screen drew since (force repaint then).
+  static uint32_t lastHash = 0, lastGen = 0xFFFFFFFF;
+  {
+    uint8_t sp[64]; digiSpectrum(sp);
+    String key = digiStatus() + "|" + digiText();
+    uint32_t h = 2166136261u ^ (uint32_t)(digiMode() * 131 + digiBand * 17 + (int)kiwiFreq);
+    for (size_t i = 0; i < key.length(); i++) h = (h ^ (uint8_t)key[i]) * 16777619u;
+    for (int i = 0; i < 64; i++) h = (h ^ (sp[i] >> 5)) * 16777619u;
+    if (h == lastHash && p4lcd::presentGen == lastGen) return;
+    lastHash = h;
+  }
   p4lcd::Batch batch;
   p4lcd::mirrorOn = false;
   p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK);
@@ -470,6 +483,7 @@ static void drawDigi() {
   p4lcd::button({24, 516, 200, 56}, "Clear", F_BTN, FACE, INK, EDGE);
   p4lcd::button({240, 516, 260, 56}, spkActive() ? "Retune Kiwi" : "Start Kiwi", F_BTN, ACCENT, BLACK, EDGE);
   p4lcd::button(bClose, "Close", F_BTN, FACE, INK, EDGE);
+  lastGen = p4lcd::presentGen + 1;   // +1: Batch end presents once on scope exit
 }
 
 // ---- screen saver: demoscene effects, cycling, music-reactive. Touch exits.
@@ -1168,7 +1182,7 @@ static void drawNewsCats() {
 // ---- touches
 static int pressedId = -1;                                       // what the finger went down on
 static bool fingerOnPage = false, swallow = false;
-enum { ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_RADIO, ID_MUTE, ID_SAVER, ID_SET, ID_SSID, ID_PASS, ID_SAVE, ID_FORGET, ID_THEME, ID_FRAME, ID_HOT, ID_EQCALL, ID_EQPASS, ID_EQFRAME, ID_EQDL, ID_KIWI, ID_KSTATION, ID_KMODE, ID_KBW, ID_KPLAY, ID_BOOKS, ID_RPREV, ID_RNEXT, ID_RREAD, ID_APPS, ID_WXNOAA, ID_WXRADAR, ID_WXSTOP, ID_WXALERT, ID_NEWSCATS, ID_KCALL, ID_SAVERPICK, ID_RESET, ID_DIGI, ID_DIGIBAND, ID_DIGICLEAR, ID_KBAND, ID_MASTER, ID_MASTERYES, ID_MASTERNO, ID_REBOOT = 149, ID_DIGIMODE = 140, ID_KF = 150, ID_ROW = 200, ID_BROW = 300, ID_APP = 400, ID_MROW = 500 };
+enum { ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_RADIO, ID_MUTE, ID_SAVER, ID_SET, ID_SSID, ID_PASS, ID_SAVE, ID_FORGET, ID_THEME, ID_FRAME, ID_HOT, ID_EQCALL, ID_EQPASS, ID_EQFRAME, ID_EQDL, ID_KIWI, ID_KSTATION, ID_KMODE, ID_KBW, ID_KPLAY, ID_BOOKS, ID_RPREV, ID_RNEXT, ID_RREAD, ID_APPS, ID_WXNOAA, ID_WXRADAR, ID_WXSTOP, ID_WXALERT, ID_NEWSCATS, ID_KCALL, ID_SAVERPICK, ID_RESET, ID_DIGI, ID_DIGIBAND, ID_DIGICLEAR, ID_KBAND, ID_MASTER, ID_MASTERYES, ID_MASTERNO, ID_REBOOT = 149, ID_DIGIMODE = 160, ID_KF = 150, ID_ROW = 200, ID_BROW = 300, ID_APP = 400, ID_MROW = 500 };
 static int hit(int x, int y) {
   if (masterStep) {
     if (p4lcd::inBtn(mbCancel, x, y)) return ID_MASTERNO;
@@ -1322,7 +1336,7 @@ static void drawId(int id, bool pressed) {
   else if (id == ID_SET) drawSide(bSet, pressed);
   else if (id == ID_BOOKS) drawSide(bBooksMain, pressed);
   else if (id == ID_MUTE) drawViz();
-  else if (setOpen || kbOpen || booksOpen || readerOpen || kiwiOpen || radioOpen || mediaOpen || appsOpen) { /* overlay screens redraw whole after act */ }
+  else if (setOpen || kbOpen || booksOpen || readerOpen || kiwiOpen || radioOpen || mediaOpen || appsOpen || digiOpen || newsCatsOpen || newsOpen || wxOpen || voiceOpen || saverOpen || masterStep) { /* overlay screens redraw whole after act */ }
   else if (id >= ID_ROW) drawRow(id - ID_ROW, pressed);
   else {
     const Btn& b = id == ID_UP ? bUp : id == ID_DOWN ? bDown : id == ID_ALL ? bAll : id == ID_SHUFALL ? bShufAll : bClose;
@@ -1331,6 +1345,7 @@ static void drawId(int id, bool pressed) {
   }
 }
 static const char* idName(int id) {
+  if (id >= ID_DIGIMODE && id < ID_DIGIMODE + DIGI_NMODES) return digiModeName(id - ID_DIGIMODE);
   switch (id) {
     case M_SONGS: return "Songs"; case M_PREV: return "Prev"; case M_PLAY: return "Play/Pause";
     case M_NEXT: return "Next"; case M_STOP: return "Stop"; case M_VDN: return "Vol-";

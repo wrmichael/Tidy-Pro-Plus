@@ -171,20 +171,26 @@ struct CwDec {
     for (auto& e : T) if (!strcmp(e.code, sym)) return e.ch;
     return 0;
   }
+  float snr() { return envPeak / (envFloor + 1.0f); }
   void flushChar() {
     if (!symN) return;
     char c = lookup();
-    emitCh(c ? c : '*');
+    if (c && snr() > 2.6f) emitCh(c);   // unknown/weak symbols are garbage: drop, don't print '*'
     symN = 0; wordGapDone = false;
   }
   void step(float x) {
     float i, q;
-    float env = mx.step(x, 0.02f, i, q);              // ~40 Hz envelope BW
+    float env = mx.step(x, 0.012f, i, q);             // ~25 Hz envelope BW (less noise chatter)
     sampleN++;
     envPeak = std::max(env, envPeak * 0.99995f);
-    envFloor = std::min(env, envFloor * 1.00005f + 0.001f);
-    float thr = envFloor + (envPeak - envFloor) * 0.45f;
-    bool k = env > thr && envPeak > 60;
+    // floor: fall fast toward quiet, rise very slowly (old code chased to ~0,
+    // so the threshold sat in the noise and clicks keyed the decoder)
+    if (env < envFloor) envFloor += (env - envFloor) * 0.002f;
+    else envFloor += (env - envFloor) * 0.00002f;
+    float thrHi = envFloor + (envPeak - envFloor) * 0.55f;
+    float thrLo = envFloor + (envPeak - envFloor) * 0.35f;
+    bool k = key ? (env > thrLo) : (env > thrHi);     // hysteresis
+    if (envPeak < 80 || snr() < 2.6f) k = false;      // no credible signal: stay unkeyed
     uint32_t nowMs = sampleN * 1000 / SR;
     if (k && !key) {                                   // key down
       key = true; keyAt = nowMs;
@@ -194,11 +200,14 @@ struct CwDec {
     } else if (!k && key) {                            // key up
       key = false; gapAt = nowMs;
       uint32_t dur = nowMs - keyAt;
-      if (dur < 12) return;                            // click
+      if (dur < 22) return;                            // click / noise spike, not an element
       bool dah = dur > ditMs * 1.9f;
-      if (!dah) ditMs = ditMs * 0.8f + dur * 0.2f;     // track speed on dits
-      else ditMs = ditMs * 0.9f + (dur / 3.0f) * 0.1f;
-      ditMs = std::max(28.0f, std::min(220.0f, ditMs));
+      // Only plausible elements move the speed estimate; a stray short/long
+      // burst must not drag it (that gave the bogus ~43 WPM = the old clamp).
+      float unit = dah ? dur / 3.0f : (float)dur;
+      if (unit > ditMs * 0.55f && unit < ditMs * 1.7f)
+        ditMs = ditMs * 0.85f + unit * 0.15f;
+      ditMs = std::max(34.0f, std::min(240.0f, ditMs));   // 5..35 WPM sanity
       if (symN < 9) sym[symN++] = dah ? '-' : '.';
     } else if (!k && symN && nowMs - gapAt > ditMs * 2.6f) {
       flushChar();
@@ -338,15 +347,38 @@ static uint32_t s_lastPeakAt = 0;
 static void trackPeaks() {
   float mag; int b;
   switch (s_mode) {
-    case DIGI_CW:
+    case DIGI_CW: {
+      // Pitch lock: fine-track a nearby peak with limited slew; jump to a far
+      // peak only if it is much stronger than the locked bin for 3 checks in
+      // a row. (Old code re-aimed at the loudest bin every 700 ms: the pitch
+      // wandered between stations/noise and decode fell apart.)
+      static float lockHz = 600; static int jumpVotes = 0; static float jumpHz = 0;
       b = peakBin(250, 1400, &mag);
-      if (mag > medianMag(250, 1400) * 4) { s_cw.mx.setFreq(binHz(b)); s_peakHz = binHz(b); }
-      break;
+      float med = medianMag(250, 1400);
+      float cand = binHz(b);
+      float d = (s_mag[b-1] - s_mag[b+1]) / (2 * (s_mag[b-1] - 2*s_mag[b] + s_mag[b+1]) + 1e-9f);
+      if (d > -1 && d < 1) cand += d * SR / FFTN;      // parabolic interpolation
+      int lockBin = std::max(2, std::min(FFTN/2 - 2, (int)(lockHz * FFTN / SR)));
+      float lockMag = std::max(s_mag[lockBin-1], std::max(s_mag[lockBin], s_mag[lockBin+1]));
+      if (mag > med * 5) {                             // credible signal present
+        if (fabsf(cand - lockHz) < 70) {               // same signal: slew toward it
+          float step = std::max(-18.0f, std::min(18.0f, cand - lockHz));
+          lockHz += step; jumpVotes = 0;
+        } else if (mag > lockMag * 2.5f) {             // far but much stronger
+          if (fabsf(cand - jumpHz) < 40) jumpVotes++; else { jumpHz = cand; jumpVotes = 1; }
+          if (jumpVotes >= 3) { lockHz = cand; jumpVotes = 0; }
+        } else jumpVotes = 0;
+        s_cw.mx.setFreq(lockHz); s_peakHz = lockHz;
+      }
+      break; }
     case DIGI_PSK31: {
       b = peakBin(300, 2800, &mag);
       float d = (s_mag[b-1] - s_mag[b+1]) / (2 * (s_mag[b-1] - 2*s_mag[b] + s_mag[b+1]) + 1e-9f);
       float f = binHz(b) + d * SR / FFTN;
-      if (mag > medianMag(300, 2800) * 3) { s_psk.mx.setFreq(f); s_psk.carrier = f; s_peakHz = f; }
+      if (mag > medianMag(300, 2800) * 4) {            // slew-limited carrier lock
+        float cur = s_psk.carrier;
+        float nf = (fabsf(f - cur) < 60) ? cur + std::max(-8.0f, std::min(8.0f, f - cur)) : f;
+        s_psk.mx.setFreq(nf); s_psk.carrier = nf; s_peakHz = nf; }
       break; }
     case DIGI_RTTY: {
       // mark/space pair 170 Hz apart, scored over time (only one tone sounds
@@ -358,7 +390,10 @@ static void trackPeaks() {
         pairE[c] = pairE[c] * 0.92f + s_mag[c - d] + s_mag[c + d];
         if (pairE[c] > bestScore) { bestScore = pairE[c]; bestC = c; }
       }
-      if (bestScore > medianMag(300, 3000) * 8) { s_rtty.center = binHz(bestC); s_peakHz = binHz(bestC); }
+      if (bestScore > medianMag(300, 3000) * 8) {      // slew-limited centre lock
+        float f = binHz(bestC), cur = s_rtty.center;
+        s_rtty.center = (fabsf(f - cur) < 120) ? cur + std::max(-15.0f, std::min(15.0f, f - cur)) : f;
+        s_peakHz = s_rtty.center; }
       break; }
     default: {  // FT8/FT4 candidates: local peaks, strongest first
       s_candN = 0;
@@ -419,7 +454,7 @@ String digiStatus() {
     snprintf(b, sizeof b, "%s slot %ds (into %ds)  peak %.0f Hz  cand:%s  [LDPC decode phased]",
              NAMES[s_mode], slot, into, s_peakHz, s_candN ? cand : " none");
   } else if (s_mode == DIGI_CW) {
-    snprintf(b, sizeof b, "CW pitch %.0f Hz  ~%.0f WPM  peak %.0f dB", s_cw.mx.freq, 1200.0f / s_cw.ditMs, s_peakDb);
+    snprintf(b, sizeof b, "CW pitch %.0f Hz  ~%.0f WPM  SNR %.1f  peak %.0f dB", s_cw.mx.freq, 1200.0f / s_cw.ditMs, s_cw.snr(), s_peakDb);
   } else if (s_mode == DIGI_RTTY) {
     snprintf(b, sizeof b, "RTTY centre %.0f Hz  %s  %s", s_rtty.center, s_rtty.figs ? "FIGS" : "LTRS", s_rtty.reverse ? "REV" : "NOR");
   } else {

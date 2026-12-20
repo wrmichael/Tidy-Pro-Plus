@@ -35,6 +35,7 @@ inline uint16_t * fb = nullptr;          // shadow frame buffer: everything draw
 inline uint16_t * realFb = nullptr;      // the panel's own buffer (DPI scans this out)
 inline int batchDepth = 0;               // >0: flush() only records the dirty box
 inline int dirtyX0 = 0, dirtyY0 = 0, dirtyX1 = 0, dirtyY1 = 0;
+inline bool dirtyValid = false;
 inline bool pageAreaDirty = true;        // native page must fully redraw (main/overlay covered it)
 inline uint32_t presentGen = 0;          // bumps on every present (act-repaint check)
 inline uint8_t last[1024];
@@ -100,9 +101,15 @@ inline void presentRect(int x, int y, int w, int h)
   if (x < 0) { w += x; x = 0; } if (y < 0) { h += y; y = 0; }
   if (x + w > W) w = W - x; if (y + h > H) h = H - y;
   if (w <= 0 || h <= 0) return;
+  // Expand to whole 64-byte cache lines (32 px): a partial-line writeback can
+  // resurrect stale pixels beside the rect (ghost text / previous screen
+  // bleeding through). The shadow is the source of truth, so copying the
+  // widened box from it is always correct.
+  int x0 = x & ~31, x1 = (x + w + 31) & ~31; if (x1 > W) x1 = W;
   if (fb != realFb)
-    for (int j = y; j < y + h; ++j) memcpy(realFb + (size_t)j * W + x, fb + (size_t)j * W + x, w * 2);
-  for (int j = y; j < y + h; ++j) esp_cache_msync(realFb + (size_t)j * W + x, w * 2, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+    for (int j = y; j < y + h; ++j) memcpy(realFb + (size_t)j * W + x0, fb + (size_t)j * W + x0, (x1 - x0) * 2);
+  esp_cache_msync(realFb + (size_t)y * W + x0, (size_t)(h - 1) * W * 2 + (x1 - x0) * 2,
+                  ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
   presentGen++;
 }
 inline void flush(int x, int y, int w, int h)              // hand a changed area to the panel
@@ -112,7 +119,7 @@ inline void flush(int x, int y, int w, int h)              // hand a changed are
   if (x + w > W) w = W - x; if (y + h > H) h = H - y;
   if (w <= 0 || h <= 0) return;
   if (batchDepth > 0) {
-    if (dirtyX1 <= dirtyX0 || dirtyY1 <= dirtyY0) { dirtyX0 = x; dirtyY0 = y; dirtyX1 = x + w; dirtyY1 = y + h; }
+    if (!dirtyValid) { dirtyX0 = x; dirtyY0 = y; dirtyX1 = x + w; dirtyY1 = y + h; dirtyValid = true; }
     else {
       if (x < dirtyX0) dirtyX0 = x; if (y < dirtyY0) dirtyY0 = y;
       if (x + w > dirtyX1) dirtyX1 = x + w; if (y + h > dirtyY1) dirtyY1 = y + h;
@@ -123,14 +130,14 @@ inline void flush(int x, int y, int w, int h)              // hand a changed are
 }
 inline void beginBatch()
 {
-  if (batchDepth++ == 0) { dirtyX0 = dirtyY0 = dirtyX1 = dirtyY1 = 0; }
+  if (batchDepth++ == 0) { dirtyX0 = dirtyY0 = dirtyX1 = dirtyY1 = 0; dirtyValid = false; }
 }
 inline void endBatch()
 {
   if (--batchDepth <= 0) {
     batchDepth = 0;
-    if (dirtyX1 > dirtyX0 && dirtyY1 > dirtyY0) presentRect(dirtyX0, dirtyY0, dirtyX1 - dirtyX0, dirtyY1 - dirtyY0);
-    dirtyX0 = dirtyY0 = dirtyX1 = dirtyY1 = 0;
+    if (dirtyValid && dirtyX1 > dirtyX0 && dirtyY1 > dirtyY0) presentRect(dirtyX0, dirtyY0, dirtyX1 - dirtyX0, dirtyY1 - dirtyY0);
+    dirtyX0 = dirtyY0 = dirtyX1 = dirtyY1 = 0; dirtyValid = false;
   }
 }
 // RAII: hold the draw lock for the whole composite draw, present once at the end
@@ -326,7 +333,7 @@ inline int text(int x, int y, const char* t, const uint8_t* font, uint16_t fg, u
     }
     pen += g->adv * sc;
   }
-  flush(x, y, pen < maxW ? pen : maxW, (f->asc + f->desc) * sc);
+  flush(x - 2, y - 2, (pen < maxW ? pen : maxW) + 4, (f->asc + f->desc) * sc + 4);
   return pen;
 }
 // Gold-gradient AA text (RigDeck splash look): alpha mask filled with metallic
@@ -367,7 +374,7 @@ inline int textGold(int x, int y, const char* t, const uint8_t* font, uint16_t b
     }
     pen += g->adv * sc;
   }
-  flush(x, y, pen, (f->asc + f->desc) * sc);
+  flush(x - 2, y - 2, pen + 4, (f->asc + f->desc) * sc + 4);
   return pen;
 }
 
