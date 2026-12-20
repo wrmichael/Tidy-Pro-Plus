@@ -26,8 +26,12 @@ static String safeName(String s) {
   s.trim(); if (s.length() > 80) s = s.substring(0, 80);
   return s.length() ? s : String("book");
 }
-// HTTPS GET (follows up to 3 redirects), body capped. -1 connect, -2 too big.
+// HTTPS GET (follows up to 3 redirects), body capped.
+// -1 connect, -2 too big, -3 timeout/no data. Overall 25 s deadline:
+// gutendex search bodies are huge (summaries) and slow; the old loop could
+// sit in "Searching..." forever on a stalled TLS connection.
 static int httpsGet(String url, String& body, size_t cap) {
+  uint32_t deadline = millis() + 25000;
   for (int hop = 0; hop < 4; hop++) {
     bool https = url.startsWith("https://");
     String rest = url.substring(https ? 8 : 7);
@@ -35,21 +39,42 @@ static int httpsGet(String url, String& body, size_t cap) {
     String host = rest.substring(0, sl), path = rest.substring(sl);
     WiFiClientSecure tls; WiFiClient plain; WiFiClient* c = https ? (WiFiClient*)&tls : &plain;
     if (https) tls.setInsecure();
-    c->setTimeout(30000);
+    c->setTimeout(12000);
     if (!c->connect(host.c_str(), https ? 443 : 80)) return -1;
     c->printf("GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: TheShelf/1.22 (AC9HP)\r\n\r\n", path.c_str(), host.c_str());
     String line = c->readStringUntil('\n');
     int code = line.substring(9, 12).toInt();
-    String loc;
+    String loc; bool chunked = false;
     while (c->connected()) { line = c->readStringUntil('\n'); if (line.length() <= 1) break;
-      if (line.startsWith("Location:") || line.startsWith("location:")) { loc = line.substring(9); loc.trim(); } }
+      String ll = line; ll.toLowerCase();
+      if (ll.startsWith("location:")) { loc = line.substring(9); loc.trim(); }
+      if (ll.indexOf("transfer-encoding:") >= 0 && ll.indexOf("chunked") >= 0) chunked = true; }
     if ((code == 301 || code == 302 || code == 307 || code == 308) && loc.length()) {
       url = loc.startsWith("http") ? loc : (https ? "https://" : "http://") + host + loc; continue;
     }
-    body = ""; uint8_t buf[4096];
+    body = ""; body.reserve(std::min<size_t>(cap, 512 * 1024));
+    uint8_t buf[4096]; uint32_t lastData = millis();
+    if (chunked) {   // de-chunk (some catalog CDNs chunk even for HTTP/1.0)
+      for (;;) {
+        if (millis() > deadline) return -3;
+        String sz = c->readStringUntil('\n'); sz.trim();
+        long chunk = strtol(sz.c_str(), nullptr, 16);
+        if (chunk <= 0) break;
+        long left = chunk;
+        while (left > 0) {
+          if (millis() > deadline) return -3;
+          int n = c->read(buf, std::min<long>(sizeof buf, left));
+          if (n > 0) { if (body.length() + n > cap) return -2; body.concat((char*)buf, n); left -= n; lastData = millis(); }
+          else if (!c->connected() && !c->available()) return -3; else delay(5);
+        }
+        c->readStringUntil('\n');   // trailing CRLF
+      }
+      return code;
+    }
     while (c->connected() || c->available()) {
+      if (millis() > deadline || millis() - lastData > 12000) return -3;
       int n = c->read(buf, sizeof buf);
-      if (n > 0) { if (body.length() + n > cap) return -2; body.concat((char*)buf, n); }
+      if (n > 0) { if (body.length() + n > cap) return -2; body.concat((char*)buf, n); lastData = millis(); }
       else if (!c->connected()) break; else delay(5);
     }
     return code;
@@ -212,10 +237,30 @@ static void searchTask(void*) {
         }
     }
   } else {
-    String u = "https://gutendex.com/books/?search=" + urlEnc(s_searchQ);
-    if (httpsGet(u, body, 1024 * 1024) == 200) {
+    // gutendex returns 32 full records incl. long summaries: body can pass
+    // 1 MB. Cap 4 MB (PSRAM), parse with a filter, retry once, then fall
+    // back to plain HTTP (redirects) with a shorter query.
+    int code = -1;
+    const char* tries[3] = {"https://gutendex.com/books/?languages=en&search=",
+                            "https://gutendex.com/books/?search=",
+                            "http://gutendex.com/books/?search="};
+    for (int a = 0; a < 3 && code != 200; a++) {
+      if (a) { s_status = "Gutenberg: retrying (" + String(a + 1) + "/3)..."; delay(800); }
+      code = httpsGet(String(tries[a]) + urlEnc(s_searchQ), body, 4 * 1024 * 1024);
+      Serial.printf("[books] gutendex try %d code %d body %u\n", a, code, (unsigned)body.length());
+    }
+    if (code != 200) {
+      s_status = String("Gutenberg search failed (") +
+                 (code == -3 ? "timed out" : code == -2 ? "result too big" : code == -1 ? "no connection" : "HTTP " + String(code)) +
+                 ") - tap Search Gutenberg to retry";
+      s_searchBusy = false; vTaskDelete(nullptr); return;
+    }
+    {
+      JsonDocument filter(&psAlloc);
+      filter["results"][0]["id"] = true; filter["results"][0]["title"] = true;
+      filter["results"][0]["authors"][0]["name"] = true; filter["results"][0]["download_count"] = true;
       JsonDocument doc(&psAlloc);
-      if (!deserializeJson(doc, body))
+      if (!deserializeJson(doc, body, DeserializationOption::Filter(filter)))
         for (JsonObject b : doc["results"].as<JsonArray>()) {
           String author;
           for (JsonObject a : b["authors"].as<JsonArray>()) { if (author.length()) author += ", "; author += String(a["name"] | ""); }
@@ -225,7 +270,8 @@ static void searchTask(void*) {
         }
     }
   }
-  s_status = String(s_searchKind ? "Gutenberg" : "LibriVox") + ": " + String(s_hits.size()) + " results for " + s_searchQ;
+  if (s_searchKind && s_hits.empty()) s_status = "Gutenberg: no matches for " + s_searchQ;
+  else s_status = String(s_searchKind ? "Gutenberg" : "LibriVox") + ": " + String(s_hits.size()) + " results for " + s_searchQ;
   Serial.printf("[books] %s\n", s_status.c_str());
   s_searchBusy = false;
   vTaskDelete(nullptr);
@@ -234,7 +280,7 @@ void booksSearchStart(int kind, const String& q) {
   if (s_searchBusy) return;
   s_searchKind = kind; s_searchQ = q; s_searchBusy = true;
   s_status = "Searching...";
-  if (xTaskCreatePinnedToCore(searchTask, "booksearch", 16384, nullptr, 2, nullptr, 0) != pdPASS) s_searchBusy = false;
+  if (xTaskCreatePinnedToCore(searchTask, "booksearch", 24576, nullptr, 2, nullptr, 0) != pdPASS) s_searchBusy = false;
 }
 bool booksDownloadStart(int kind, const String& id) { return startDl(kind, id); }
 
@@ -263,10 +309,14 @@ bool handleBooksApi(AsyncWebServerRequest* r, const String& url, WebRequestMetho
                  jsonEsc(String(b["num_sections"] | "") + " chapters, " + String(b["totaltime"] | "")) + "\"}";
         }
     } else {
-      String u = "https://gutendex.com/books/?search=" + urlEnc(q);
-      if (httpsGet(u, body, 1024 * 1024) != 200) { sendJson(r, 200, "[]"); return true; }
+      String u = "https://gutendex.com/books/?languages=en&search=" + urlEnc(q);
+      int code = httpsGet(u, body, 4 * 1024 * 1024);
+      if (code != 200) { s_status = "Gutenberg search failed (" + String(code) + ") - retry"; sendJson(r, 200, "[]"); return true; }
+      JsonDocument filter(&psAlloc);
+      filter["results"][0]["id"] = true; filter["results"][0]["title"] = true;
+      filter["results"][0]["authors"][0]["name"] = true; filter["results"][0]["download_count"] = true;
       JsonDocument doc(&psAlloc);
-      if (!deserializeJson(doc, body))
+      if (!deserializeJson(doc, body, DeserializationOption::Filter(filter)))
         for (JsonObject b : doc["results"].as<JsonArray>()) {
           String author;
           for (JsonObject a : b["authors"].as<JsonArray>()) { if (author.length()) author += ", "; author += String(a["name"] | ""); }

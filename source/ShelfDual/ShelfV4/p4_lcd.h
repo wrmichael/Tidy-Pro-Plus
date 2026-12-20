@@ -19,6 +19,7 @@
 #include "esp_cache.h"
 #include "esp_rom_sys.h"
 #include "esp_ldo_regulator.h"
+#include "esp_heap_caps.h"
 #include "esp_lcd_mipi_dsi.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_io.h"
@@ -30,7 +31,12 @@ inline constexpr int W = 1024, H = 600;
 inline constexpr int PIN_RST = 33, PIN_BL = 32;
 inline constexpr uint16_t FG = 0xE7DF, BG = 0x0861;      // pale blue-white on near black, like the OLEDs
 inline int SCALE = 7, X0 = (W - 128 * 7) / 2, Y0 = (H - 64 * 7) / 2;   // where the 128x64 picture goes
-inline uint16_t * fb = nullptr;
+inline uint16_t * fb = nullptr;          // shadow frame buffer: everything draws here
+inline uint16_t * realFb = nullptr;      // the panel's own buffer (DPI scans this out)
+inline int batchDepth = 0;               // >0: flush() only records the dirty box
+inline int dirtyX0 = 0, dirtyY0 = 0, dirtyX1 = 0, dirtyY1 = 0;
+inline bool pageAreaDirty = true;        // native page must fully redraw (main/overlay covered it)
+inline uint32_t presentGen = 0;          // bumps on every present (act-repaint check)
 inline uint8_t last[1024];
 inline bool lastValid = false, blAttached = false, mirrorOn = true;
 inline int blPct = 100;
@@ -82,14 +88,58 @@ inline void backlight(int pct)
   if (blAttached) ledcWrite(PIN_BL, (uint32_t)(1023 * (pct < 0 ? 0 : pct > 100 ? 100 : pct) / 100));
 }
 
-inline void flush(int x, int y, int w, int h)              // hand a changed area to the panel's DMA
+// Double-buffered present (3.6.36): drawing goes to a PSRAM shadow, flush()
+// copies only the changed box to the panel buffer in one go. The DPI scans the
+// panel buffer continuously, so drawing straight into it showed every
+// intermediate fill/text step as flicker / double-drawn text. Batch wraps a
+// whole composite screen: intermediate flushes just grow the dirty box, and
+// the finished picture is presented once.
+inline void presentRect(int x, int y, int w, int h)
+{
+  if (!fb || !realFb) return;
+  if (x < 0) { w += x; x = 0; } if (y < 0) { h += y; y = 0; }
+  if (x + w > W) w = W - x; if (y + h > H) h = H - y;
+  if (w <= 0 || h <= 0) return;
+  if (fb != realFb)
+    for (int j = y; j < y + h; ++j) memcpy(realFb + (size_t)j * W + x, fb + (size_t)j * W + x, w * 2);
+  for (int j = y; j < y + h; ++j) esp_cache_msync(realFb + (size_t)j * W + x, w * 2, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+  presentGen++;
+}
+inline void flush(int x, int y, int w, int h)              // hand a changed area to the panel
 {
   if (!fb) return;
   if (x < 0) { w += x; x = 0; } if (y < 0) { h += y; y = 0; }
   if (x + w > W) w = W - x; if (y + h > H) h = H - y;
   if (w <= 0 || h <= 0) return;
-  for (int j = y; j < y + h; ++j) esp_cache_msync(fb + (size_t)j * W + x, w * 2, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+  if (batchDepth > 0) {
+    if (dirtyX1 <= dirtyX0 || dirtyY1 <= dirtyY0) { dirtyX0 = x; dirtyY0 = y; dirtyX1 = x + w; dirtyY1 = y + h; }
+    else {
+      if (x < dirtyX0) dirtyX0 = x; if (y < dirtyY0) dirtyY0 = y;
+      if (x + w > dirtyX1) dirtyX1 = x + w; if (y + h > dirtyY1) dirtyY1 = y + h;
+    }
+    return;
+  }
+  presentRect(x, y, w, h);
 }
+inline void beginBatch()
+{
+  if (batchDepth++ == 0) { dirtyX0 = dirtyY0 = dirtyX1 = dirtyY1 = 0; }
+}
+inline void endBatch()
+{
+  if (--batchDepth <= 0) {
+    batchDepth = 0;
+    if (dirtyX1 > dirtyX0 && dirtyY1 > dirtyY0) presentRect(dirtyX0, dirtyY0, dirtyX1 - dirtyX0, dirtyY1 - dirtyY0);
+    dirtyX0 = dirtyY0 = dirtyX1 = dirtyY1 = 0;
+  }
+}
+// RAII: hold the draw lock for the whole composite draw, present once at the end
+struct Batch {
+  std::unique_lock<std::recursive_mutex> lk;
+  Batch() : lk(drawLock()) { beginBatch(); }
+  ~Batch() { endBatch(); }
+};
+inline void invalidatePage() { lastValid = false; pageAreaDirty = true; }
 // All frame-buffer drawing is serialized on drawLock: the screen-pages task (core 0,
 // mirror()) and the touch UI (loop task, core 1, fill/text/button) used to write the
 // PSRAM frame buffer and esp_cache_msync the same lines concurrently; a touch redraw
@@ -108,9 +158,13 @@ inline void fill(int x, int y, int w, int h, uint16_t c, bool show = true)
   std::lock_guard<std::recursive_mutex> lk(drawLock());
   fillLocked(x, y, w, h, c, show);
 }
-inline void frameAround()                                  // the dark plate around the OLED picture
+inline void frameAround()                                  // border only: never erase the page itself
 {
-  fill(X0 - 6, Y0 - 6, 128 * SCALE + 12, 64 * SCALE + 12, BG);
+  fill(X0 - 6, Y0 - 6, 128 * SCALE + 12, 6, BG, false);
+  fill(X0 - 6, Y0 + 64 * SCALE, 128 * SCALE + 12, 6, BG, false);
+  fill(X0 - 6, Y0, 6, 64 * SCALE, BG, false);
+  fill(X0 + 128 * SCALE, Y0, 6, 64 * SCALE, BG, false);
+  flush(X0 - 6, Y0 - 6, 128 * SCALE + 12, 64 * SCALE + 12);
 }
 
 // where the 128x64 picture goes (and how big); redraws it there next time
@@ -151,9 +205,12 @@ inline bool begin()
   if (esp_err_t e = esp_lcd_panel_init(panel)) return why("panel init", e);
   void * f = nullptr;
   if (esp_lcd_dpi_panel_get_frame_buffer(panel, 1, &f) != ESP_OK || !f) return why("frame buffer", ESP_FAIL);
-  fb = (uint16_t *)f;
-  for (int i = 0; i < W * H; ++i) fb[i] = 0;
-  esp_cache_msync(fb, W * H * 2, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+  realFb = (uint16_t *)f;
+  fb = (uint16_t *)heap_caps_malloc((size_t)W * H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!fb) fb = realFb;                                    // no shadow: draw direct (old behaviour)
+  for (int i = 0; i < W * H; ++i) { fb[i] = 0; realFb[i] = 0; }
+  esp_cache_msync(realFb, W * H * 2, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+  esp_rom_printf("[p4lcd] shadow fb %s\n", fb != realFb ? "on (double-buffered)" : "OFF (direct)");
   frameAround();
   backlight(blPct);
   esp_rom_printf("[p4lcd %lu ms] panel up: fb %p, PSRAM free %u\n", (unsigned long)millis(), fb, (unsigned)ESP.getFreePsram());
@@ -167,8 +224,10 @@ inline void mirror(const uint8_t * buf)
   if (!fb || !buf || !mirrorOn) return;
   if (lastValid && !memcmp(last, buf, 1024)) return;
   const int ow = 128 * SCALE;
+  int firstPage = 8, lastPage = -1;
   for (int page = 0; page < 8; ++page) {
     if (lastValid && !memcmp(last + page * 128, buf + page * 128, 128)) continue;
+    if (page < firstPage) firstPage = page; lastPage = page;
     for (int bit = 0; bit < 8; ++bit) {
       int y = page * 8 + bit;
       uint16_t * row = fb + (size_t)(Y0 + y * SCALE) * W + X0;
@@ -177,10 +236,11 @@ inline void mirror(const uint8_t * buf)
         for (int k = 0; k < SCALE; ++k) row[x * SCALE + k] = c;
       }
       for (int k = 1; k < SCALE; ++k) memcpy(row + (size_t)k * W, row, ow * 2);
-      for (int k = 0; k < SCALE; ++k) esp_cache_msync(row + (size_t)k * W, ow * 2, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
     }
   }
   memcpy(last, buf, 1024); lastValid = true;
+  if (lastPage >= 0)   // present only the changed bands, once
+    flush(X0, Y0 + firstPage * 8 * SCALE, ow, (lastPage - firstPage + 1) * 8 * SCALE);
 }
 
 // ---- text and buttons, drawn with U8g2's fonts (each piece is drawn in a 128x64 scratch picture, then copied)

@@ -18,6 +18,7 @@
 #include <mbedtls/base64.h>
 #include "mp3dec.h"
 #include "opus_ogg.h"
+#include "p4_digi.h"
 extern "C" {
 #include "src/opus/opus.h"
 }
@@ -32,6 +33,8 @@ static int s_vol = 70;
 static bool s_muted = false;
 static String s_titleOverride;
 static Preferences s_pref;
+static volatile uint32_t s_abortGen = 0;   // bumped on every stop/switch: blocked reads bail out
+static void spkAbort() { s_abortGen++; }
 
 // ------------------------------------------------------------ sources: something that gives 16-bit stereo
 struct Src {
@@ -55,6 +58,8 @@ struct LocalReader : SpkReader {
 // ---- internet radio: plain HTTP/HTTPS MP3 stream as a reader (no seek)
 struct HttpReader : SpkReader {
   WiFiClientSecure tls; WiFiClient plain; WiFiClient* c = nullptr;
+  uint32_t gen = s_abortGen;
+  ~HttpReader() override { if (c) c->stop(); }
   bool open(const String& url, String& err) {
     bool https = url.startsWith("https://");
     String rest = url.substring(https ? 8 : 7);
@@ -64,7 +69,7 @@ struct HttpReader : SpkReader {
     String host = colon < 0 ? hostport : hostport.substring(0, colon);
     int port = colon < 0 ? (https ? 443 : 80) : hostport.substring(colon + 1).toInt();
     if (https) { tls.setInsecure(); c = &tls; } else c = &plain;
-    c->setTimeout(8000);
+    c->setTimeout(6000);
     if (!c->connect(host.c_str(), port)) { err = "stream didn't answer"; return false; }
     c->printf("GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: TheShelf/1.22\r\nIcy-MetaData: 0\r\n\r\n", path.c_str(), host.c_str());
     String line = c->readStringUntil('\n');
@@ -75,6 +80,7 @@ struct HttpReader : SpkReader {
   int read(uint8_t* buf, int n) override {   // fill as much as asked: tiny TLS reads starve the decoder (static)
     int got = 0; uint32_t t0 = millis();
     while (got < n && millis() - t0 < 6000) {
+      if (gen != s_abortGen) return got;          // stop/switch: release at once
       int a = c->available();
       if (a > 0) { int r = c->read(buf + got, std::min(n - got, a)); if (r > 0) { got += r; t0 = millis(); continue; } }
       if (!c->connected() && !c->available()) break;
@@ -150,6 +156,12 @@ static volatile bool s_kiwiTunePending = false;
 void spkKiwiTune(double freqKhz, int mode, int bw) { s_kiwiFreq = freqKhz; s_kiwiMode = mode; s_kiwiBw = bw; s_kiwiTunePending = true; }
 struct KiwiSrc : Src {
   WiFiClient c; uint8_t rx[8192]; int rxLen = 0, rxAt = 0;
+  uint32_t gen = s_abortGen; uint32_t lastData = 0;
+  ~KiwiSrc() override {                          // free the Kiwi slot properly
+    if (c.connected()) { uint8_t close[6] = {0x88, 0x80, 0, 0, 0, 0}; c.write(close, 6); }
+    c.stop();
+    Serial.println("[kiwi] closed");
+  }
   int16_t pcm[4096]; int pcmN = 0, pcmAt = 0;
   int adIdx = 0, adPrev = 0; uint32_t lastKeep = 0;
   static const int16_t STEP[89];
@@ -179,17 +191,18 @@ struct KiwiSrc : Src {
     String rest = url.substring(7); int colon = rest.indexOf(':');
     String host = colon < 0 ? rest : rest.substring(0, colon);
     int port = colon < 0 ? 8073 : rest.substring(colon + 1).toInt();
-    c.setTimeout(8000);
+    c.setTimeout(6000); lastData = millis();
     if (!c.connect(host.c_str(), port)) { err = "KiwiSDR didn't answer (" + host + ")"; return false; }
     uint8_t key[16]; for (int i = 0; i < 16; i++) key[i] = esp_random() & 255;
     char kb[40] = {0}; size_t kbLen = 0; mbedtls_base64_encode((uint8_t*)kb, sizeof kb, &kbLen, key, 16); kb[kbLen < sizeof kb ? kbLen : sizeof kb - 1] = 0;  // olen must not be null: mbedtls writes through it (Kiwi crash)
-    c.printf("GET /%lu/SND HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\nUser-Agent: TheShelf/1.22 (personal, AC9HP)\r\n\r\n",
-             (unsigned long)millis(), host.c_str(), port, kb);
+    String call = kiwiCfg("call", "AC9HP");
+    c.printf("GET /%lu/SND HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\nUser-Agent: TheShelf/1.22 (personal, %s)\r\n\r\n",
+             (unsigned long)millis(), host.c_str(), port, kb, call.c_str());
     String line = c.readStringUntil('\n');
     if (line.indexOf("101") < 0) { err = "KiwiSDR refused: " + line; return false; }
     while (c.connected()) { line = c.readStringUntil('\n'); if (line.length() <= 1) break; }
     sendTxt("SET auth t=kiwi p=");
-    sendTxt("SET ident_user=AC9HP");
+    sendTxt("SET ident_user=" + call);
     sendTxt("SET compression=0");
     sendTxt(tuneCmd());
     sendTxt("SET agc=1 hang=0 thresh=-100 slope=6 decay=1000 manGain=50");
@@ -199,10 +212,12 @@ struct KiwiSrc : Src {
   }
   bool fillRx(int need) {
     while (rxLen - rxAt < need) {
+      if (gen != s_abortGen) return false;       // Stop/switch must release the socket
+      if (millis() - lastData > 6000) { Serial.println("[kiwi] no data 6s, closing"); return false; }
       if (rxAt > 0) { memmove(rx, rx + rxAt, rxLen - rxAt); rxLen -= rxAt; rxAt = 0; }
       if (rxLen >= (int)sizeof rx) return false;
       int a = c.available();
-      if (a > 0) { int r = c.read(rx + rxLen, std::min((int)sizeof rx - rxLen, a)); if (r > 0) rxLen += r; }
+      if (a > 0) { int r = c.read(rx + rxLen, std::min((int)sizeof rx - rxLen, a)); if (r > 0) { rxLen += r; lastData = millis(); } }
       else { if (!c.connected()) return false; delay(2); }
     }
     return true;
@@ -587,10 +602,11 @@ static String ext(const String& n) { int d = n.lastIndexOf('.'); String e = d >=
 bool spkCanPlay(const String& n) { String e = ext(n); return e == "mp3" || e == "opus" || e == "wav" || e == "mid" || e == "midi"; }
 static String titleOf(const String& p) { String t = p.substring(p.lastIndexOf('/') + 1); int d = t.lastIndexOf('.'); return d > 0 ? t.substring(0, d) : t; }
 
+static int s_codecCur = 0;
 static void codecRate(int rate) {
-  static int cur = 0;
-  if (rate == cur) return;
-  cur = rate;
+  if (rate == s_codecCur) return;
+  int cur = s_codecCur; (void)cur;
+  s_codecCur = rate;
   s_i2s.configureTX(rate, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
   if (s_codec) { p4lcd::I2CGuard g; es8311_sample_frequency_config(s_codec, rate * 256, rate); }
 }
@@ -607,7 +623,8 @@ static void playerTask(void*) {
     int cmd = s_cmd;
     if (cmd) {
       s_cmd = 0;
-      delete src; src = nullptr;
+      delete src; src = nullptr;                 // Kiwi/HTTP socket closed by dtor
+      codecRate(44100);                          // never leave I2S/codec at Kiwi's 12 kHz
       String path;
       { std::lock_guard<std::mutex> lk(s_mx); if (cmd == 1 && s_at >= 0 && s_at < (int)s_order.size()) path = s_list[s_order[s_at]]; }
       if (cmd == 1 && path.length()) {
@@ -653,11 +670,13 @@ static void playerTask(void*) {
     int n = src->read(buf, N);
     if (n <= 0) {                                    // the end of this song: on to the next, or stop
       delete src; src = nullptr;
+      if (s_cmd) continue;                           // a stop/switch is queued: let it win
       std::lock_guard<std::mutex> lk(s_mx);
       if (s_at + 1 < (int)s_order.size()) { s_at++; s_cmd = 1; } else { s_at = -1; s_changed++; }
       continue;
     }
     vizUpdate(buf, n);
+    if (digiActive()) digiFeed(buf, n, src->rate);
     codecRate(src->rate);                            // (an MP3 can change rate part way)
     s_i2s.write((uint8_t*)buf, n * 4);
     src->frames += n;
@@ -797,6 +816,7 @@ static void makeOrder(int first) {                  // (s_mx held)
 }
 void spkPlayList(const std::vector<String>& paths, int index, bool shuffle) {
   if (!s_ok || paths.empty()) return;
+  spkAbort();
   {
     std::lock_guard<std::mutex> lk(s_mx);
     s_list = paths; s_titleOverride = "";
@@ -826,12 +846,13 @@ void spkPrev() {
   s_at = s_at > 0 ? s_at - 1 : (int)s_order.size() - 1;
   s_paused = false; s_cmd = 1; s_changed++;
 }
-void spkStop() { s_paused = false; s_cmd = 2; s_changed++; }
+void spkStop() { spkAbort(); s_paused = false; s_cmd = 2; s_changed++; }
 bool spkMuted() { return s_muted; }
 void spkSetMuted(bool m) { s_muted = m; s_pref.putBool("mute", m); codecVolume(); s_changed++;
   Serial.printf("[speaker] %s\n", m ? "muted (amp off)" : "on"); }
 void spkPlayUrl(const String& url, const String& title) {
   if (!s_ok) return;
+  spkAbort();
   { std::lock_guard<std::mutex> lk(s_mx); s_list = {url}; s_titleOverride = title; makeOrder(0); }
   s_paused = false; s_cmd = 1; s_changed++;
 }
