@@ -8,15 +8,20 @@
 //  - PSK31: mix at the tracked carrier, symbol integrate-and-dump at
 //    31.25 baud with transition-energy timing recovery, differential BPSK,
 //    Varicode.
-//  - FT8/FT4: slot timing + strongest 8-tone-spaced candidate clusters.
-//    Full LDPC(174,91) message decode is NOT in this build (phased): it
-//    needs a few hundred KB of working set and a long uninterrupted slot
-//    buffer; doing it badly would print garbage callsigns.
+//  - FT8/FT4: real LDPC(174,91) message decode via vendored ft8_lib
+//    (MIT, src/ft8lib). Audio is captured into a spectrogram monitor
+//    starting 0.8 s into each NTP slot (demo timing; tolerates ~2 s of
+//    Kiwi network delay), then a low-priority task finds Costas
+//    candidates, runs belief-propagation LDPC + CRC-14, and prints
+//    WSJT-style message lines. Ping-pong monitors (PSRAM) so capture of
+//    the next slot overlaps decode of the previous one.
 #if defined(SHELF_P4) || defined(DIGI_HOST_TEST)
 #include "p4_digi.h"
 #include <math.h>
 #include <string.h>
 #include <algorithm>
+#include <time.h>
+#include "src/ft8lib/common/monitor.h"   // ft8_lib (MIT) FT8/FT4 LDPC decode
 #ifndef DIGI_HOST_TEST
 #include <esp_heap_caps.h>
 #include <mutex>
@@ -84,7 +89,7 @@ void digiFeed(const int16_t* stereo, int frames, int rate) {
 // ---- FFT (2048, Hann) for peak/spectrum/candidates
 static const int FFTN = 2048;
 static float s_fftRe[FFTN], s_fftIm[FFTN], s_mag[FFTN / 2];
-static uint8_t s_spec[64] = {0};
+static uint8_t s_spec[DIGI_SPEC_COLS] = {0};
 static float s_peakHz = 0, s_peakDb = 0, s_floorDb = 0;
 static void fft2048() {
   for (int i = 1, j = 0; i < FFTN; i++) {
@@ -126,25 +131,45 @@ static float medianMag(float loHz, float hiHz) {
   return n ? tmp[n / 2] : 1;
 }
 static void updateSpectrum() {
-  for (int c = 0; c < 64; c++) {
-    float f0 = 100 + c * 3000.0f / 64, f1 = 100 + (c + 1) * 3000.0f / 64;
-    int lo = (int)(f0 * FFTN / SR), hi = std::max(lo + 1, (int)(f1 * FFTN / SR));
-    float m = 0; for (int i = lo; i < hi && i < FFTN / 2; i++) m = std::max(m, s_mag[i]);
-    float db = 20 * log10f(m / 32768.0f / 512 + 1e-9f);       // rough dBFS
-    int v = (int)((db + 90) * 255 / 70);
+  // 512 cols, 0..3000 Hz, one 5.86 Hz FFT bin per column (an FT8 signal
+  // is ~9 cols wide, vs ~1 in the old 64-col display). RigDeck auto-level:
+  // 25th-percentile bin = noise floor, ~35 dB display span, so the floor
+  // sits at the same dark blue whatever the Kiwi gain is doing.
+  static float db[DIGI_SPEC_COLS];
+  for (int c = 0; c < DIGI_SPEC_COLS; c++) {
+    int bin = 1 + c;                                    // bin c+1 = (c+1)*5.86 Hz
+    if (bin >= FFTN / 2) bin = FFTN / 2 - 1;
+    db[c] = 20 * log10f(s_mag[bin] / 32768.0f / 512 + 1e-9f);
+  }
+  static float sorted[DIGI_SPEC_COLS];
+  memcpy(sorted, db, sizeof db);
+  std::nth_element(sorted, sorted + DIGI_SPEC_COLS / 4, sorted + DIGI_SPEC_COLS);
+  float floorDb = sorted[DIGI_SPEC_COLS / 4];
+  for (int c = 0; c < DIGI_SPEC_COLS; c++) {
+    int v = (int)((db[c] - floorDb + 2.0f) * 255.0f / 35.0f);
     s_spec[c] = (uint8_t)std::max(0, std::min(255, v));
   }
 }
-void digiSpectrum(uint8_t out[64]) { memcpy(out, s_spec, 64); }
-// waterfall history: 64 cols x DIGI_WF_ROWS, newest first
-static uint8_t s_wf[64 * DIGI_WF_ROWS] = {0};
+void digiSpectrum(uint8_t out[DIGI_SPEC_COLS]) { memcpy(out, s_spec, DIGI_SPEC_COLS); }
+// waterfall history: DIGI_SPEC_COLS x DIGI_WF_ROWS, newest first, PSRAM
+static uint8_t* s_wf = nullptr;
 static volatile uint32_t s_wfGen = 0;
 static volatile int s_levelRms = 0;
 int digiLevelRms() { return s_levelRms; }
-uint32_t digiWaterfall(uint8_t out[64 * DIGI_WF_ROWS]) { if (out) memcpy(out, s_wf, sizeof s_wf); return s_wfGen; }
+uint32_t digiWaterfall(uint8_t out[DIGI_SPEC_COLS * DIGI_WF_ROWS]) {
+  if (out) { if (s_wf) memcpy(out, s_wf, DIGI_SPEC_COLS * DIGI_WF_ROWS); else memset(out, 0, DIGI_SPEC_COLS * DIGI_WF_ROWS); }
+  return s_wfGen;
+}
 static void pushWaterfall() {
-  memmove(s_wf + 64, s_wf, 64 * (DIGI_WF_ROWS - 1));
-  memcpy(s_wf, s_spec, 64);
+  if (!s_wf) {
+#ifndef DIGI_HOST_TEST
+    s_wf = (uint8_t*)heap_caps_calloc(DIGI_SPEC_COLS * DIGI_WF_ROWS, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#endif
+    if (!s_wf) s_wf = (uint8_t*)calloc(DIGI_SPEC_COLS * DIGI_WF_ROWS, 1);
+    if (!s_wf) return;
+  }
+  memmove(s_wf + DIGI_SPEC_COLS, s_wf, DIGI_SPEC_COLS * (DIGI_WF_ROWS - 1));
+  memcpy(s_wf, s_spec, DIGI_SPEC_COLS);
   s_wfGen++;
 }
 
@@ -424,6 +449,223 @@ static void trackPeaks() {
   s_floorDb = 20 * log10f(medianMag(200, 3000) / 32768.0f / 512 + 1e-9f);
 }
 
+
+// ---- FT8/FT4 LDPC decode engine (ft8_lib)
+static const int FT_MAX_CAND = 140, FT_LDPC_ITERS = 25, FT_MIN_SCORE = 10;
+// callsign hash table (from ft8_lib demo, MIT): resolves <...> hashed calls
+#define FT_HASH_SIZE 256
+static struct { char callsign[12]; uint32_t hash; } s_ftHash[FT_HASH_SIZE];
+static void ftHashCleanup(uint8_t maxAge) {
+  for (int i = 0; i < FT_HASH_SIZE; i++) {
+    if (!s_ftHash[i].callsign[0]) continue;
+    uint8_t age = (uint8_t)(s_ftHash[i].hash >> 24);
+    if (age > maxAge) { s_ftHash[i].callsign[0] = 0; s_ftHash[i].hash = 0; }
+    else s_ftHash[i].hash = (((uint32_t)age + 1) << 24) | (s_ftHash[i].hash & 0x3FFFFFu);
+  }
+}
+static void ftHashAdd(const char* callsign, uint32_t hash) {
+  int idx = (int)(((hash >> 12) & 0x3FFu) * 23) % FT_HASH_SIZE;
+  while (s_ftHash[idx].callsign[0]) {
+    if ((s_ftHash[idx].hash & 0x3FFFFFu) == hash && !strcmp(s_ftHash[idx].callsign, callsign)) {
+      s_ftHash[idx].hash &= 0x3FFFFFu; return;
+    }
+    idx = (idx + 1) % FT_HASH_SIZE;
+  }
+  strncpy(s_ftHash[idx].callsign, callsign, 11); s_ftHash[idx].callsign[11] = 0;
+  s_ftHash[idx].hash = hash;
+}
+static bool ftHashLookup(ftx_callsign_hash_type_t type, uint32_t hash, char* callsign) {
+  uint8_t shift = (type == FTX_CALLSIGN_HASH_10_BITS) ? 12 : (type == FTX_CALLSIGN_HASH_12_BITS ? 10 : 0);
+  int idx = (int)((((hash >> (12 - shift)) & 0x3FFu) * 23) % FT_HASH_SIZE);
+  while (s_ftHash[idx].callsign[0]) {
+    if (((s_ftHash[idx].hash & 0x3FFFFFu) >> shift) == hash) { strcpy(callsign, s_ftHash[idx].callsign); return true; }
+    idx = (idx + 1) % FT_HASH_SIZE;
+  }
+  callsign[0] = 0; return false;
+}
+static ftx_callsign_hash_interface_t s_ftHashIf = { ftHashLookup, ftHashAdd };
+
+static monitor_t s_ftMon[2][2];            // [0=FT8,1=FT4][ping-pong]
+static bool s_ftMonReady[2] = {false, false};
+static volatile bool s_ftMonBusy[2][2] = {{false,false},{false,false}};
+static int s_ftCur[2] = {0, 0};
+static bool s_ftCapturing = false;
+static int s_ftProto = 0;                  // protocol of current capture
+static double s_ftSlotStart = 0;           // UTC epoch of slot being captured
+static int s_ftBlocksFed = 0, s_ftBlocksWant = 0;
+static float s_ftBlock[1920]; static int s_ftBlockFill = 0;
+static double s_ftLastAudioAt = 0;
+static volatile int s_ftLastDecodes = -1, s_ftLastCands = 0;
+#ifdef DIGI_HOST_TEST
+static double s_ftHostNow = 0;
+void digiHostSetTime(double t) { s_ftHostNow = t; }
+#endif
+static double ftNow() {
+#ifdef DIGI_HOST_TEST
+  return s_ftHostNow;
+#else
+  struct timeval tv; gettimeofday(&tv, nullptr);
+  return tv.tv_sec + tv.tv_usec / 1e6;
+#endif
+}
+static bool ftEnsureMonitors(int proto) {
+  if (s_ftMonReady[proto]) return true;
+  monitor_config_t cfg = {200, 3000, SR, 2, 2, proto ? FTX_PROTOCOL_FT4 : FTX_PROTOCOL_FT8};
+  for (int i = 0; i < 2; i++) {
+    monitor_init(&s_ftMon[proto][i], &cfg);
+    if (!s_ftMon[proto][i].wf.mag || !s_ftMon[proto][i].window || !s_ftMon[proto][i].last_frame) return false;
+  }
+  s_ftMonReady[proto] = true;
+#ifndef DIGI_HOST_TEST
+  Serial.printf("[ft] %s monitors ready (block %d, bins %d, wf %d KB x2 PSRAM)\n", proto ? "FT4" : "FT8",
+                s_ftMon[proto][0].block_size, s_ftMon[proto][0].wf.num_bins,
+                s_ftMon[proto][0].wf.max_blocks * s_ftMon[proto][0].wf.block_stride / 1024);
+#endif
+  return true;
+}
+
+// SNR estimate (WSJT convention, dB in 2500 Hz): mean Costas tone-bin
+// level minus median noise-bin level in the same waterfall rows, less
+// 10*log10(2500/tone-spacing). Calibrated on host syntheses at known SNR.
+static float ftSnrEst(const monitor_t* mon, const ftx_candidate_t* cand, int proto) {
+  const ftx_waterfall_t* wf = &mon->wf;
+  int offset = ((cand->time_offset * wf->time_osr + cand->time_sub) * wf->freq_osr + cand->freq_sub) * wf->num_bins + cand->freq_offset;
+  const WF_ELEM_T* base = wf->mag + offset;
+  int nSync = proto ? FT4_NUM_SYNC : FT8_NUM_SYNC;
+  int lenSync = proto ? FT4_LENGTH_SYNC : FT8_LENGTH_SYNC;
+  int offSync = proto ? FT4_SYNC_OFFSET : FT8_SYNC_OFFSET;
+  int tones = proto ? 4 : 8;
+  double toneDb = 0; int nTone = 0;
+  static float noiseDb[512]; int nNoise = 0;
+  for (int m = 0; m < nSync; m++) for (int k = 0; k < lenSync; k++) {
+    int block = offSync * m + k + (proto ? 1 : 0);
+    int blockAbs = cand->time_offset + block;
+    if (blockAbs < 0 || blockAbs >= wf->num_blocks) continue;
+    const WF_ELEM_T* row = base + block * wf->block_stride;
+    int sm = proto ? kFT4_Costas_pattern[m][k] : kFT8_Costas_pattern[k];
+    toneDb += WF_ELEM_MAG(row[sm]); nTone++;
+    for (int d = -28; d < tones + 28 && nNoise < 512; d += 2) {
+      if (d >= -2 && d < tones + 2) continue;              // skip signal + leakage
+      int bin = cand->freq_offset + d;
+      if (bin < 0 || bin >= wf->num_bins) continue;
+      noiseDb[nNoise++] = WF_ELEM_MAG(row[d]);
+    }
+  }
+  if (!nTone || nNoise < 20) return cand->score * 0.5f - 26.0f;
+  std::nth_element(noiseDb, noiseDb + nNoise / 2, noiseDb + nNoise);
+  float binSnr = (float)(toneDb / nTone) - noiseDb[nNoise / 2];
+  float corr = (proto ? 20.8f : 26.0f) + 4.2f;  // + Hann/median calibration (host synth)
+  return binSnr - corr;
+}
+struct FtJob { int proto, idx; double slotStart; };
+static void ftDecodeSlot(const FtJob& job) {
+  monitor_t* mon = &s_ftMon[job.proto][job.idx];
+  const ftx_waterfall_t* wf = &mon->wf;
+  static ftx_candidate_t cands[FT_MAX_CAND];
+  int nCand = ftx_find_candidates(wf, FT_MAX_CAND, cands, FT_MIN_SCORE);
+  struct Line { float freq; char txt[96]; };
+  static Line lines[50]; int nLines = 0;
+  static ftx_message_t seen[50]; int nSeen = 0;
+  char hhmmss[16] = "------";
+  { time_t tt = (time_t)job.slotStart; struct tm g; gmtime_r(&tt, &g);
+    snprintf(hhmmss, sizeof hhmmss, "%02d%02d%02d", g.tm_hour, g.tm_min, g.tm_sec); }
+  for (int i = 0; i < nCand && nLines < 50; i++) {
+    ftx_message_t msg; ftx_decode_status_t st;
+    if (!ftx_decode_candidate(wf, &cands[i], FT_LDPC_ITERS, &msg, &st)) continue;
+    bool dup = false;
+    for (int k = 0; k < nSeen; k++)
+      if (seen[k].hash == msg.hash && !memcmp(seen[k].payload, msg.payload, sizeof msg.payload)) dup = true;
+    if (dup) continue;
+    if (nSeen < 50) seen[nSeen++] = msg;
+    char text[FTX_MAX_MESSAGE_LENGTH]; ftx_message_offsets_t off;
+    if (ftx_message_decode(&msg, &s_ftHashIf, text, &off) != FTX_MESSAGE_RC_OK)
+      snprintf(text, sizeof text, "(unpacked type not supported)");
+    float freq = (mon->min_bin + cands[i].freq_offset + (float)cands[i].freq_sub / wf->freq_osr) / mon->symbol_period;
+    float dt = (cands[i].time_offset + (float)cands[i].time_sub / wf->time_osr) * mon->symbol_period + 0.3f;
+    float snr = ftSnrEst(mon, &cands[i], job.proto); if (snr > 20) snr = 20; if (snr < -24) snr = -24;
+    lines[nLines].freq = freq;
+    snprintf(lines[nLines].txt, sizeof lines[nLines].txt, "%s %+05.1f %+4.1f %4.0f ~  %s\n",
+             hhmmss, snr, dt, freq, text);
+    nLines++;
+  }
+  std::sort(lines, lines + nLines, [](const Line& a, const Line& b) { return a.freq < b.freq; });
+  if (!nLines) { char b[64]; snprintf(b, sizeof b, "%s  (no %s decodes, %d candidates)\n", hhmmss, job.proto ? "FT4" : "FT8", nCand); emit(b); }
+  for (int i = 0; i < nLines; i++) emit(lines[i].txt);
+  s_ftLastDecodes = nLines; s_ftLastCands = nCand;
+  ftHashCleanup(10);
+#ifndef DIGI_HOST_TEST
+  Serial.printf("[ft] %s slot %s: %d candidates, %d decoded\n", job.proto ? "FT4" : "FT8", hhmmss, nCand, nLines);
+#endif
+  s_ftMonBusy[job.proto][job.idx] = false;
+}
+#ifndef DIGI_HOST_TEST
+static QueueHandle_t s_ftQueue = nullptr;
+static void ftDecodeTask(void*) {
+  FtJob job;
+  for (;;) { if (xQueueReceive(s_ftQueue, &job, portMAX_DELAY) == pdTRUE) ftDecodeSlot(job); }
+}
+#endif
+static void ftQueueDecode(int proto, int idx, double slotStart) {
+  s_ftMonBusy[proto][idx] = true;
+#ifdef DIGI_HOST_TEST
+  FtJob job = {proto, idx, slotStart}; ftDecodeSlot(job);
+#else
+  if (!s_ftQueue) {
+    s_ftQueue = xQueueCreate(2, sizeof(FtJob));
+    xTaskCreatePinnedToCore(ftDecodeTask, "ftdecode", 16384, nullptr, 1, nullptr, 0);
+  }
+  FtJob job = {proto, idx, slotStart};
+  if (xQueueSend(s_ftQueue, &job, 0) != pdTRUE) {
+    s_ftMonBusy[proto][idx] = false;
+    Serial.println("[ft] decode queue full, slot dropped");
+  }
+#endif
+}
+// Feed one normalized block (512 samples @12k) into the slot capture.
+static void ftFeed(const int16_t* buf, int n) {
+  int proto = (s_mode == DIGI_FT4) ? 1 : 0;
+  double slot = proto ? 7.5 : 15.0;
+  double now = ftNow();
+  if (s_ftCapturing && (proto != s_ftProto || now - s_ftLastAudioAt > 1.0)) {
+#ifndef DIGI_HOST_TEST
+    Serial.println("[ft] capture aborted (mode change / audio gap)");
+#endif
+    s_ftCapturing = false;
+  }
+  s_ftLastAudioAt = now;
+  if (!s_ftCapturing) {
+    double phase = fmod(now, slot); if (phase < 0) phase += slot;
+    if (phase < 0.8 || phase > 1.8) return;            // wait for slot+0.8 (demo timing)
+    if (!ftEnsureMonitors(proto)) return;
+    int cur = s_ftCur[proto];
+    if (s_ftMonBusy[proto][cur]) return;               // decode overran: skip this slot
+    monitor_t* mon = &s_ftMon[proto][cur];
+    monitor_reset(mon);
+    memset(mon->last_frame, 0, mon->nfft * sizeof(float));
+    s_ftProto = proto; s_ftSlotStart = now - phase;
+    s_ftBlocksFed = 0; s_ftBlockFill = 0;
+    s_ftBlocksWant = (int)((slot - 0.4) / mon->symbol_period);
+    s_ftCapturing = true;
+#ifndef DIGI_HOST_TEST
+    Serial.printf("[ft] %s capture start phase %.2f want %d blocks\n", proto ? "FT4" : "FT8", phase, s_ftBlocksWant);
+#endif
+  }
+  monitor_t* mon = &s_ftMon[s_ftProto][s_ftCur[s_ftProto]];
+  for (int i = 0; i < n && s_ftCapturing; i++) {
+    s_ftBlock[s_ftBlockFill++] = buf[i] / 32768.0f;
+    if (s_ftBlockFill >= mon->block_size) {
+      monitor_process(mon, s_ftBlock);
+      s_ftBlockFill = 0; s_ftBlocksFed++;
+      if (s_ftBlocksFed >= s_ftBlocksWant) {
+        int doneIdx = s_ftCur[s_ftProto];
+        s_ftCur[s_ftProto] ^= 1;
+        s_ftCapturing = false;
+        ftQueueDecode(s_ftProto, doneIdx, s_ftSlotStart);
+      }
+    }
+  }
+}
+
 static float s_agcGain = 1.0f;
 static void processBlock(const int16_t* raw, int n) {
   // Level check + AGC: Kiwi AGC output level varies a lot by station/mode;
@@ -467,13 +709,14 @@ static void processBlock(const int16_t* raw, int n) {
   static uint32_t now = 0; now += n * 1000 / SR;
 #endif
   if (s_mode == DIGI_RTTY || now - s_lastPeakAt > 700 || s_lastPeakAt == 0) { s_lastPeakAt = now ? now : 1; trackPeaks(); }
+  if (s_mode == DIGI_FT8 || s_mode == DIGI_FT4) ftFeed(buf, n);
   for (int i = 0; i < n; i++) {
     float x = buf[i];
     switch (s_mode) {
       case DIGI_CW: s_cw.step(x); break;
       case DIGI_RTTY: s_rtty.step(x); break;
       case DIGI_PSK31: s_psk.step(x); break;
-      default: break;   // FT8/FT4: spectrum/candidates only in this phase
+      default: break;   // FT8/FT4 handled by ftFeed above
     }
   }
 }
@@ -492,8 +735,11 @@ String digiStatus() {
 #endif
     char cand[64] = "";
     for (int i = 0; i < s_candN; i++) { char c[16]; snprintf(c, sizeof c, " %.0f", s_candHz[i]); strncat(cand, c, sizeof cand - strlen(cand) - 1); }
-    snprintf(b, sizeof b, "%s UTC %s %s slot %.1fs into %.1fs (next in %.1fs) peak %.0f Hz cand:%s [LDPC phased]",
-             NAMES[s_mode], utc, ntpOk ? "NTP ok" : "NTP NOT SYNCED", slot, into, slot - into, s_peakHz, s_candN ? cand : " none");
+    char dec[48];
+    if (s_ftLastDecodes < 0) snprintf(dec, sizeof dec, "LDPC decode armed");
+    else snprintf(dec, sizeof dec, "last slot %d decoded / %d cand", s_ftLastDecodes, s_ftLastCands);
+    snprintf(b, sizeof b, "%s UTC %s %s slot %.1fs into %.1fs (next in %.1fs) %s peak %.0f Hz cand:%s",
+             NAMES[s_mode], utc, ntpOk ? "NTP ok" : "NTP NOT SYNCED", slot, into, slot - into, dec, s_peakHz, s_candN ? cand : " none");
   } else if (s_mode == DIGI_CW) {
     snprintf(b, sizeof b, "CW pitch %.0f Hz  ~%.0f WPM  SNR %.1f  peak %.0f dB", s_cw.mx.freq, 1200.0f / s_cw.ditMs, s_cw.snr(), s_peakDb);
   } else if (s_mode == DIGI_RTTY) {
@@ -533,7 +779,7 @@ void digiBegin() {
 #else
 void digiBegin() { if (!s_ring) s_ring = (int16_t*)malloc(RING * 2); }
 // host test: feed mono directly, process synchronously
-static void feedMono(const int16_t* buf, int n) {
+void digiHostFeedMono(const int16_t* buf, int n) {
   static int16_t blk[512]; static int fill = 0;
   for (int i = 0; i < n; i++) {
     blk[fill++] = buf[i];

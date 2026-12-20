@@ -508,11 +508,9 @@ static void drawDigi() {
   // presentGen tells us another screen drew since (force repaint then).
   static uint32_t lastHash = 0, lastGen = 0xFFFFFFFF;
   {
-    uint8_t sp[64]; digiSpectrum(sp);
     String key = digiStatus() + "|" + digiText();
     uint32_t h = 2166136261u ^ (uint32_t)(digiMode() * 131 + digiBand * 17 + (int)kiwiFreq);
     for (size_t i = 0; i < key.length(); i++) h = (h ^ (uint8_t)key[i]) * 16777619u;
-    for (int i = 0; i < 64; i++) h = (h ^ (sp[i] >> 5)) * 16777619u;
     h ^= digiWaterfall(nullptr) * 2654435761u;   // waterfall scroll forces repaint (gen only, no copy)
     if (h == lastHash && p4lcd::presentGen == lastGen) return;
     lastHash = h;
@@ -531,27 +529,61 @@ static void drawDigi() {
     p4lcd::button(bb, digiModeName(i), F_BTN, on ? ACCENT : FACE, on ? BLACK : INK, EDGE);
   }
   p4lcd::button({836, 58, 164, 52}, (String("Band ") + DIGI_BANDS[digiBand] + " >").c_str(), F_BTN, FACE, INK, EDGE);
-  // spectrum bars (top) + waterfall (below, newest at top, ~100..3100 Hz)
-  uint8_t spec[64]; digiSpectrum(spec);
-  p4lcd::fill(24, 118, 976, 34, PLATE, false);
-  for (int i = 0; i < 64; i++) {
-    int h = 2 + spec[i] * 30 / 255;
-    p4lcd::fill(28 + i * 15, 150 - h, 11, h, i % 8 == 0 ? WARN : ACCENT, false);
-  }
-  static uint8_t wf[64 * DIGI_WF_ROWS]; digiWaterfall(wf);
-  static const uint16_t WFPAL[8] = {0x0000,0x0011,0x045F,0x07E8,0x2FE8,0xFFE0,0xFD20,0xF800};
-  for (int r = 0; r < DIGI_WF_ROWS; r++)
-    for (int i = 0; i < 64; i++) {
-      uint8_t v = wf[r * 64 + i];
-      if (v > 18) p4lcd::fill(28 + i * 15, 154 + r * 2, 14, 2, WFPAL[v >> 5], false);
+  // RigDeck-style waterfall: 512 cols x 96 rows over 0..3000 Hz, 1 px rows,
+  // 256-colour LUT (black-blue-cyan-yellow-white), noise-floor auto-level
+  // in p4_digi. Blitted straight into the shadow fb through the LUT.
+  {
+    // slot progress bar (FT8/FT4): fills across the slot, decode at the end
+    if (digiMode() == DIGI_FT8 || digiMode() == DIGI_FT4) {
+      float slot = digiMode() == DIGI_FT8 ? 15.0f : 7.5f;
+      struct timeval tv; gettimeofday(&tv, nullptr);
+      float into = (float)fmod(tv.tv_sec + tv.tv_usec / 1e6, slot);
+      p4lcd::fill(24, 112, 976, 4, PLATE, false);
+      p4lcd::fill(24, 112, (int)(976 * into / slot), 4, ACCENT, false);
     }
-  p4lcd::flush(24, 118, 976, 118);
-  p4lcd::text(24, 240, digiStatus().c_str(), F_INFO, DIM, BLACK, 1, 976);
+    static uint16_t lut[256]; static bool lutReady = false;
+    if (!lutReady) {
+      static const uint8_t stops[5][3] = {{0,0,0},{10,20,110},{20,150,190},{240,220,60},{255,255,255}};
+      for (int i = 0; i < 256; i++) {
+        float x = i / 255.0f * 3.999f; int k = (int)x; float f = x - k; int rgb[3];
+        for (int c = 0; c < 3; c++) rgb[c] = (int)(stops[k][c] + (stops[k+1][c] - stops[k][c]) * f);
+        lut[i] = p4lcd::rgb(rgb[0], rgb[1], rgb[2]);
+      }
+      lutReady = true;
+    }
+    static uint8_t* wf = nullptr;
+    if (!wf) wf = (uint8_t*)heap_caps_malloc(DIGI_SPEC_COLS * DIGI_WF_ROWS, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (wf && p4lcd::fb) {
+      digiWaterfall(wf);
+      const int WX = 24, WY = 118, WW = 976;
+      for (int r = 0; r < DIGI_WF_ROWS; r++) {
+        uint16_t* row = p4lcd::fb + (size_t)(WY + r) * p4lcd::W + WX;
+        const uint8_t* src = wf + r * DIGI_SPEC_COLS;
+        for (int x = 0; x < WW; x++) row[x] = lut[src[x * DIGI_SPEC_COLS / WW]];
+      }
+      // faint gridlines every 500 Hz
+      for (int hz = 500; hz < 3000; hz += 500) {
+        int gx = WX + hz * WW / 3000;
+        for (int r = 0; r < DIGI_WF_ROWS; r++) {
+          uint16_t& px = p4lcd::fb[(size_t)(WY + r) * p4lcd::W + gx];
+          px = (uint16_t)((px & 0xF7DE) >> 1) + 0x18C3;   // dim + grey-blue tint
+        }
+      }
+      p4lcd::flush(WX, WY, WW, DIGI_WF_ROWS);
+      // frequency axis
+      for (int hz = 0; hz <= 3000; hz += 500) {
+        char lb[8]; snprintf(lb, sizeof lb, "%d", hz);
+        int lx = WX + hz * WW / 3000 - (hz == 0 ? 0 : hz == 3000 ? 34 : 17);
+        p4lcd::text(lx, WY + DIGI_WF_ROWS + 2, lb, u8g2_font_6x10_tf, DIM, BLACK, 1, 60);
+      }
+    }
+  }
+  p4lcd::text(24, 238, digiStatus().c_str(), F_INFO, DIM, BLACK, 1, 976);
   // decoded text, last lines
   String txt = digiText();
   if (digiMode() == DIGI_FT8 || digiMode() == DIGI_FT4)
-    txt = "FT8/FT4: spectrum + slot + candidates above.\nMessage (LDPC) decode is the next phase - not faked here.\n" + txt;
-  if (!txt.length()) txt = spkActive() ? "Listening... (tune a signal; PSK/RTTY/CW print here)" : "Tap a mode/band to start the Kiwi, then watch here.";
+    txt = "FT8/FT4 LDPC decode: messages print at each slot end.\n" + txt;
+  if (!txt.length()) txt = spkActive() ? "Listening... (FT8/FT4 messages, PSK/RTTY/CW text print here)" : "Tap a mode/band to start the Kiwi, then watch here.";
   // wrap to ~88 chars, show last 11 lines
   std::vector<String> lines; String cur;
   for (size_t i = 0; i <= txt.length(); i++) {
@@ -559,12 +591,12 @@ static void drawDigi() {
     if (c == '\n' || cur.length() >= 88) { lines.push_back(cur); cur = ""; if (c != '\n') cur += c; }
     else if (c >= 32) cur += c;
   }
-  int start = lines.size() > 9 ? lines.size() - 9 : 0;
-  int y = 272;
-  for (size_t i = start; i < lines.size(); i++) { p4lcd::text(24, y, lines[i].c_str(), u8g2_font_6x10_tf, INK, BLACK, 1, 976); y += 24; }
+  int start = lines.size() > 11 ? lines.size() - 11 : 0;
+  int y = 268;
+  for (size_t i = start; i < lines.size(); i++) { p4lcd::text(24, y, lines[i].c_str(), u8g2_font_6x10_tf, INK, BLACK, 1, 976); y += 21; }
   p4lcd::button({24, 516, 200, 56}, "Clear", F_BTN, FACE, INK, EDGE);
   p4lcd::button({240, 516, 260, 56}, spkActive() ? "Retune Kiwi" : "Start Kiwi", F_BTN, ACCENT, BLACK, EDGE);
-  p4lcd::button(bClose, "Close", F_BTN, FACE, INK, EDGE);
+  p4lcd::button({836, 516, 164, 56}, "Close", F_BTN, FACE, INK, EDGE);
   lastGen = p4lcd::presentGen + 1;   // +1: Batch end presents once on scope exit
 }
 
@@ -1198,7 +1230,7 @@ static void drawSettings() {
       break; }
     case 4: {                                           // Accounts
       row(sbEqCall,"eQSL call: "+(setEqCall.length()?setEqCall:String("(tap to set)")));
-      row(sbEqPass,"eQSL pass: "+(setEqPass.length()?String("********"):String("(tap to set)")));
+      row(sbEqPass,"eQSL pass: "+(setEqPass.length()?String(setEqPass.length())+" chars (tap to change)":String("(tap to set)")));
       row(sbKiwiCall,"Kiwi callsign: "+kiwiCfg("call","AC9HP"));
       p4lcd::button(sbEqFrame,"eQSL Frame",F_BTN,FACE,INK,EDGE);
       p4lcd::button(sbEqDl,eqslDownloading()?"Stop eQSL dl":"Download eQSL",F_BTN,FACE,INK,EDGE);
@@ -1278,8 +1310,12 @@ static void drawKeyboard() {
   p4lcd::fill(0,0,p4lcd::W,p4lcd::H,BLACK);
   p4lcd::text(24,14,kbTitle.c_str(),F_TITLE,INK,BLACK);
   p4lcd::fill(24,64,976,56,PLATE);
-  String shown = (kbField==1||kbField==3) ? String("********").substring(0,std::min<size_t>(kbBuf.length(),8)) : kbBuf;
+  bool pw = (kbField==1||kbField==3);
+  String shown = kbBuf;
+  if (pw) { shown = ""; for (size_t i = 0; i < kbBuf.length() && i < 40; i++) shown += '*'; }
   p4lcd::text(36,76,(shown+"_").c_str(),F_TITLE,INK,PLATE,1,950);
+  if (pw) { char nb[32]; snprintf(nb, sizeof nb, "%u chars", (unsigned)kbBuf.length());
+            p4lcd::text(880,76,nb,F_INFO,DIM,PLATE,1,120); }
   for (int r=0;r<4;r++) {
     const char* rowStr = kbSym ? KB_SYM[r] : KB_ROWS[r];
     int n=strlen(rowStr);
@@ -1531,7 +1567,7 @@ static void mediaScanDir(const String& dir, int depth) {
     if (e.dir) { if (depth < 2) mediaScanDir(p, depth + 1); }
     else { String e2 = e.name; e2.toLowerCase();
       bool ok = mediaKind == 0 ? (e2.endsWith(".jpg") || e2.endsWith(".jpeg") || e2.endsWith(".png"))
-                               : (e2.endsWith(".mjpeg") || e2.endsWith(".mjpg") || e2.endsWith(".avi") || e2.endsWith(".mp4"));
+                               : (e2.endsWith(".mjpeg") || e2.endsWith(".mjpg") || e2.endsWith(".avi") || e2.endsWith(".mp4") || e2.endsWith(".mov"));
       if (ok) mediaFiles.push_back(p); } }
 }
 static void drawMedia() {
@@ -1571,13 +1607,17 @@ static void mediaPlay(int i) {
   String p = mediaFiles[i], e = p; e.toLowerCase();
   Serial.printf("[media] play %s\n", p.c_str());
   if (mediaKind == 0) {
-    if (frameShowPhotoFile(p)) mediaView = true; else drawMedia();
+    if (frameShowPhotoFile(p)) mediaView = true;
+    else { drawMedia();
+      std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock());
+      p4lcd::fill(24, 500, 816, 44, WARN);
+      p4lcd::text(36, 508, "Could not display that photo (unsupported JPEG). Shrink it in the web page.", F_INFO, BLACK, WARN, 1, 792); }
     return;
   }
-  if (e.endsWith(".mp4")) { drawMedia();
+  if (e.endsWith(".mp4") || e.endsWith(".mov")) { drawMedia();
     std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock());
     p4lcd::fill(24, 500, 816, 44, WARN);
-    p4lcd::text(36, 508, "MP4/H.264 not decoded yet - use MJPEG/AVI.", F_INFO, BLACK, WARN, 1, 792);
+    p4lcd::text(36, 508, "MP4/MOV (H.264) not decoded yet - use MJPEG/AVI.", F_INFO, BLACK, WARN, 1, 792);
     return; }
   if (!mediaVid.open(p) || !mediaVid.nextFrame()) { mediaVid.close(); drawMedia(); return; }
   mediaView = true; mediaNextAt = millis() + 100;
@@ -1840,7 +1880,7 @@ static int hit(int x, int y) {
     return -1;
   }
   if (digiOpen) {
-    if (p4lcd::inBtn(bClose, x, y)) return ID_CLOSE;
+    if (p4lcd::inBtn({836, 516, 164, 56}, x, y)) return ID_CLOSE;
     for (int i = 0; i < DIGI_NMODES; i++) if (p4lcd::inBtn({24 + i * 160, 58, 148, 52}, x, y)) return ID_DIGIMODE + i;
     if (p4lcd::inBtn({836, 58, 164, 52}, x, y)) return ID_DIGIBAND;
     if (p4lcd::inBtn({24, 516, 200, 56}, x, y)) return ID_DIGICLEAR;
@@ -2384,7 +2424,7 @@ bool p4UiTick() {
   static uint32_t lastPoll = 0, lastInfo = 0, lastSaver = 0;
   if (saverOpen && millis() - lastSaver >= 33) { lastSaver = millis(); drawSaver(); }
   voiceTick();
-  if (digiOpen) { static uint32_t digiRedraw=0; if (millis()-digiRedraw>600) { digiRedraw=millis(); drawDigi(); } }
+  if (digiOpen) { static uint32_t digiRedraw=0; if (millis()-digiRedraw>200) { digiRedraw=millis(); drawDigi(); } }
   if (booksOpen && !readerOpen && !kbOpen) {
     static uint32_t bookRedrawAt = 0; static int lastCount = -99; static String lastStatus;
     int c = booksSearchCount();
@@ -2438,11 +2478,13 @@ bool p4UiTick() {
                               drawWait("Searching catalog..."); booksSearchStart(bookSearchKind, bookQuery); drawBooks(); }
                             else { if (kbField==0) setSsid=kbBuf; else if (kbField==1) setPass=kbBuf;
                                    else if (kbField==2) setEqCall=kbBuf; else setEqPass=kbBuf;
+                                   if (kbField==2 || kbField==3) { Preferences e;
+                                     if (e.begin("eqsl",false)) { e.putString("call",setEqCall); e.putString("pass",setEqPass); e.end(); } }
                                    drawSettings(); } }
         else if (k == -6) { kbOpen=false; swallow=true;
                             if (kbField==7) drawList();
                             else if (kbField==4||kbField==5) drawBooks(); else drawSettings(); }
-        else if (k > 0 && kbBuf.length() < 63) kbBuf += (char)k;
+        else if (k > 0 && kbBuf.length() < 63) { kbBuf += (char)k; if (kbShift && k >= 'A' && k <= 'Z') kbShift = false; }  // shift = next letter only
         if (kbOpen) drawKeyboard();
       }
       else if (mediaView) { mediaView=false; mediaVid.close(); if (mediaKind == 1) spkStop(); swallow=true;
@@ -2483,6 +2525,7 @@ bool p4UiTick() {
           else if (id == ID_EQDL) drawWait("Starting eQSL download...");
           else if (id == ID_FRAME || id == ID_EQFRAME || id == ID_PHOTOSLIDE) drawWait("Scanning pictures...");
           else if (id >= ID_APP && (id - ID_APP == 2 || id - ID_APP == 3 || id - ID_APP == 4)) drawWait("Scanning media...");
+          else if (mediaOpen && id >= ID_MROW && id < ID_MROW + 7) drawWait("Loading photo...");
           else if (id == ID_KPLAY || id == ID_DIGIBAND || (id >= ID_DIGIMODE && id < ID_DIGIMODE + DIGI_NMODES)) drawWait("Connecting to KiwiSDR...");
           else if (radioOpen && id >= ID_ROW) drawWait("Connecting to station...");
           act(id);
