@@ -1,4 +1,4 @@
-// The Shelf on the ESP32-P4 7" board: its speaker (ES8311 codec + amplifier) plays MP3, WAV and MIDI
+// The Shelf on the ESP32-P4 7" board: its speaker (ES8311 codec + amplifier) plays MP3, Opus, WAV and MIDI
 // files from the shelves. A player task on core 1 reads and decodes the file as it plays.
 #pragma once
 #if defined(SHELF_P4)
@@ -20,8 +20,9 @@ SpkReader* smbOpenReader(const String& path, String& err);
 bool spkBegin();                                    // after the touch screen (it starts I2C)
 bool spkOk();
 String spkStatus();                                 // "Speaker ready" or why not
-bool spkCanPlay(const String& name);                // .mp3 .wav .mid .midi
+bool spkCanPlay(const String& name);                // .mp3 .opus .wav .mid .midi
 void spkPlayList(const std::vector<String>& paths, int index, bool shuffle);
+void spkPlayListAt(const std::vector<String>& paths, int index, uint32_t startMs);  // resume (audiobooks)
 void spkToggle();                                   // pause / play on
 void spkNext();
 void spkPrev();
@@ -40,5 +41,7 @@ int spkCount();
 uint32_t spkChanged();
 void spkVizLevels(uint8_t out[16]);
 bool spkMuted(); void spkSetMuted(bool m);          // speaker on/off (amp + codec), saved
+String kiwiCfg(const char* k, const char* dflt);    // KiwiSDR relay config (p4_touchui.cpp)
+void kiwiCfgSet(const char* k, const String& v);
 void spkPlayUrl(const String& url, const String& title);   // internet radio MP3 stream                 // audio-reactive bars 0..255, from the PCM being played                              // goes up each time the song or state changes
 #endif

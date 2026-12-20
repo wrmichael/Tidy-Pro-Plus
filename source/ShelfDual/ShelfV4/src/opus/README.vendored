@@ -1,0 +1,4 @@
+libopus 1.5.2 (xiph/opus v1.5.2), decoder-only subset, flattened into one dir,
+encoder/DNN/OSCE sources omitted, each .c wrapped in #if defined(SHELF_P4).
+License: COPYING.libopus (BSD-style). Config: config.h + build flags
+-DHAVE_CONFIG_H -DFIXED_POINT=1 -DOPUS_BUILD -DUSE_ALLOCA -DDISABLE_FLOAT_API.

@@ -3,6 +3,7 @@
 #include "shelf.h"
 #if defined(SHELF_P4)
 #include "p4_speaker.h"
+#include "p4_books.h"
 #endif
 #if CONFIG_IDF_TARGET_ESP32
 #include <esp32/rom/miniz.h>
@@ -515,6 +516,9 @@ $('go').onclick=async()=>{stopped=false;$('go').disabled=true;$('stop').disabled
 // ------------------------------------------------------------ router
 // url: /api/files..., /api/categories, /api/upload, /api/play-info
 bool handleFilesApi(AsyncWebServerRequest* r, const String& url, WebRequestMethod m) {
+#if defined(SHELF_P4)
+  if (handleBooksApi(r, url, m)) return true;
+#endif
   // the version label under "Check for updates" and in About (The Shelf's app.js asks for this)
   if (url == "/api/app/current" && m == HTTP_GET) {
     sendJson(r, 200, "{\"version\":\"" FW_VERSION "\",\"build\":null,\"board\":\"" BOARD_NAME "\"}"); return true;
@@ -558,6 +562,40 @@ bool handleFilesApi(AsyncWebServerRequest* r, const String& url, WebRequestMetho
       "t.onclick=async()=>{const j=await(await fetch('/api/speaker')).json();"
       "await fetch('/api/speaker',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({muted:!j.muted})});load();};"
       "v.onchange=async()=>{await fetch('/api/speaker',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({vol:+v.value})});load();};"
+      "load();</script></body>");
+    return true;
+  }
+#endif
+#if defined(SHELF_P4)
+  if (url == "/api/websdr" && m == HTTP_GET) {
+    sendJson(r, 200, String("{\"relay\":\"") + jsonEsc(kiwiCfg("relay", "")) + "\",\"host\":\"" +
+             jsonEsc(kiwiCfg("host", "")) + "\",\"port\":\"" + jsonEsc(kiwiCfg("port", "8073")) + "\"}");
+    return true;
+  }
+  if (url == "/api/websdr" && m == HTTP_POST) {
+    JsonDocument b(&psAlloc); if (!parseBody(r, b)) { sendErr(r, 400, "Invalid request"); return true; }
+    if (b["relay"].is<const char*>()) kiwiCfgSet("relay", b["relay"].as<String>());
+    if (b["host"].is<const char*>()) kiwiCfgSet("host", b["host"].as<String>());
+    if (b["port"].is<const char*>()) kiwiCfgSet("port", b["port"].as<String>());
+    sendJson(r, 200, "{\"ok\":true}"); return true;
+  }
+  if (url == "/websdr" && m == HTTP_GET) {
+    r->send(200, "text/html; charset=utf-8",
+      "<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'><title>KiwiSDR relay</title>"
+      "<body style='font:17px/1.5 system-ui,sans-serif;background:#241B2F;color:#F0E9E3;max-width:560px;margin:32px auto;padding:0 16px'>"
+      "<h2 style='font-family:Georgia,serif'>KiwiSDR via PC relay</h2>"
+      "<p>Run <b>kiwi-relay.py</b> on a PC on this Wi-Fi. It makes one personal KiwiSDR "
+      "connection (identified as AC9HP) and re-serves audio to The Shelf. WebSDR has no "
+      "sanctioned third-party clients, so it stays browser-only at websdr.org.</p>"
+      "<p>PC relay IP<br><input id=relay size=24 placeholder='192.168.68.10'></p>"
+      "<p>KiwiSDR host (from kiwisdr.com/public)<br><input id=host size=36 placeholder='example.kiwisdr.com'></p>"
+      "<p>KiwiSDR port<br><input id=port size=8 value=8073></p>"
+      "<p><button id=save style='font-size:18px;padding:12px 26px'>Save</button> <span id=st></span></p>"
+      "<p>Then Radio / SWL &rarr; KiwiSDR on the touch screen: freq, mode, bandwidth, Play.</p>"
+      "<script>async function load(){const j=await(await fetch('/api/websdr')).json();"
+      "relay.value=j.relay;host.value=j.host;port.value=j.port;}"
+      "save.onclick=async()=>{await fetch('/api/websdr',{method:'POST',headers:{'Content-Type':'application/json'},"
+      "body:JSON.stringify({relay:relay.value.trim(),host:host.value.trim(),port:port.value.trim()})});st.textContent='Saved.';};"
       "load();</script></body>");
     return true;
   }
@@ -632,7 +670,7 @@ bool handleFilesApi(AsyncWebServerRequest* r, const String& url, WebRequestMetho
     sendErr(r, 501, "Album art comes from your songs' own tags on the board, so there's nothing to clear."); return true;
   }
   if (tail == "fetch-album-art" || tail == "remove-duplicates" || tail == "standardize-names" || tail == "export" || tail == "download-all") {
-    sendErr(r, 501, "That tool isn't available on the Heltec board. Use The Shelf on a computer for it."); return true;
+    sendErr(r, 501, "That tool isn't available on this board. Use The Shelf on a computer for it."); return true;
   }
 
   // per-file actions: :name or :name/<action>

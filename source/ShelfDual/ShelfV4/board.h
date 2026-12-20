@@ -4,7 +4,7 @@
 // Same microSD wiring as Heltec Shelf Lite, so a board wired for that works as-is.
 #pragma once
 
-#define FW_VERSION "1.22.6"
+#define FW_VERSION "1.22.7"
 // SHELF_DUALBOOT: built for a Tidy Pro Plus dual-boot board (boot menu in the factory slot, The Shelf in the
 // "shelf" slot, TidyOS Pro in "tidyos"): github.com/hardwaremack-prog/Tidy-Pro-Plus.
 // Every board's own Wi-Fi has the same fixed address you can bookmark: http://10.1.1.250
@@ -30,7 +30,7 @@
 // SHELF_ESP32: a plain ESP32 dev board (NodeMCU-32S / ESP32-DevKitC, ESP32-D0WD, 4 MB flash):
 // no LoRa radio, no battery, and a screen only if you add one (SSD1306 on GPIO 21/22).
 #if defined(SHELF_P4)
-#define BOARD_NAME  "ESP32-P4 7in"
+#define BOARD_NAME  "Waveshare ESP32-P4 7in"
 #define BOARD_SHORT "P4"
 #define HOST_PREFIX "shelf-p4-"
 #define COMS_LOG_KEEP 300     // 32 MB of PSRAM

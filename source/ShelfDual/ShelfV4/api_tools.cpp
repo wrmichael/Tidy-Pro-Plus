@@ -580,7 +580,7 @@ bool handleToolsApi(AsyncWebServerRequest* r, const String& url, WebRequestMetho
     return true;
   }
   if (url == "/api/auth/mode" && m == HTTP_GET) { sendJson(r, 200, "{\"secureMode\":false}"); return true; }
-  if (url.startsWith("/api/auth/")) { sendErr(r, 403, "Accounts aren't available on the Heltec board -- anyone on your home Wi-Fi can use it."); return true; }
+  if (url.startsWith("/api/auth/")) { sendErr(r, 403, "Accounts aren't available on this board -- anyone on your home Wi-Fi can use it."); return true; }
   if (url == "/api/power") { if (m == HTTP_GET) sendJson(r, 200, "{\"on\":true}"); else sendErr(r, 403, "The board is always on. Unplug it to turn it off."); return true; }
   if (url == "/api/localhost-only") { if (m == HTTP_GET) sendJson(r, 200, "{\"localhostOnly\":false}"); else sendErr(r, 403, "Not available on the board."); return true; }
   if (url == "/api/open-write-access") { if (m == HTTP_GET) sendJson(r, 200, "{\"openWriteAccess\":true}"); else sendErr(r, 403, "On the board, anyone on your Wi-Fi can already make changes."); return true; }

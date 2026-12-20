@@ -242,7 +242,7 @@ bool handleSmbApi(AsyncWebServerRequest* r, const String& url, WebRequestMethod 
     if (!parseBody(r, doc)) { sendErr(r, 400, "Bad request."); return true; }
     String path = doc["path"] | "";
     if (!path.length() || !spkCanPlay(path)) {
-      sendErr(r, 400, "The speaker plays MP3, WAV and MIDI. Use Play here for other files.");
+      sendErr(r, 400, "The speaker plays MP3, Opus, WAV and MIDI. Use Play here for other files.");
       return true;
     }
     std::vector<String> list = {"smb:" + path};

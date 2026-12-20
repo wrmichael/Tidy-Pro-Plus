@@ -1,5 +1,6 @@
 // The Shelf on the ESP32-P4 7" board: the speaker. See p4_speaker.h.
-// MP3 (libhelix, in the Arduino core), WAV (PCM 8/16/24-bit) and MIDI (the little synthesiser from
+// MP3 (libhelix, in the Arduino core), Opus (vendored libopus 1.5.2 decoder, src/opus),
+// WAV (PCM 8/16/24-bit) and MIDI (the little synthesiser from
 // TidyOS Pro's p4_board.cpp) are read from the card a bit at a time, so long songs need no memory.
 #if defined(SHELF_P4)
 #include "shelf.h"
@@ -15,6 +16,10 @@
 #include <math.h>
 #include <esp_heap_caps.h>
 #include "mp3dec.h"
+#include "opus_ogg.h"
+extern "C" {
+#include "src/opus/opus.h"
+}
 
 static const int PIN_AMP = 53, PIN_MCLK = 13, PIN_BCLK = 12, PIN_LRCK = 10, PIN_DOUT = 9;
 static const int MIDI_SR = 22050;
@@ -34,6 +39,7 @@ struct Src {
   uint32_t lenMs = 0;
   virtual ~Src() {}
   virtual int read(int16_t* out, int maxFrames) = 0;   // 0: the end
+  virtual bool seekMs(uint32_t) { return false; }
 };
 
 struct LocalReader : SpkReader {
@@ -108,8 +114,10 @@ struct WavSrc : Src {
       } else if (!memcmp(c, "data", 4)) {
         if (!fmt) { err = "broken WAV"; return false; }
         left = n;
-        uint32_t room = (uint32_t)(f->size() - f->pos());
-        if (left > room) left = room;
+        if (f->size() > 0) {   // local file: clamp to what's there; a stream (size 0) plays until it ends
+          uint32_t room = (uint32_t)(f->size() - f->pos());
+          if (left > room) left = room;
+        }
         lenMs = (uint32_t)((uint64_t)left * 1000 / ((uint64_t)rate * ch * (bits / 8)));
         return true;
       } else f->seek(f->pos() + n + (n & 1));
@@ -193,7 +201,89 @@ struct Mp3Src : Src {
     if (!frame()) { err = "not an MP3 it can play"; return false; }
     MP3FrameInfo fi; MP3GetLastFrameInfo(dec, &fi);
     Serial.printf("[speaker] MP3 %d Hz %d ch %d bps\n", fi.samprate, fi.nChans, fi.bitrate);
+    bitrate = fi.bitrate; dataStart = skip;
     if (fi.bitrate > 0 && f->size() > skip) lenMs = (uint32_t)((uint64_t)(f->size() - skip) * 8000 / fi.bitrate);
+    return true;
+  }
+  int bitrate = 0; uint32_t dataStart = 0;
+  bool seekMs(uint32_t ms) override {   // byte-seek by bitrate (exact enough for chapters)
+    if (!bitrate || !f->size()) return false;
+    uint64_t pos = dataStart + (uint64_t)ms * bitrate / 8000;
+    if (pos >= f->size()) return false;
+    if (!f->seek(pos)) return false;
+    inPtr = in; inLeft = 0; pcmFrames = 0; pcmAt = 0; eof = false;
+    frames = (uint64_t)ms * rate / 1000;
+    return true;
+  }
+  int read(int16_t* out, int maxFrames) override {
+    int n = 0;
+    while (n < maxFrames) {
+      if (pcmAt >= pcmFrames && !frame()) break;
+      int k = std::min(maxFrames - n, pcmFrames - pcmAt);
+      for (int i = 0; i < k; i++) {
+        if (chans == 2) { out[(n + i) * 2] = pcm[(pcmAt + i) * 2]; out[(n + i) * 2 + 1] = pcm[(pcmAt + i) * 2 + 1]; }
+        else out[(n + i) * 2] = out[(n + i) * 2 + 1] = pcm[pcmAt + i];
+      }
+      n += k; pcmAt += k;
+    }
+    return n;
+  }
+};
+
+// ---- Opus in Ogg (the web upload page converts songs to this; libopus decoder, 48 kHz)
+struct OpusSrc : Src {
+  SpkReader* f = nullptr; OpusDecoder* dec = nullptr; OpusOgg ogg;
+  int chans = 2, preskip = 0; float gain = 1.0f;
+  int16_t* pcm = nullptr; int pcmFrames = 0, pcmAt = 0;   // up to 120 ms at 48 kHz
+  std::vector<uint8_t> pkt;
+  ~OpusSrc() override { if (dec) opus_decoder_destroy(dec); free(pcm); delete f; }
+  bool frame() {
+    for (;;) {
+      if (!ogg.nextPacket(pkt, true)) return false;
+      if (pkt.empty()) continue;
+      int n = opus_decode(dec, pkt.data(), pkt.size(), pcm, 5760, 0);
+      if (n < 0) { Serial.printf("[speaker] Opus decode error %d\n", n); continue; }
+      pcmFrames = n; pcmAt = 0;
+      if (preskip > 0) { int k = std::min(preskip, pcmFrames); pcmAt += k; preskip -= k; }
+      if (gain != 1.0f) for (int i = 0; i < pcmFrames * chans; i++) {
+        int v = (int)(pcm[i] * gain); pcm[i] = v > 32767 ? 32767 : v < -32768 ? -32768 : (int16_t)v;
+      }
+      if (pcmAt < pcmFrames) return true;
+    }
+  }
+  bool open(SpkReader* reader, String& err) {
+    f = reader;
+    if (!f) { err = "can't open it"; return false; }
+    ogg.readFn = [this](uint8_t* b, int n) { return f->read(b, n); };
+    if (f->size() > 27) {   // length from the last Ogg page's granule (48 kHz samples), if seekable
+      uint64_t tail = std::min<uint64_t>(f->size(), 65536);
+      if (f->seek(f->size() - tail)) {
+        std::vector<uint8_t> b(tail);
+        int got = f->read(b.data(), tail);
+        for (int i = got - 27; i >= 0; i--) if (!memcmp(b.data() + i, "OggS", 4)) {
+          uint64_t g = 0; for (int k = 0; k < 8; k++) g |= (uint64_t)b[i + 6 + k] << (8 * k);
+          if (g && g != ~(uint64_t)0) lenMs = (uint32_t)(g / 48);
+          break;
+        }
+      }
+      f->seek(0);
+    }
+    if (!ogg.nextPacket(pkt, true) || pkt.size() < 19 || memcmp(pkt.data(), "OpusHead", 8)) {
+      err = "not an Opus file it can play"; return false;
+    }
+    chans = pkt[9];
+    preskip = pkt[10] | pkt[11] << 8;
+    int gainQ8 = (int16_t)(pkt[16] | pkt[17] << 8);
+    if (gainQ8) gain = powf(10.0f, gainQ8 / 512.0f / 20.0f);
+    if (chans < 1 || chans > 2) { err = "Opus with more than 2 channels can't play"; return false; }
+    if (!ogg.nextPacket(pkt, false)) { err = "broken Opus file"; return false; }   // OpusTags (cover skipped)
+    pcm = (int16_t*)heap_caps_malloc(5760 * 2 * 2, MALLOC_CAP_SPIRAM);
+    int e = 0;
+    dec = opus_decoder_create(48000, chans, &e);
+    if (!pcm || !dec) { err = "out of memory"; return false; }
+    rate = 48000;
+    if (!frame()) { err = "not an Opus file it can play"; return false; }
+    Serial.printf("[speaker] Opus 48000 Hz %d ch preskip %d\n", chans, preskip);
     return true;
   }
   int read(int16_t* out, int maxFrames) override {
@@ -365,6 +455,7 @@ static volatile int s_cmd = 0;                      // 1: (re)start the song at 
 static volatile uint32_t s_changed = 1;
 static String s_title, s_lastErr;
 static volatile uint32_t s_posMs = 0, s_lenMs = 0;
+static volatile uint32_t s_pendingSeekMs = 0;
 static volatile uint8_t s_viz[16] = {0};
 void spkVizLevels(uint8_t out[16]) { for (int i = 0; i < 16; i++) out[i] = s_viz[i]; }
 // 16 level bars from one PCM block: segment RMS with a cheap treble tilt (diff energy),
@@ -387,7 +478,7 @@ static void vizUpdate(const int16_t* buf, int frames) {
 }
 
 static String ext(const String& n) { int d = n.lastIndexOf('.'); String e = d >= 0 ? n.substring(d + 1) : ""; e.toLowerCase(); return e; }
-bool spkCanPlay(const String& n) { String e = ext(n); return e == "mp3" || e == "wav" || e == "mid" || e == "midi"; }
+bool spkCanPlay(const String& n) { String e = ext(n); return e == "mp3" || e == "opus" || e == "wav" || e == "mid" || e == "midi"; }
 static String titleOf(const String& p) { String t = p.substring(p.lastIndexOf('/') + 1); int d = t.lastIndexOf('.'); return d > 0 ? t.substring(0, d) : t; }
 
 static void codecRate(int rate) {
@@ -416,18 +507,20 @@ static void playerTask(void*) {
         Src* s = nullptr;
         SpkReader* reader = nullptr;
         if (path.startsWith("http://") || path.startsWith("https://")) {
-          auto* hr = new HttpReader(); if (hr->open(path, err)) { reader = hr; e = "mp3"; } else delete hr;
+          auto* hr = new HttpReader(); if (hr->open(path, err)) { reader = hr; e = path.indexOf(".wav") >= 0 ? "wav" : "mp3"; } else delete hr;
         }
         else if (path.startsWith("smb:")) reader = smbOpenReader(path.substring(4), err);
         else { auto* lr = new LocalReader(); if (lr->open(path)) reader = lr; else { delete lr; err = "can't open it"; } }
         if (reader) {
           if (e == "mp3") { auto* m = new Mp3Src(); if (m->open(reader, err)) s = m; else delete m; }
+          else if (e == "opus") { auto* o = new OpusSrc(); if (o->open(reader, err)) s = o; else delete o; }
           else if (e == "wav") { auto* w = new WavSrc(); if (w->open(reader, err)) s = w; else delete w; }
           else if (e == "mid" || e == "midi" || e == "kar") { auto* m = new MidiSrc(); if (m->open(reader, err)) s = m; else delete m; }
-          else err = "speaker plays MP3/WAV/MIDI; ." + e + " plays in the web page";
+          else err = "speaker plays MP3/Opus/WAV/MIDI; ." + e + " plays in the web page";
         }
         { std::lock_guard<std::mutex> lk(s_mx); s_title = s_titleOverride.length() ? s_titleOverride : titleOf(path); s_lastErr = s ? "" : err; }
-        if (s) { failures = 0; src = s; codecRate(src->rate); s_lenMs = src->lenMs; s_posMs = 0; }
+        if (s) { failures = 0; src = s; codecRate(src->rate); s_lenMs = src->lenMs; s_posMs = 0;
+          if (s_pendingSeekMs) { if (src->seekMs(s_pendingSeekMs)) s_posMs = s_pendingSeekMs; s_pendingSeekMs = 0; } }
         else {
           Serial.printf("[speaker] can't play %s: %s\n", path.c_str(), err.c_str());
           std::lock_guard<std::mutex> lk(s_mx);
@@ -460,6 +553,19 @@ static void playerTask(void*) {
     s_i2s.write((uint8_t*)buf, n * 4);
     src->frames += n;
     s_posMs = (uint32_t)(src->frames * 1000 / src->rate);
+    { static uint32_t lastSave = 0;
+      if (millis() - lastSave > 10000) { lastSave = millis();
+        std::lock_guard<std::mutex> lk(s_mx);
+        if (s_at >= 0 && s_at < (int)s_order.size()) {
+          String cur = s_list[s_order[s_at]];
+          if (cur.startsWith("/Books/LibriVox/")) {
+            Preferences pr;
+            if (pr.begin("lvresume", false)) {
+              pr.putString("dir", cur.substring(0, cur.lastIndexOf('/')));
+              pr.putInt("idx", s_order[s_at]); pr.putUInt("pos", s_posMs); pr.end();
+            }
+          }
+        } } }
   }
 }
 
@@ -521,6 +627,10 @@ void spkPlayList(const std::vector<String>& paths, int index, bool shuffle) {
     makeOrder(index < 0 || index >= (int)paths.size() ? (shuffle ? -1 : 0) : index);
   }
   s_paused = false; s_cmd = 1; s_changed++;
+}
+void spkPlayListAt(const std::vector<String>& paths, int index, uint32_t startMs) {
+  s_pendingSeekMs = startMs;
+  spkPlayList(paths, index, false);
 }
 void spkToggle() {
   if (s_at < 0) { std::lock_guard<std::mutex> lk(s_mx); if (s_list.empty()) return; if (s_order.size() != s_list.size()) makeOrder(-1); s_at = 0; s_paused = false; s_cmd = 1; s_changed++; return; }

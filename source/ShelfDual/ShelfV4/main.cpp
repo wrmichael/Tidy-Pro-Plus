@@ -800,7 +800,7 @@ class ShelfHandler : public AsyncWebHandler {
   bool canHandle(AsyncWebServerRequest* r) const override {
     const String& u = r->url();
     return u.startsWith("/api/") || u.startsWith("/shared/") || u.startsWith("/play/") || u.startsWith("/data-files/") ||
-           u == "/" || u == "/index.html" || u == "/update" || u == "/smb" || u == "/upload-folder" || u == "/log" || u == "/speaker"
+           u == "/" || u == "/index.html" || u == "/update" || u == "/smb" || u == "/upload-folder" || u == "/log" || u == "/speaker" || u == "/websdr" || u == "/books"
 #if defined(SHELF_MMC)
            || u.startsWith("/bigfiles-dl/")
 #endif

@@ -1,0 +1,273 @@
+// LibriVox (public-domain audiobooks, librivox.org API; audio from archive.org)
+// and Project Gutenberg (gutendex.com catalog, plain-text files).
+// Downloads run in a background task, skip existing files (resumable), one at a
+// time with pauses between catalog requests. Playback resumes chapter+position.
+#if defined(SHELF_P4)
+#include "shelf.h"
+#include "p4_books.h"
+#include "p4_speaker.h"
+#include <WiFiClientSecure.h>
+#include <Preferences.h>
+#include <algorithm>
+
+static volatile bool s_busy = false;
+static String s_status = "Books: idle";
+String booksStatus() { return s_status; }
+
+static String urlEnc(const String& s) {
+  String o; const char* hex = "0123456789ABCDEF";
+  for (size_t i = 0; i < s.length(); i++) { char c = s[i];
+    if (isalnum((uint8_t)c) || c=='-'||c=='_'||c=='.'||c=='~') o += c;
+    else { o += '%'; o += hex[(uint8_t)c>>4]; o += hex[(uint8_t)c&15]; } }
+  return o;
+}
+static String safeName(String s) {
+  for (size_t i = 0; i < s.length(); i++) if (strchr("/\\:*?\"<>|", s[i])) s[i] = '-';
+  s.trim(); if (s.length() > 80) s = s.substring(0, 80);
+  return s.length() ? s : String("book");
+}
+// HTTPS GET (follows up to 3 redirects), body capped. -1 connect, -2 too big.
+static int httpsGet(String url, String& body, size_t cap) {
+  for (int hop = 0; hop < 4; hop++) {
+    bool https = url.startsWith("https://");
+    String rest = url.substring(https ? 8 : 7);
+    int sl = rest.indexOf('/'); if (sl < 0) return -1;
+    String host = rest.substring(0, sl), path = rest.substring(sl);
+    WiFiClientSecure tls; WiFiClient plain; WiFiClient* c = https ? (WiFiClient*)&tls : &plain;
+    if (https) tls.setInsecure();
+    c->setTimeout(30000);
+    if (!c->connect(host.c_str(), https ? 443 : 80)) return -1;
+    c->printf("GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: TheShelf/1.22 (AC9HP)\r\n\r\n", path.c_str(), host.c_str());
+    String line = c->readStringUntil('\n');
+    int code = line.substring(9, 12).toInt();
+    String loc;
+    while (c->connected()) { line = c->readStringUntil('\n'); if (line.length() <= 1) break;
+      if (line.startsWith("Location:") || line.startsWith("location:")) { loc = line.substring(9); loc.trim(); } }
+    if ((code == 301 || code == 302 || code == 307 || code == 308) && loc.length()) {
+      url = loc.startsWith("http") ? loc : (https ? "https://" : "http://") + host + loc; continue;
+    }
+    body = ""; uint8_t buf[4096];
+    while (c->connected() || c->available()) {
+      int n = c->read(buf, sizeof buf);
+      if (n > 0) { if (body.length() + n > cap) return -2; body.concat((char*)buf, n); }
+      else if (!c->connected()) break; else delay(5);
+    }
+    return code;
+  }
+  return -1;
+}
+static bool httpsGetFile(String url, const String& dest) {
+  for (int hop = 0; hop < 4; hop++) {
+    bool https = url.startsWith("https://");
+    String rest = url.substring(https ? 8 : 7);
+    int sl = rest.indexOf('/'); if (sl < 0) return false;
+    String host = rest.substring(0, sl), path = rest.substring(sl);
+    WiFiClientSecure tls; WiFiClient plain; WiFiClient* c = https ? (WiFiClient*)&tls : &plain;
+    if (https) tls.setInsecure();
+    c->setTimeout(30000);
+    if (!c->connect(host.c_str(), https ? 443 : 80)) return false;
+    c->printf("GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: TheShelf/1.22 (AC9HP)\r\n\r\n", path.c_str(), host.c_str());
+    String line = c->readStringUntil('\n');
+    int code = line.substring(9, 12).toInt(); String loc;
+    while (c->connected()) { line = c->readStringUntil('\n'); if (line.length() <= 1) break;
+      if (line.startsWith("Location:") || line.startsWith("location:")) { loc = line.substring(9); loc.trim(); } }
+    if ((code == 301 || code == 302 || code == 307 || code == 308) && loc.length()) {
+      url = loc.startsWith("http") ? loc : (https ? "https://" : "http://") + host + loc; continue;
+    }
+    if (code != 200) return false;
+    File f = store->open(dest, "w"); if (!f) return false;
+    uint8_t buf[8192]; size_t total = 0; uint32_t lastData = millis();
+    while (millis() - lastData < 30000) {
+      int n = c->read(buf, sizeof buf);
+      if (n > 0) { f.write(buf, n); total += n; lastData = millis(); }
+      else if (!c->connected() && !c->available()) break;
+      else delay(5);
+    }
+    f.close();
+    if (total < 1000) { store->remove(dest); return false; }
+    return true;
+  }
+  return false;
+}
+
+// ---- download task (kind: 0 LibriVox id, 1 Gutenberg id)
+static String s_dlId; static int s_dlKind = 0;
+static void dlTask(void*) {
+  s_busy = true;
+  if (s_dlKind == 0) {
+    s_status = "LibriVox: fetching chapter list...";
+    String body;
+    String url = "https://librivox.org/api/feed/audiobooks/?id=" + s_dlId + "&extended=1&format=json";
+    if (httpsGet(url, body, 2 * 1024 * 1024) != 200) { s_status = "LibriVox: catalog fetch failed"; s_busy = false; vTaskDelete(nullptr); return; }
+    JsonDocument doc(&psAlloc);
+    if (deserializeJson(doc, body)) { s_status = "LibriVox: bad catalog data"; s_busy = false; vTaskDelete(nullptr); return; }
+    JsonObject book = doc["books"][0];
+    String title = safeName(book["title"] | "audiobook");
+    String dir = "/Books/LibriVox/" + title;
+    mkdirs(dir);
+    int got = 0, skipped = 0, failed = 0, n = 0;
+    for (JsonObject sec : book["sections"].as<JsonArray>()) {
+      n++;
+      String listen = sec["listen_url"] | "";
+      String stitle = safeName(sec["title"] | "chapter");
+      char num[8]; snprintf(num, sizeof num, "%03d", n);
+      String dest = dir + "/" + num + " - " + stitle + ".mp3";
+      if (store->exists(dest)) { skipped++; continue; }
+      if (!listen.length()) { failed++; continue; }
+      s_status = "LibriVox: " + title + " chapter " + String(n) + "...";
+      if (httpsGetFile(listen, dest)) got++; else failed++;
+      delay(1000);
+    }
+    s_status = "LibriVox: " + title + " - " + String(got) + " new, " + String(skipped) +
+               " already had, " + String(failed) + " failed";
+  } else {
+    s_status = "Gutenberg: fetching book info...";
+    String body;
+    if (httpsGet("https://gutendex.com/books/" + s_dlId, body, 512 * 1024) != 200) {
+      s_status = "Gutenberg: catalog fetch failed"; s_busy = false; vTaskDelete(nullptr); return;
+    }
+    JsonDocument doc(&psAlloc);
+    if (deserializeJson(doc, body)) { s_status = "Gutenberg: bad catalog data"; s_busy = false; vTaskDelete(nullptr); return; }
+    String title = safeName(doc["title"] | "book");
+    String txt;
+    for (JsonPair kv : doc["formats"].as<JsonObject>()) {
+      String k = kv.key().c_str();
+      if (k.startsWith("text/plain")) { txt = kv.value().as<String>(); if (k.indexOf("utf-8") >= 0) break; }
+    }
+    if (!txt.length()) { s_status = "Gutenberg: no plain-text version"; s_busy = false; vTaskDelete(nullptr); return; }
+    mkdirs("/Books/Gutenberg");
+    String dest = "/Books/Gutenberg/" + title + ".txt";
+    if (store->exists(dest)) s_status = "Gutenberg: already have " + title;
+    else {
+      s_status = "Gutenberg: downloading " + title + "...";
+      s_status = httpsGetFile(txt, dest) ? "Gutenberg: saved " + title : "Gutenberg: download failed";
+    }
+  }
+  Serial.printf("[books] %s\n", s_status.c_str());
+  s_busy = false; vTaskDelete(nullptr);
+}
+static bool startDl(int kind, const String& id) {
+  if (s_busy || !id.length()) return false;
+  s_dlKind = kind; s_dlId = id;
+  xTaskCreatePinnedToCore(dlTask, "books", 16384, nullptr, 2, nullptr, 0);
+  return true;
+}
+
+static const char BOOKS_PAGE[] PROGMEM = R"HTML(<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>
+<title>The Shelf - books</title>
+<body style='font:16px/1.5 system-ui,sans-serif;background:#241B2F;color:#F0E9E3;max-width:760px;margin:24px auto;padding:0 16px'>
+<h2 style='font-family:Georgia,serif'>Free library books</h2>
+<p><b>LibriVox</b> audiobooks (public domain, read by volunteers) download chapter
+MP3s to Books/LibriVox and play on the speaker with resume. <b>Project Gutenberg</b>
+texts download to Books/Gutenberg for the on-screen reader.</p>
+<p><input id=q size=34 placeholder='title or author'> <button id=lv>Search LibriVox</button>
+<button id=pg>Search Gutenberg</button></p>
+<p id=stat></p><div id=res></div>
+<h3>On the shelf</h3><div id=local></div>
+<script>
+const $=id=>document.getElementById(id);
+async function search(kind){stat.textContent='Searching...';res.innerHTML='';
+ const j=await(await fetch('/api/books/search?kind='+kind+'&q='+encodeURIComponent(q.value))).json();
+ stat.textContent=j.length?j.length+' found':'Nothing found.';
+ res.innerHTML=j.map(b=>'<p><b>'+b.title+'</b> - '+b.author+' <small>'+b.extra+'</small> '+
+  '<button onclick="dl(\''+kind+'\',\''+b.id+'\')">Download</button></p>').join('');}
+async function dl(kind,id){const j=await(await fetch('/api/books/download?kind='+kind+'&id='+id,{method:'POST'})).json();
+ stat.textContent=j.status;poll();}
+async function poll(){const j=await(await fetch('/api/books/status')).json();stat.textContent=j.status;
+ if(j.busy)setTimeout(poll,3000);else localBooks();}
+async function localBooks(){const j=await(await fetch('/api/books/local')).json();
+ local.innerHTML=j.map(b=>'<p>'+b.name+' <small>'+b.extra+'</small> '+
+  (b.kind=='lv'?'<button onclick="play(\''+b.path.replace(/'/g,"\\'")+'\')">Play / resume</button>':'')+'</p>').join('')||'None yet.';}
+async function play(p){await fetch('/api/books/play?dir='+encodeURIComponent(p),{method:'POST'});
+ stat.textContent='Playing on the speaker (resumes where you left off).';}
+lv.onclick=()=>search('lv');pg.onclick=()=>search('pg');localBooks();poll();
+</script></body>)HTML";
+
+bool handleBooksApi(AsyncWebServerRequest* r, const String& url, WebRequestMethod m) {
+  if (url == "/books" && m == HTTP_GET) { r->send_P(200, "text/html; charset=utf-8", BOOKS_PAGE); return true; }
+  if (url == "/api/books/status") {
+    sendJson(r, 200, String("{\"busy\":") + (s_busy ? "true" : "false") + ",\"status\":\"" + jsonEsc(s_status) + "\"}");
+    return true;
+  }
+  if (url == "/api/books/search" && m == HTTP_GET) {
+    String kind = r->hasParam("kind") ? r->getParam("kind")->value() : "lv";
+    String q = r->hasParam("q") ? r->getParam("q")->value() : "";
+    String body, out = "[";
+    if (kind == "lv") {
+      String u = "https://librivox.org/api/feed/audiobooks/?format=json&limit=20&title=" + urlEnc("^" + q);
+      if (httpsGet(u, body, 1024 * 1024) != 200) { sendJson(r, 200, "[]"); return true; }
+      JsonDocument doc(&psAlloc);
+      if (!deserializeJson(doc, body))
+        for (JsonObject b : doc["books"].as<JsonArray>()) {
+          String author;
+          for (JsonObject a : b["authors"].as<JsonArray>()) { if (author.length()) author += ", ";
+            author += String(a["first_name"] | "") + " " + String(a["last_name"] | ""); }
+          if (out.length() > 1) out += ",";
+          out += "{\"id\":\"" + String(b["id"] | "") + "\",\"title\":\"" + jsonEsc(b["title"] | "") +
+                 "\",\"author\":\"" + jsonEsc(author) + "\",\"extra\":\"" +
+                 jsonEsc(String(b["num_sections"] | "") + " chapters, " + String(b["totaltime"] | "")) + "\"}";
+        }
+    } else {
+      String u = "https://gutendex.com/books/?search=" + urlEnc(q);
+      if (httpsGet(u, body, 1024 * 1024) != 200) { sendJson(r, 200, "[]"); return true; }
+      JsonDocument doc(&psAlloc);
+      if (!deserializeJson(doc, body))
+        for (JsonObject b : doc["results"].as<JsonArray>()) {
+          String author;
+          for (JsonObject a : b["authors"].as<JsonArray>()) { if (author.length()) author += ", "; author += String(a["name"] | ""); }
+          if (out.length() > 1) out += ",";
+          out += "{\"id\":\"" + String(b["id"] | 0) + "\",\"title\":\"" + jsonEsc(b["title"] | "") +
+                 "\",\"author\":\"" + jsonEsc(author) + "\",\"extra\":\"" +
+                 jsonEsc(String(b["download_count"] | 0) + " downloads") + "\"}";
+        }
+    }
+    sendJson(r, 200, out + "]"); return true;
+  }
+  if (url == "/api/books/download" && m == HTTP_POST) {
+    String kind = r->hasParam("kind") ? r->getParam("kind")->value() : "lv";
+    String id = r->hasParam("id") ? r->getParam("id")->value() : "";
+    bool ok = startDl(kind == "pg" ? 1 : 0, id);
+    sendJson(r, 200, String("{\"ok\":") + (ok ? "true" : "false") + ",\"status\":\"" +
+             jsonEsc(ok ? "Download started..." : "Busy - one download at a time") + "\"}");
+    return true;
+  }
+  if (url == "/api/books/local" && m == HTTP_GET) {
+    String out = "[";
+    std::vector<DirEnt> v;
+    if (listDir("/Books/LibriVox", v))
+      for (auto& e : v) if (e.dir) {
+        std::vector<DirEnt> ch; listDir("/Books/LibriVox/" + e.name, ch);
+        int n = 0; for (auto& c : ch) if (!c.dir) n++;
+        if (out.length() > 1) out += ",";
+        out += "{\"kind\":\"lv\",\"name\":\"" + jsonEsc(e.name) + "\",\"path\":\"" +
+               jsonEsc("/Books/LibriVox/" + e.name) + "\",\"extra\":\"" + String(n) + " chapters\"}";
+      }
+    v.clear();
+    if (listDir("/Books/Gutenberg", v))
+      for (auto& e : v) if (!e.dir && e.name.endsWith(".txt")) {
+        if (out.length() > 1) out += ",";
+        out += "{\"kind\":\"pg\",\"name\":\"" + jsonEsc(e.name) + "\",\"path\":\"" +
+               jsonEsc("/Books/Gutenberg/" + e.name) + "\",\"extra\":\"read on screen\"}";
+      }
+    sendJson(r, 200, out + "]"); return true;
+  }
+  if (url == "/api/books/play" && m == HTTP_POST) {
+    String dir = r->hasParam("dir") ? r->getParam("dir")->value() : "";
+    std::vector<DirEnt> v; std::vector<String> paths;
+    if (listDir(dir, v)) {
+      std::sort(v.begin(), v.end(), [](const DirEnt& a, const DirEnt& b) { return a.name < b.name; });
+      for (auto& e : v) if (!e.dir && spkCanPlay(e.name)) paths.push_back(dir + "/" + e.name);
+    }
+    if (paths.empty()) { sendErr(r, 404, "No chapters there yet"); return true; }
+    Preferences pr; int idx = 0; uint32_t pos = 0;
+    if (pr.begin("lvresume", true)) {
+      if (pr.getString("dir", "") == dir) { idx = pr.getInt("idx", 0); pos = pr.getUInt("pos", 0); }
+      pr.end();
+    }
+    if (idx < 0 || idx >= (int)paths.size()) { idx = 0; pos = 0; }
+    spkPlayListAt(paths, idx, pos);
+    sendJson(r, 200, "{\"ok\":true}"); return true;
+  }
+  return false;
+}
+#endif
