@@ -1155,9 +1155,9 @@ static const char* SET_SUBS[6] = {"Wi-Fi name, password, hotspot", "Theme, scree
                                   "Speaker on/off and volume", "eQSL login, KiwiSDR callsign",
                                   "Weather alert alarm, news categories", "Reboot, Reset settings, Master Reset"};
 static uint32_t resetArmAt = 0, rebootArmAt = 0;
-static String kbBuf, kbTitle; static int kbField = 0;   // 0 ssid, 1 pass, 2 eqsl call, 3 eqsl pass, 4/5 books, 6 kiwi call, 7 song search
+static String kbBuf, kbTitle; static int kbField = 0;   // 0 ssid, 1 pass, 2 eqsl call, 3 eqsl pass, 4/5 books, 6 kiwi call, 7 song search, 8 eqsl QTH nickname
 static bool kbShift = false, kbSym = false;
-static String setSsid, setPass, setEqCall, setEqPass;
+static String setSsid, setPass, setEqCall, setEqPass, setEqQth;
 // menu tiles (2 x 3) and the shared Back/Close box
 static const Btn sbCat[6] = {{24,64,476,104},{524,64,476,104},{24,184,476,104},
                              {524,184,476,104},{24,304,476,104},{524,304,476,104}};
@@ -1171,7 +1171,8 @@ static const Btn sbTheme={24,64,476,64}, sbSaverPick={524,64,476,64},
 // Audio
 static const Btn sbMute={24,64,476,64}, sbVolDn={524,64,228,64}, sbVolUp={768,64,232,64};
 // Accounts
-static const Btn sbEqCall={24,64,476,64}, sbEqPass={524,64,476,64}, sbKiwiCall={24,144,976,64},
+static const Btn sbEqCall={24,64,476,64}, sbEqPass={524,64,476,64},
+                 sbEqQth={24,144,476,64}, sbKiwiCall={524,144,476,64},
                  sbEqFrame={24,224,476,64}, sbEqDl={524,224,476,64};
 // News / Weather
 static const Btn sbWxAlert={24,64,976,64}, sbNewsCats={24,144,976,64};
@@ -1231,11 +1232,13 @@ static void drawSettings() {
     case 4: {                                           // Accounts
       row(sbEqCall,"eQSL call: "+(setEqCall.length()?setEqCall:String("(tap to set)")));
       row(sbEqPass,"eQSL pass: "+(setEqPass.length()?String(setEqPass.length())+" chars (tap to change)":String("(tap to set)")));
+      row(sbEqQth,"eQSL QTH nickname: "+(setEqQth.length()?setEqQth:String("(optional)")));
       row(sbKiwiCall,"Kiwi callsign: "+kiwiCfg("call","AC9HP"));
       p4lcd::button(sbEqFrame,"eQSL Frame",F_BTN,FACE,INK,EDGE);
       p4lcd::button(sbEqDl,eqslDownloading()?"Stop eQSL dl":"Download eQSL",F_BTN,FACE,INK,EDGE);
       p4lcd::text(24,324,eqslStatus().c_str(),F_INFO,DIM,BLACK,1,976);
-      p4lcd::text(24,360,"The Kiwi callsign is how this Shelf identifies to a KiwiSDR.",F_INFO,DIM,BLACK,1,976);
+      p4lcd::text(24,360,"QTH nickname: only if several eQSL accounts share your callsign.",F_INFO,DIM,BLACK,1,976);
+      p4lcd::text(24,396,"The Kiwi callsign is how this Shelf identifies to a KiwiSDR.",F_INFO,DIM,BLACK,1,976);
       break; }
     case 5: {                                           // News / Weather alerts
       Preferences pr; bool al = true;
@@ -1835,17 +1838,17 @@ static int pressedId = -1;                                       // what the fin
 static bool fingerOnPage = false, swallow = false;
 // Touch ID map (keep ranges disjoint; range IDs are base+index):
 //   0-7 music buttons (M_*), 20-25 settings categories, 26 settings Back,
-//   27 Photo Slide, 100-149 singletons, 150-155 Kiwi freq steps,
+//   27 Photo Slide, 28 eQSL QTH nickname, 100-149 singletons, 150-155 Kiwi freq steps,
 //   160-164 digi modes, 200-207 song/radio rows, 300-322 book rows+search,
 //   400-415 app tiles, 500-520 media/news rows (+20 = news back).
 //   New singletons: use 28-99. (ID_RADIO/ID_BOOKS keep their values even
 //   though Radio/Books left the front page: Books is still a Settings
 //   control, and renumbering the 100s would churn every ID after them.)
-enum { ID_SETCAT = 20, ID_SETBACK = 26, ID_PHOTOSLIDE = 27, ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_RADIO, ID_MUTE, ID_SAVER, ID_SET, ID_SSID, ID_PASS, ID_SAVE, ID_FORGET, ID_THEME, ID_FRAME, ID_HOT, ID_EQCALL, ID_EQPASS, ID_EQFRAME, ID_EQDL, ID_KIWI, ID_KSTATION, ID_KMODE, ID_KBW, ID_KPLAY, ID_BOOKS, ID_RPREV, ID_RNEXT, ID_RREAD, ID_APPS, ID_WXNOAA, ID_WXRADAR, ID_WXSTOP, ID_WXALERT, ID_NEWSCATS, ID_KCALL, ID_SAVERPICK, ID_RESET, ID_DIGI, ID_DIGIBAND, ID_DIGICLEAR, ID_KBAND, ID_MASTER, ID_MASTERYES, ID_MASTERNO, ID_REBOOT = 149, ID_DIGIMODE = 160, ID_KF = 150, ID_ROW = 200, ID_BROW = 300, ID_APP = 400, ID_MROW = 500, ID_SONGCHIP = 600, ID_AZ = 610 };
+enum { ID_SETCAT = 20, ID_SETBACK = 26, ID_PHOTOSLIDE = 27, ID_EQQTH = 28, ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_RADIO, ID_MUTE, ID_SAVER, ID_SET, ID_SSID, ID_PASS, ID_SAVE, ID_FORGET, ID_THEME, ID_FRAME, ID_HOT, ID_EQCALL, ID_EQPASS, ID_EQFRAME, ID_EQDL, ID_KIWI, ID_KSTATION, ID_KMODE, ID_KBW, ID_KPLAY, ID_BOOKS, ID_RPREV, ID_RNEXT, ID_RREAD, ID_APPS, ID_WXNOAA, ID_WXRADAR, ID_WXSTOP, ID_WXALERT, ID_NEWSCATS, ID_KCALL, ID_SAVERPICK, ID_RESET, ID_DIGI, ID_DIGIBAND, ID_DIGICLEAR, ID_KBAND, ID_MASTER, ID_MASTERYES, ID_MASTERNO, ID_REBOOT = 149, ID_DIGIMODE = 160, ID_KF = 150, ID_ROW = 200, ID_BROW = 300, ID_APP = 400, ID_MROW = 500, ID_SONGCHIP = 600, ID_AZ = 610 };
 // ID audit guards: every range must stay disjoint from its neighbours, so a
 // future ID inserted in the 100s (shifting the rest) fails the build instead
 // of silently aliasing another control (Download eQSL vs Master Reset).
-static_assert(M_SHUF < ID_SETCAT && ID_SETCAT + 6 <= ID_SETBACK && ID_PHOTOSLIDE < ID_NEXT, "touch ID ranges overlap");
+static_assert(M_SHUF < ID_SETCAT && ID_SETCAT + 6 <= ID_SETBACK && ID_PHOTOSLIDE < ID_EQQTH && ID_EQQTH < ID_NEXT, "touch ID ranges overlap");
 static_assert(ID_NEXT <= ID_EQDL && ID_EQDL < ID_MASTER && ID_MASTER < ID_REBOOT && ID_REBOOT < ID_KF, "touch ID ranges overlap");
 static_assert(ID_KF + 6 <= ID_DIGIMODE && ID_DIGIMODE + DIGI_NMODES <= ID_ROW, "touch ID ranges overlap");
 static_assert(ID_ROW + ROWS <= ID_BROW && ID_BROW + 23 <= ID_APP && ID_APP + NAPPS <= ID_MROW, "touch ID ranges overlap");
@@ -1980,6 +1983,7 @@ static int hit(int x, int y) {
       case 4:
         if (p4lcd::inBtn(sbEqCall,x,y)) return ID_EQCALL;
         if (p4lcd::inBtn(sbEqPass,x,y)) return ID_EQPASS;
+        if (p4lcd::inBtn(sbEqQth,x,y)) return ID_EQQTH;
         if (p4lcd::inBtn(sbKiwiCall,x,y)) return ID_KCALL;
         if (p4lcd::inBtn(sbEqFrame,x,y)) return ID_EQFRAME;
         if (p4lcd::inBtn(sbEqDl,x,y)) return ID_EQDL;
@@ -2052,7 +2056,7 @@ static const char* idName(int id) {
     case ID_RPREV: return "Reader prev"; case ID_RNEXT: return "Reader next"; case ID_RREAD: return "Read aloud";
     case ID_WXNOAA: return "NOAA radio"; case ID_WXRADAR: return "Radar"; case ID_WXSTOP: return "Wx stop audio";
     case ID_SET: return "Settings"; case ID_THEME: return "Theme"; case ID_FRAME: return "Photo Frame";
-    case ID_SSID: return "Wi-Fi name"; case ID_PASS: return "Wi-Fi pass"; case ID_SAVE: return "Save Wi-Fi"; case ID_FORGET: return "Forget Wi-Fi"; case ID_HOT: return "Hotspot"; case ID_EQCALL: return "eQSL call"; case ID_EQPASS: return "eQSL pass"; case ID_EQFRAME: return "eQSL Frame"; case ID_EQDL: return "Download eQSL"; case ID_BOOKS: return "Books"; case ID_KIWI: return "KiwiSDR"; case ID_KSTATION: return "Kiwi station"; case ID_KMODE: return "Kiwi mode"; case ID_KBW: return "Kiwi BW"; case ID_KPLAY: return "Kiwi play"; case ID_MUTE: return "Speaker on/off";
+    case ID_SSID: return "Wi-Fi name"; case ID_PASS: return "Wi-Fi pass"; case ID_SAVE: return "Save Wi-Fi"; case ID_FORGET: return "Forget Wi-Fi"; case ID_HOT: return "Hotspot"; case ID_EQCALL: return "eQSL call"; case ID_EQPASS: return "eQSL pass"; case ID_EQQTH: return "eQSL QTH nickname"; case ID_EQFRAME: return "eQSL Frame"; case ID_EQDL: return "Download eQSL"; case ID_BOOKS: return "Books"; case ID_KIWI: return "KiwiSDR"; case ID_KSTATION: return "Kiwi station"; case ID_KMODE: return "Kiwi mode"; case ID_KBW: return "Kiwi BW"; case ID_KPLAY: return "Kiwi play"; case ID_MUTE: return "Speaker on/off";
     case ID_RESET: return "Reset"; case ID_KCALL: return "Kiwi callsign"; case ID_SAVERPICK: return "Saver picker"; case ID_MASTER: return "Master Reset"; case ID_MASTERYES: return "Master confirm"; case ID_MASTERNO: return "Master cancel"; case ID_REBOOT: return "Reboot"; case ID_KBAND: return "Kiwi band"; case ID_DIGI: return "Digi"; case ID_DIGIBAND: return "Digi band"; case ID_DIGICLEAR: return "Digi clear";
     case ID_SETBACK: return "Settings back"; case ID_WXALERT: return "Wx alert alarm"; case ID_NEWSCATS: return "News categories";
     case ID_UP: return "List Up"; case ID_DOWN: return "List Down";
@@ -2123,7 +2127,7 @@ static void act(int id) {
                   { int total = (songView == 1 || songView == 2) ? (int)songCats.size() : (int)songs.size();
                     if (listTop + ROWS < total) { listTop += ROWS; drawList(); return; } } break;
     case ID_SET: { Preferences pr; if(pr.begin("shelf",true)){ setSsid=pr.getString("ssid",""); setPass=pr.getString("pass",""); pr.end(); }
-                   { Preferences e; if(e.begin("eqsl",true)){ setEqCall=e.getString("call",""); setEqPass=e.getString("pass",""); e.end(); } }
+                   { Preferences e; if(e.begin("eqsl",true)){ setEqCall=e.getString("call",""); setEqPass=e.getString("pass",""); setEqQth=e.getString("qth",""); e.end(); } }
                    setOpen=true; setPage=0; rebootArmAt=resetArmAt=0; { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn=false; } drawSettings(); return; }
     case ID_SSID: kbField=0; kbBuf=setSsid; kbTitle="Wi-Fi name"; kbOpen=true; drawKeyboard(); return;
     case ID_PASS: kbField=1; kbBuf=setPass; kbTitle="Wi-Fi password"; kbOpen=true; drawKeyboard(); return;
@@ -2136,7 +2140,8 @@ static void act(int id) {
     case ID_EQFRAME: frameStart(true); return;
     case ID_EQCALL: kbField=2; kbBuf=setEqCall; kbTitle="eQSL callsign"; kbOpen=true; drawKeyboard(); return;
     case ID_EQPASS: kbField=3; kbBuf=setEqPass; kbTitle="eQSL password"; kbOpen=true; drawKeyboard(); return;
-    case ID_EQDL: { Preferences e; if(e.begin("eqsl",false)){ e.putString("call",setEqCall); e.putString("pass",setEqPass); e.end(); }
+    case ID_EQQTH: kbField=8; kbBuf=setEqQth; kbTitle="eQSL QTH nickname"; kbOpen=true; drawKeyboard(); return;
+    case ID_EQDL: { Preferences e; if(e.begin("eqsl",false)){ e.putString("call",setEqCall); e.putString("pass",setEqPass); e.putString("qth",setEqQth); e.end(); }
                     eqslStartDownload(); drawSettings(); return; }
     case ID_BOOKS: booksOpen = true; drawBooks(); return;
     case ID_RPREV: readerOff = readerOff > 1600 ? readerOff - 1600 : 0; readerSave(); drawReader(); return;
@@ -2472,6 +2477,9 @@ bool p4UiTick() {
                             if (kbField==6) { String c=kbBuf; c.trim(); c.toUpperCase();
                               String clean; for (size_t i=0;i<c.length();i++) if (isalnum((uint8_t)c[i])||c[i]=='-'||c[i]=='/') clean+=c[i];
                               if (clean.length()) kiwiCfgSet("call", clean); drawSettings(); }
+                            else if (kbField==8) { setEqQth=kbBuf; setEqQth.trim();
+                              Preferences e; if (e.begin("eqsl",false)) { e.putString("qth",setEqQth); e.end(); }
+                              drawSettings(); }
                             else if (kbField==7) { songSearch=kbBuf; songSearch.trim(); songFilter="Search: "+songSearch;
                               songView = songSearch.length() ? 3 : 0; applySongView(); drawList(); }
                             else if (kbField>=4) { bookQuery=kbBuf; bookResults=true;
@@ -2479,7 +2487,7 @@ bool p4UiTick() {
                             else { if (kbField==0) setSsid=kbBuf; else if (kbField==1) setPass=kbBuf;
                                    else if (kbField==2) setEqCall=kbBuf; else setEqPass=kbBuf;
                                    if (kbField==2 || kbField==3) { Preferences e;
-                                     if (e.begin("eqsl",false)) { e.putString("call",setEqCall); e.putString("pass",setEqPass); e.end(); } }
+                                     if (e.begin("eqsl",false)) { e.putString("call",setEqCall); e.putString("pass",setEqPass); e.putString("qth",setEqQth); e.end(); } }
                                    drawSettings(); } }
         else if (k == -6) { kbOpen=false; swallow=true;
                             if (kbField==7) drawList();

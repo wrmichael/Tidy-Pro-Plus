@@ -1,5 +1,8 @@
 // LibriVox (public-domain audiobooks, librivox.org API; audio from archive.org)
-// and Project Gutenberg (gutendex.com catalog, plain-text files).
+// and Project Gutenberg (gutenberg.org OPDS search + plain-text files;
+// gutendex.com kept only as a fallback - it was timing out at 25-30 s on
+// every search on 2026-12-20, while OPDS answered 'Alice' in under 1 s
+// with Alice's Adventures in Wonderland, id 11, as the first book).
 // Downloads run in a background task, skip existing files (resumable), one at a
 // time with pauses between catalog requests. Playback resumes chapter+position.
 #if defined(SHELF_P4)
@@ -115,6 +118,54 @@ static bool httpsGetFile(String url, const String& dest) {
   return false;
 }
 
+// ---- Project Gutenberg via OPDS (gutenberg.org), gutendex as fallback
+struct BookHit { String id, title, author, extra; };
+static String xmlUnesc(String s) {
+  s.replace("&lt;", "<"); s.replace("&gt;", ">"); s.replace("&quot;", "\"");
+  s.replace("&apos;", "'"); s.replace("&#39;", "'"); s.replace("&amp;", "&");
+  return s;
+}
+static String xmlTag(const String& xml, const char* tag) {
+  String open = String("<") + tag, close = String("</") + tag + ">";
+  int a = xml.indexOf(open); if (a < 0) return "";
+  int gt = xml.indexOf('>', a); if (gt < 0) return "";
+  int b = xml.indexOf(close, gt); if (b < 0) return "";
+  return xmlUnesc(xml.substring(gt + 1, b));
+}
+// Parse OPDS search entries: book entries have <id>.../ebooks/<n>.opds</id>,
+// <title> and <content type="text">author</content>. The leading Authors /
+// Subjects navigation entries (search.opds ids) are skipped.
+static int opdsParse(const String& xml, std::vector<BookHit>& hits, int maxHits) {
+  int pos = 0, added = 0;
+  while ((int)hits.size() < maxHits) {
+    int a = xml.indexOf("<entry>", pos); if (a < 0) break;
+    int b = xml.indexOf("</entry>", a); if (b < 0) break;
+    String e = xml.substring(a, b); pos = b + 8;
+    String idUrl = xmlTag(e, "id");
+    int eb = idUrl.indexOf("/ebooks/");
+    if (eb < 0 || !idUrl.endsWith(".opds") || idUrl.indexOf("search.opds") >= 0) continue;
+    String id = idUrl.substring(eb + 8, idUrl.length() - 5);
+    bool numeric = id.length() > 0;
+    for (size_t i = 0; i < id.length(); i++) if (!isdigit((uint8_t)id[i])) numeric = false;
+    if (!numeric) continue;
+    String title = xmlTag(e, "title"); title.trim();
+    if (!title.length()) continue;
+    String author = xmlTag(e, "content"); author.trim();
+    hits.push_back({id, title, author, "Project Gutenberg #" + id});
+    added++;
+  }
+  return added;
+}
+static int opdsSearch(const String& q, std::vector<BookHit>& hits, int maxHits) {
+  String body;
+  String u = "https://www.gutenberg.org/ebooks/search.opds/?query=" + urlEnc(q);
+  int code = httpsGet(u, body, 1024 * 1024);
+  Serial.printf("[books] gutenberg OPDS code %d body %u\n", code, (unsigned)body.length());
+  if (code != 200) return code;
+  opdsParse(body, hits, maxHits);
+  return 200;
+}
+
 // ---- download task (kind: 0 LibriVox id, 1 Gutenberg id)
 static String s_dlId; static int s_dlKind = 0;
 static void dlTask(void*) {
@@ -146,26 +197,42 @@ static void dlTask(void*) {
     s_status = "LibriVox: " + title + " - " + String(got) + " new, " + String(skipped) +
                " already had, " + String(failed) + " failed";
   } else {
+    // Title from the book's OPDS entry, text from the standard cache URL
+    // (cache/epub/<id>/pg<id>.txt). Gutendex only if that fails.
     s_status = "Gutenberg: fetching book info...";
-    String body;
-    if (httpsGet("https://gutendex.com/books/" + s_dlId, body, 512 * 1024) != 200) {
-      s_status = "Gutenberg: catalog fetch failed"; s_busy = false; vTaskDelete(nullptr); return;
+    String title, txt = "https://www.gutenberg.org/cache/epub/" + s_dlId + "/pg" + s_dlId + ".txt";
+    {
+      String body;
+      if (httpsGet("https://www.gutenberg.org/ebooks/" + s_dlId + ".opds", body, 512 * 1024) == 200) {
+        std::vector<BookHit> hits;
+        if (opdsParse(body, hits, 1)) title = hits[0].title;
+        if (!title.length()) {   // single-book feed: title may be the feed title
+          int a = body.indexOf("<entry>");
+          if (a >= 0) title = xmlTag(body.substring(a), "title");
+        }
+      }
     }
-    JsonDocument doc(&psAlloc);
-    if (deserializeJson(doc, body)) { s_status = "Gutenberg: bad catalog data"; s_busy = false; vTaskDelete(nullptr); return; }
-    String title = safeName(doc["title"] | "book");
-    String txt;
-    for (JsonPair kv : doc["formats"].as<JsonObject>()) {
-      String k = kv.key().c_str();
-      if (k.startsWith("text/plain")) { txt = kv.value().as<String>(); if (k.indexOf("utf-8") >= 0) break; }
-    }
-    if (!txt.length()) { s_status = "Gutenberg: no plain-text version"; s_busy = false; vTaskDelete(nullptr); return; }
+    if (!title.length()) title = "Gutenberg " + s_dlId;
+    title = safeName(title);
     mkdirs("/Books/Gutenberg");
     String dest = "/Books/Gutenberg/" + title + ".txt";
     if (store->exists(dest)) s_status = "Gutenberg: already have " + title;
     else {
       s_status = "Gutenberg: downloading " + title + "...";
-      s_status = httpsGetFile(txt, dest) ? "Gutenberg: saved " + title : "Gutenberg: download failed";
+      bool ok = httpsGetFile(txt, dest);
+      if (!ok) {   // fallback: ask gutendex for a plain-text format URL
+        String body;
+        if (httpsGet("https://gutendex.com/books/" + s_dlId, body, 512 * 1024) == 200) {
+          JsonDocument doc(&psAlloc);
+          if (!deserializeJson(doc, body))
+            for (JsonPair kv : doc["formats"].as<JsonObject>()) {
+              String k = kv.key().c_str();
+              if (k.startsWith("text/plain")) { txt = kv.value().as<String>(); if (k.indexOf("utf-8") >= 0) break; }
+            }
+          if (txt.length()) ok = httpsGetFile(txt, dest);
+        }
+      }
+      s_status = ok ? "Gutenberg: saved " + title : "Gutenberg: download failed";
     }
   }
   Serial.printf("[books] %s\n", s_status.c_str());
@@ -211,7 +278,6 @@ lv.onclick=()=>search('lv');pg.onclick=()=>search('pg');localBooks();poll();
 
 // ---- on-screen search (same catalogs as the web page)
 bool booksBusy() { return s_busy; }
-struct BookHit { String id, title, author, extra; };
 static std::vector<BookHit> s_hits; static String s_searchQ; static int s_searchKind = 0;
 static volatile bool s_searchBusy = false;
 int booksSearchCount() { return s_searchBusy ? -1 : (int)s_hits.size(); }
@@ -237,37 +303,35 @@ static void searchTask(void*) {
         }
     }
   } else {
-    // gutendex returns 32 full records incl. long summaries: body can pass
-    // 1 MB. Cap 4 MB (PSRAM), parse with a filter, retry once, then fall
-    // back to plain HTTP (redirects) with a shorter query.
-    int code = -1;
-    const char* tries[3] = {"https://gutendex.com/books/?languages=en&search=",
-                            "https://gutendex.com/books/?search=",
-                            "http://gutendex.com/books/?search="};
-    for (int a = 0; a < 3 && code != 200; a++) {
-      if (a) { s_status = "Gutenberg: retrying (" + String(a + 1) + "/3)..."; delay(800); }
-      code = httpsGet(String(tries[a]) + urlEnc(s_searchQ), body, 4 * 1024 * 1024);
-      Serial.printf("[books] gutendex try %d code %d body %u\n", a, code, (unsigned)body.length());
-    }
-    if (code != 200) {
-      s_status = String("Gutenberg search failed (") +
-                 (code == -3 ? "timed out" : code == -2 ? "result too big" : code == -1 ? "no connection" : "HTTP " + String(code)) +
-                 ") - tap Search Gutenberg to retry";
-      s_searchBusy = false; vTaskDelete(nullptr); return;
-    }
-    {
-      JsonDocument filter(&psAlloc);
-      filter["results"][0]["id"] = true; filter["results"][0]["title"] = true;
-      filter["results"][0]["authors"][0]["name"] = true; filter["results"][0]["download_count"] = true;
-      JsonDocument doc(&psAlloc);
-      if (!deserializeJson(doc, body, DeserializationOption::Filter(filter)))
-        for (JsonObject b : doc["results"].as<JsonArray>()) {
-          String author;
-          for (JsonObject a : b["authors"].as<JsonArray>()) { if (author.length()) author += ", "; author += String(a["name"] | ""); }
-          s_hits.push_back({String(b["id"] | 0), String(b["title"] | ""), author,
-                            String(b["download_count"] | 0) + " downloads"});
-          if (s_hits.size() >= 12) break;
-        }
+    // OPDS first (fast, ~60 KB). Gutendex only as a fallback: it returns
+    // 32 full records incl. long summaries (body can pass 1 MB) and was
+    // timing out entirely on 2026-12-20.
+    int code = opdsSearch(s_searchQ, s_hits, 12);
+    if (s_hits.empty()) {
+      s_status = "Gutenberg: trying backup catalog...";
+      code = httpsGet("https://gutendex.com/books/?languages=en&search=" + urlEnc(s_searchQ),
+                      body, 4 * 1024 * 1024);
+      Serial.printf("[books] gutendex fallback code %d body %u\n", code, (unsigned)body.length());
+      if (code == 200) {
+        JsonDocument filter(&psAlloc);
+        filter["results"][0]["id"] = true; filter["results"][0]["title"] = true;
+        filter["results"][0]["authors"][0]["name"] = true; filter["results"][0]["download_count"] = true;
+        JsonDocument doc(&psAlloc);
+        if (!deserializeJson(doc, body, DeserializationOption::Filter(filter)))
+          for (JsonObject b : doc["results"].as<JsonArray>()) {
+            String author;
+            for (JsonObject a : b["authors"].as<JsonArray>()) { if (author.length()) author += ", "; author += String(a["name"] | ""); }
+            s_hits.push_back({String(b["id"] | 0), String(b["title"] | ""), author,
+                              String(b["download_count"] | 0) + " downloads"});
+            if (s_hits.size() >= 12) break;
+          }
+      }
+      if (s_hits.empty() && code != 200) {
+        s_status = String("Gutenberg search failed (") +
+                   (code == -3 ? "timed out" : code == -2 ? "result too big" : code == -1 ? "no connection" : "HTTP " + String(code)) +
+                   ") - tap Search Gutenberg to retry";
+        s_searchBusy = false; vTaskDelete(nullptr); return;
+      }
     }
   }
   if (s_searchKind && s_hits.empty()) s_status = "Gutenberg: no matches for " + s_searchQ;
@@ -309,6 +373,14 @@ bool handleBooksApi(AsyncWebServerRequest* r, const String& url, WebRequestMetho
                  jsonEsc(String(b["num_sections"] | "") + " chapters, " + String(b["totaltime"] | "")) + "\"}";
         }
     } else {
+      std::vector<BookHit> hits;
+      opdsSearch(q, hits, 20);
+      for (auto& h : hits) {
+        if (out.length() > 1) out += ",";
+        out += "{\"id\":\"" + h.id + "\",\"title\":\"" + jsonEsc(h.title) +
+               "\",\"author\":\"" + jsonEsc(h.author) + "\",\"extra\":\"" + jsonEsc(h.extra) + "\"}";
+      }
+      if (!hits.empty()) { sendJson(r, 200, out + "]"); return true; }
       String u = "https://gutendex.com/books/?languages=en&search=" + urlEnc(q);
       int code = httpsGet(u, body, 4 * 1024 * 1024);
       if (code != 200) { s_status = "Gutenberg search failed (" + String(code) + ") - retry"; sendJson(r, 200, "[]"); return true; }
