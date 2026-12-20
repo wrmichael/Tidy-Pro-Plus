@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <WiFi.h>
 #include <Preferences.h>
+#include <nvs_flash.h>
 #include <math.h>
 
 void shelfUiNextPage();                             // main.cpp
@@ -339,7 +340,24 @@ static int kiwiMode = 1, kiwiBw = 2;                   // LSB, 2400
 static const char* KIWI_MODES[] = {"am", "lsb", "usb", "cw"};
 static const int KIWI_BWS[] = {500, 1800, 2400, 4500, 9000};
 static const Btn kbF[6] = {{24,180,150,70},{190,180,150,70},{356,180,150,70},{522,180,150,70},{688,180,150,70},{854,180,150,70}};
-static const Btn kbMode = {24,280,220,70}, kbBw = {270,280,220,70}, kbPlay = {516,280,220,70}, kbStop = {762,280,242,70}, kbStation = {24,368,620,56}, kbDigi = {668,368,336,56};
+static const Btn kbMode = {24,280,220,70}, kbBw = {270,280,220,70}, kbPlay = {516,280,220,70}, kbStop = {762,280,242,70}, kbStation = {24,368,420,56}, kbBand = {460,368,192,56}, kbDigi = {668,368,336,56};
+// Ham band presets for the Band button: tap cycles 160m -> 10m, jumping to a
+// usual SSB/CW spot with the customary sideband (LSB below 10 MHz, USB above;
+// 30m is CW/data only, so it lands on CW). Fine tune with the +/- buttons.
+struct KiwiBand { const char* name; double freq; int mode; int bw; double lo, hi; };
+static const KiwiBand KIWI_BANDS[] = {
+  {"160m", 1900.0, 1, 2, 1800, 2000}, {"80m", 3850.0, 1, 2, 3500, 4000},
+  {"60m", 5330.5, 2, 2, 5330, 5405},  {"40m", 7200.0, 1, 2, 7000, 7300},
+  {"30m", 10120.0, 3, 0, 10100, 10150}, {"20m", 14250.0, 2, 2, 14000, 14350},
+  {"17m", 18130.0, 2, 2, 18068, 18168}, {"15m", 21300.0, 2, 2, 21000, 21450},
+  {"12m", 24950.0, 2, 2, 24890, 24990}, {"10m", 28400.0, 2, 2, 28000, 29700},
+};
+static const int NKBAND = sizeof(KIWI_BANDS) / sizeof(KIWI_BANDS[0]);
+static int kiwiBand = 3;                       // 40m, matches the 7100 start freq
+static int kiwiBandOf(double f) {              // band containing f, or -1
+  for (int i = 0; i < NKBAND; i++) if (f >= KIWI_BANDS[i].lo && f <= KIWI_BANDS[i].hi) return i;
+  return -1;
+}
 static void drawKiwi() {
   p4lcd::Batch batch;   // compose in shadow, present once (no flicker)
   p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK);
@@ -357,6 +375,8 @@ static void drawKiwi() {
   p4lcd::button(kbPlay, "Play", F_BTN, ACCENT, BLACK, EDGE);
   p4lcd::button(kbStop, "Stop", F_BTN, FACE, INK, EDGE);
   p4lcd::button(kbStation, (String("Station: ") + KIWI_STATIONS[kiwiStation].name + "  >").c_str(), F_BTN, FACE, INK, EDGE);
+  { int cur = kiwiBandOf(kiwiFreq); if (cur >= 0) kiwiBand = cur;
+    p4lcd::button(kbBand, (String("Band: ") + (cur >= 0 ? KIWI_BANDS[cur].name : "--") + "  >").c_str(), F_BTN, FACE, INK, EDGE); }
   p4lcd::button(kbDigi, "Digi decoder", F_BTN, ACCENT, BLACK, EDGE);
   p4lcd::text(24, 440, (String("Direct from Shelf (no relay). One personal connection, identified as ") + kiwiCfg("call", "AC9HP") + " (Settings).").c_str(), F_INFO, DIM, BLACK, 1, 980);
   p4lcd::text(24, 472, "Respect the receiver owner's slot and time limits; Stop frees it.", F_INFO, DIM, BLACK);
@@ -600,13 +620,60 @@ static void drawSettings() {
   row(sbKiwiCall, "Kiwi callsign: " + kiwiCfg("call", "AC9HP"));
   { int sp = saverPick();
     p4lcd::button(sbSaverPick, (String("Screen saver: ") + (sp < 0 ? "Cycle all" : SAVER_NAMES[sp]) + " >").c_str(), F_BTN, FACE, INK, EDGE); }
-  p4lcd::text(24,466,eqslStatus().c_str(),F_INFO,DIM,BLACK,1,476);
-  p4lcd::text(24,496,"Reset erases settings/Wi-Fi, keeps SD files.",F_INFO,DIM,BLACK,1,476);
+  p4lcd::text(24,438,eqslStatus().c_str(),F_INFO,DIM,BLACK,1,476);
+  p4lcd::text(24,466,"Reset settings: keeps SD files.",F_INFO,DIM,BLACK,1,476);
+  p4lcd::text(24,496,"Master Reset: erases settings AND all SD files.",F_INFO,WARN,BLACK,1,476);
   {
-    p4lcd::button({524,462,476,56}, millis() - resetArmAt < 6000 && resetArmAt ? "Tap again to RESET ALL" : "Reset settings...",
+    p4lcd::button({524,462,232,56}, millis() - resetArmAt < 6000 && resetArmAt ? "Tap again: RESET" : "Reset settings...",
                   F_BTN, millis() - resetArmAt < 6000 && resetArmAt ? WARN : FACE,
-                  millis() - resetArmAt < 6000 && resetArmAt ? BLACK : INK, EDGE); }
+                  millis() - resetArmAt < 6000 && resetArmAt ? BLACK : INK, EDGE);
+    p4lcd::button({768,462,232,56}, "Master Reset...", F_BTN, WARN, BLACK, EDGE); }
   p4lcd::button(bClose,"Close",F_BTN,FACE,INK,EDGE);
+}
+// ---- master reset: erase ALL settings (whole NVS) + every file on the
+// card/flash, behind three separate full-screen warning confirmations.
+static int masterStep = 0;                       // 0 closed, 1..3 warning screens
+static const Btn mbCancel = {24, 492, 460, 72}, mbYes = {540, 492, 460, 72};
+static void drawMasterReset() {
+  p4lcd::Batch batch;
+  p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, 0x2000);
+  char h[64]; snprintf(h, sizeof h, "MASTER RESET  -  warning %d of 3", masterStep);
+  p4lcd::text(24, 20, h, F_TITLE, WARN, 0x2000);
+  const char* lines[3][5] = {
+    {"This erases EVERYTHING on this Shelf:", "all settings, Wi-Fi, passwords, themes, callsigns,", "AND every file on the SD card (music, books,", "photos, videos, eQSL cards, logs).", "Nothing is backed up. This cannot be undone."},
+    {"Are you sure? Your whole library goes:", "every song, audiobook, book, picture and video", "on the card will be deleted, along with all", "settings and saved passwords.", "Tap Cancel now to keep everything."},
+    {"FINAL WARNING.", "Tap ERASE EVERYTHING and the card is wiped", "and all settings are erased, then the Shelf", "restarts like new. There is no undo.", "Last chance - Cancel keeps everything."},
+  };
+  for (int i = 0; i < 5; i++) p4lcd::text(24, 110 + i * 52, lines[masterStep - 1][i], F_TITLE, INK, 0x2000, 1, 980);
+  p4lcd::button(mbCancel, "Cancel - keep everything", F_BTN, ACCENT, BLACK, EDGE);
+  p4lcd::button(mbYes, masterStep < 3 ? "I understand, continue" : "ERASE EVERYTHING", F_BTN, WARN, BLACK, EDGE);
+}
+static int masterWipeDir(const String& path, int depth) {   // returns files deleted
+  int n = 0;
+  std::vector<String> dirs;
+  File d = store->open(path);
+  if (!d || !d.isDirectory()) return 0;
+  for (File f = d.openNextFile(); f; f = d.openNextFile()) {
+    String name = f.name(); bool isDir = f.isDirectory(); f.close();
+    if (name == "." || name == "..") continue;
+    String full = (path == "/" ? String("/") : path + "/") + name;
+    if (isDir) dirs.push_back(full);
+    else if (store->remove(full)) n++;
+  }
+  d.close();
+  if (depth < 12) for (auto& sub : dirs) { n += masterWipeDir(sub, depth + 1); store->rmdir(sub); }
+  return n;
+}
+static void masterResetNow() {
+  drawWait("Master reset: erasing everything...");
+  spkStop(); eqslStopDownload();
+  int files = 0;
+  { FsGuard g; if (store) files = masterWipeDir("/", 0); }
+  Serial.printf("[shelf] master reset: %d files deleted\n", files);
+  nvs_flash_erase();                             // every settings namespace + Wi-Fi
+  nvs_flash_init();
+  drawWait("Erased. Restarting like new...");
+  delay(600); ESP.restart();
 }
 static const char* KB_ROWS[4] = {"1234567890-","qwertyuiop","asdfghjkl","zxcvbnm.,"};
 static const char* KB_SYM[4] = {"!@#$%^&*()","-_=+[]{};:","'\"<>,.?/|","`~\\"};
@@ -1087,8 +1154,13 @@ static void drawNewsCats() {
 // ---- touches
 static int pressedId = -1;                                       // what the finger went down on
 static bool fingerOnPage = false, swallow = false;
-enum { ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_RADIO, ID_MUTE, ID_SAVER, ID_SET, ID_SSID, ID_PASS, ID_SAVE, ID_FORGET, ID_THEME, ID_FRAME, ID_HOT, ID_EQCALL, ID_EQPASS, ID_EQFRAME, ID_EQDL, ID_KIWI, ID_KSTATION, ID_KMODE, ID_KBW, ID_KPLAY, ID_BOOKS, ID_RPREV, ID_RNEXT, ID_RREAD, ID_APPS, ID_WXNOAA, ID_WXRADAR, ID_WXSTOP, ID_WXALERT, ID_NEWSCATS, ID_KCALL, ID_SAVERPICK, ID_RESET, ID_DIGI, ID_DIGIBAND, ID_DIGICLEAR, ID_DIGIMODE = 140, ID_KF = 150, ID_ROW = 200, ID_BROW = 300, ID_APP = 400, ID_MROW = 500 };
+enum { ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_RADIO, ID_MUTE, ID_SAVER, ID_SET, ID_SSID, ID_PASS, ID_SAVE, ID_FORGET, ID_THEME, ID_FRAME, ID_HOT, ID_EQCALL, ID_EQPASS, ID_EQFRAME, ID_EQDL, ID_KIWI, ID_KSTATION, ID_KMODE, ID_KBW, ID_KPLAY, ID_BOOKS, ID_RPREV, ID_RNEXT, ID_RREAD, ID_APPS, ID_WXNOAA, ID_WXRADAR, ID_WXSTOP, ID_WXALERT, ID_NEWSCATS, ID_KCALL, ID_SAVERPICK, ID_RESET, ID_DIGI, ID_DIGIBAND, ID_DIGICLEAR, ID_KBAND, ID_MASTER, ID_MASTERYES, ID_MASTERNO, ID_DIGIMODE = 140, ID_KF = 150, ID_ROW = 200, ID_BROW = 300, ID_APP = 400, ID_MROW = 500 };
 static int hit(int x, int y) {
+  if (masterStep) {
+    if (p4lcd::inBtn(mbCancel, x, y)) return ID_MASTERNO;
+    if (p4lcd::inBtn(mbYes, x, y)) return ID_MASTERYES;
+    return -1;
+  }
   if (kbOpen || frameOpen) return -1;
   if (readerOpen) {
     if (p4lcd::inBtn(bClose,x,y)) return ID_CLOSE;
@@ -1130,7 +1202,8 @@ static int hit(int x, int y) {
     if (p4lcd::inBtn({524,350,476,50},x,y)) return ID_NEWSCATS;
     if (p4lcd::inBtn(sbKiwiCall,x,y)) return ID_KCALL;
     if (p4lcd::inBtn(sbSaverPick,x,y)) return ID_SAVERPICK;
-    if (p4lcd::inBtn({524,462,476,56},x,y)) return ID_RESET;
+    if (p4lcd::inBtn({524,462,232,56},x,y)) return ID_RESET;
+    if (p4lcd::inBtn({768,462,232,56},x,y)) return ID_MASTER;
     return -1;
   }
   if (digiOpen) {
@@ -1148,6 +1221,7 @@ static int hit(int x, int y) {
     if (p4lcd::inBtn(kbMode, x, y)) return ID_KMODE;
     if (p4lcd::inBtn(kbBw, x, y)) return ID_KBW;
     if (p4lcd::inBtn(kbStation, x, y)) return ID_KSTATION;
+    if (p4lcd::inBtn(kbBand, x, y)) return ID_KBAND;
     if (p4lcd::inBtn(kbPlay, x, y)) return ID_KPLAY;
     if (p4lcd::inBtn(kbStop, x, y)) return M_STOP;
     return -1;
@@ -1251,7 +1325,7 @@ static const char* idName(int id) {
     case ID_RADIO: return "Radio"; case ID_SAVER: return "Screen saver";
     case ID_SET: return "Settings"; case ID_THEME: return "Theme"; case ID_FRAME: return "Photo Frame";
     case ID_SSID: return "Wi-Fi name"; case ID_PASS: return "Wi-Fi pass"; case ID_SAVE: return "Save Wi-Fi"; case ID_FORGET: return "Forget Wi-Fi"; case ID_HOT: return "Hotspot"; case ID_EQCALL: return "eQSL call"; case ID_EQPASS: return "eQSL pass"; case ID_EQFRAME: return "eQSL Frame"; case ID_EQDL: return "Download eQSL"; case ID_BOOKS: return "Books"; case ID_KIWI: return "KiwiSDR"; case ID_KSTATION: return "Kiwi station"; case ID_KMODE: return "Kiwi mode"; case ID_KBW: return "Kiwi BW"; case ID_KPLAY: return "Kiwi play"; case ID_MUTE: return "Speaker on/off";
-    case ID_RESET: return "Reset"; case ID_KCALL: return "Kiwi callsign"; case ID_SAVERPICK: return "Saver picker"; case ID_DIGI: return "Digi"; case ID_DIGIBAND: return "Digi band"; case ID_DIGICLEAR: return "Digi clear";
+    case ID_RESET: return "Reset"; case ID_KCALL: return "Kiwi callsign"; case ID_SAVERPICK: return "Saver picker"; case ID_MASTER: return "Master Reset"; case ID_MASTERYES: return "Master confirm"; case ID_MASTERNO: return "Master cancel"; case ID_KBAND: return "Kiwi band"; case ID_DIGI: return "Digi"; case ID_DIGIBAND: return "Digi band"; case ID_DIGICLEAR: return "Digi clear";
     case ID_UP: return "List Up"; case ID_DOWN: return "List Down";
     case ID_ALL: return "Play all"; case ID_SHUFALL: return "Shuffle all"; case ID_CLOSE: return "Close";
     default: return id >= ID_MROW ? "Media row" : id >= ID_APP ? APPS[id - ID_APP].label : id >= ID_BROW ? "Book row" : id >= ID_ROW ? "Row" : id >= ID_KF ? "Kiwi freq" : "none";
@@ -1268,6 +1342,9 @@ static void act(int id) {
     case M_VUP: spkSetVol(spkVol() + 5); break;
     case M_SHUF: spkSetShuffle(!spkShuffle()); break;
     case ID_APPS: appsOpen = true; drawLauncher(); return;
+    case ID_MASTER: masterStep = 1; drawMasterReset(); return;
+    case ID_MASTERNO: masterStep = 0; drawSettings(); return;
+    case ID_MASTERYES: if (masterStep < 3) { masterStep++; drawMasterReset(); } else masterResetNow(); return;
     case ID_RESET:
       if (resetArmAt && millis() - resetArmAt < 6000) {
         drawWait("Resetting settings...");
@@ -1332,6 +1409,10 @@ static void act(int id) {
     case ID_KIWI: kiwiOpen = true; drawKiwi(); return;
     case ID_KMODE: kiwiMode = (kiwiMode + 1) % 4; kiwiTune(); drawKiwi(); return;
     case ID_KBW: kiwiBw = (kiwiBw + 1) % 5; kiwiTune(); drawKiwi(); return;
+    case ID_KBAND: { int cur = kiwiBandOf(kiwiFreq); kiwiBand = ((cur >= 0 ? cur : kiwiBand) + 1) % NKBAND;
+        kiwiFreq = KIWI_BANDS[kiwiBand].freq; kiwiMode = KIWI_BANDS[kiwiBand].mode; kiwiBw = KIWI_BANDS[kiwiBand].bw;
+        Serial.printf("[kiwi] band %s %.1f kHz %s\n", KIWI_BANDS[kiwiBand].name, kiwiFreq, KIWI_MODES[kiwiMode]);
+        kiwiTune(); drawKiwi(); return; }
     case ID_KSTATION: kiwiStation = (kiwiStation + 1) % NKIWI; kiwiCfgSet("host", KIWI_STATIONS[kiwiStation].host); if (spkActive()) kiwiPlay(); drawKiwi(); return;
     case ID_KPLAY: if (digiOpen) { digiTune(true); drawDigi(); } else { kiwiPlay(); drawKiwi(); } return;
     case ID_ALL: playSongs(0, false); return;
@@ -1537,7 +1618,7 @@ bool p4UiTick() {
         if (appsOpen) drawLauncher();
         else { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn = true; drawMain(); } }
       else if (!screenIsOn()) { screenWake(); p4lcd::backlight(100); swallow = true; if (listOpen) drawList(); else if (digiOpen) drawDigi(); else if (kiwiOpen) drawKiwi(); else if (radioOpen) drawRadio(); }
-      else if (!listOpen && !radioOpen && !setOpen && !kbOpen && !booksOpen && !readerOpen && !kiwiOpen && !digiOpen && !saverOpen && !frameOpen && !appsOpen && !mediaOpen && !voiceOpen && !wxOpen && !newsOpen && !newsCatsOpen && x >= p4lcd::X0 - 6 && x < p4lcd::X0 + 128 * p4lcd::SCALE + 6 && y >= p4lcd::Y0 - 6 && y < p4lcd::Y0 + 64 * p4lcd::SCALE + 6) { fingerOnPage = true; screenWake(); }
+      else if (!masterStep && !listOpen && !radioOpen && !setOpen && !kbOpen && !booksOpen && !readerOpen && !kiwiOpen && !digiOpen && !saverOpen && !frameOpen && !appsOpen && !mediaOpen && !voiceOpen && !wxOpen && !newsOpen && !newsCatsOpen && x >= p4lcd::X0 - 6 && x < p4lcd::X0 + 128 * p4lcd::SCALE + 6 && y >= p4lcd::Y0 - 6 && y < p4lcd::Y0 + 64 * p4lcd::SCALE + 6) { fingerOnPage = true; screenWake(); }
       else { screenWake(); pressedId = hit(x, y);
              esp_rom_printf("[shelf touch %lu ms] pressed id %d (%s)\n", (unsigned long)millis(), pressedId, idName(pressedId));
              drawId(pressedId, true); }
@@ -1595,5 +1676,5 @@ bool p4UiTick() {
   }
   return fingerOnPage && !swallow;
 }
-bool p4UiListOpen() { return listOpen || radioOpen || setOpen || kbOpen || booksOpen || readerOpen || kiwiOpen || digiOpen || saverOpen || frameOpen || appsOpen || mediaOpen || voiceOpen || wxOpen || newsOpen || newsCatsOpen; }
+bool p4UiListOpen() { return masterStep || listOpen || radioOpen || setOpen || kbOpen || booksOpen || readerOpen || kiwiOpen || digiOpen || saverOpen || frameOpen || appsOpen || mediaOpen || voiceOpen || wxOpen || newsOpen || newsCatsOpen; }
 #endif
