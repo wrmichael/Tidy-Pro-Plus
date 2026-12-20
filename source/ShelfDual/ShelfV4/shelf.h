@@ -105,6 +105,8 @@ struct UploadCtx {           // multipart uploads (also freed with free())
   uint32_t synced;           // bytes safely on the card so far
   uint8_t retries;           // blocks that needed a second try
   size_t fill;               // bytes waiting in buf (written to the card in big blocks)
+  uint32_t bytes;            // bytes received for current file (progress log)
+  uint32_t lastLogMB;
   uint8_t buf[1];            // UPLOAD_BUF bytes (flexible size, same block)
 };
 #define UPLOAD_BUF (16 * 1024)

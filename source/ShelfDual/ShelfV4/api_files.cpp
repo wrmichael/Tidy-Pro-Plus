@@ -2,6 +2,9 @@
 // Mirrors the file routes in The Shelf's server.js so its own web app works unchanged.
 #include "shelf.h"
 #if defined(SHELF_P4)
+#include "kiwi_relay_py.h"
+#endif
+#if defined(SHELF_P4)
 #include "p4_speaker.h"
 #include "p4_books.h"
 #endif
@@ -295,9 +298,14 @@ void handleUploadPart(AsyncWebServerRequest* r, const String& filename, size_t i
     u->fill = 0; u->synced = 0;
     strlcpy(u->full, (dir + "/" + name).c_str(), sizeof u->full);
     r->_tempFile = store->open(u->full, FILE_WRITE);
-    if (!r->_tempFile) { u->err = 4; return; }
+    if (!r->_tempFile) { u->err = 4; Serial.printf("[shelf] upload FAIL create %s\n", u->full); return; }
+    u->bytes = 0; u->lastLogMB = 0;
+    Serial.printf("[shelf] upload start %s/%s\n", u->cat, u->saved);
   }
   if (u->err || !r->_tempFile) return;
+  u->bytes += len;
+  if (u->bytes >> 20 != u->lastLogMB) { u->lastLogMB = u->bytes >> 20;
+    Serial.printf("[shelf] upload %s %lu MB\n", u->saved, (unsigned long)u->lastLogMB); }
   while (len) {
     size_t n = std::min(len, (size_t)UPLOAD_BUF - u->fill);
     memcpy(u->buf + u->fill, data, n); u->fill += n; data += n; len -= n;
@@ -319,7 +327,7 @@ void filesUploadDone(AsyncWebServerRequest* r) {
                                           : "Couldn't save the file -- the board's storage is full. Fit a microSD card for more room.");
   invalidateCounts();
   if (isSongShelf(String(u->cat))) markMusicDirty();   // tag/art rescan; Songs screen rescans on open
-  Serial.printf("[shelf] upload saved %s/%s (%d file)\n", u->cat, u->saved, u->count);
+  Serial.printf("[shelf] upload saved %s/%s (%d file, %lu bytes)\n", u->cat, u->saved, u->count, (unsigned long)u->bytes);
   sendJson(r, 200, String("{\"uploaded\":[\"") + jsonEsc(u->saved) + "\"]}");
 }
 
@@ -491,12 +499,12 @@ function rel(f){let p=f.webkitRelativePath||f.name;
  if($('drop').checked&&p.includes('/'))p=p.slice(p.indexOf('/')+1);return p;}
 function send(f){return new Promise(res=>{const fd=new FormData();
  fd.append('category',$('cat').value);fd.append('relpath',rel(f));fd.append('file',f,f.name);
- const x=new XMLHttpRequest();x.open('POST','/api/upload');
- x.upload.onprogress=e=>{if(e.lengthComputable)
+ const x=new XMLHttpRequest();x.open('POST','/api/upload');x.timeout=180000;let lastP=Date.now();const stall=setInterval(()=>{if(Date.now()-lastP>45000){clearInterval(stall);x.abort();}},5000);
+ x.upload.onprogress=e=>{lastP=Date.now();if(e.lengthComputable)
    $('stat').textContent=cur+' / '+files.length+'  '+rel(f)+'  '+Math.round(100*e.loaded/e.total)+'%';};
  x.onload=()=>{try{const j=JSON.parse(x.responseText);
    res(x.status==200?(j.skipped?'skipped':'saved'):'failed');}catch(e){res('failed');}};
- x.onerror=()=>res('failed');x.send(fd);});}
+ x.onerror=()=>{clearInterval(stall);res('failed');};x.ontimeout=x.onabort=()=>{clearInterval(stall);$('log').textContent='timeout/stall, retrying '+rel(f)+'\n'+$('log').textContent;res('failed');};const _l=x.onload;x.onload=()=>{clearInterval(stall);_l();};x.send(fd);});}
 let cur=0;
 $('stop').onclick=()=>{stopped=true;};
 $('go').onclick=async()=>{stopped=false;$('go').disabled=true;$('stop').disabled=false;
@@ -569,7 +577,7 @@ bool handleFilesApi(AsyncWebServerRequest* r, const String& url, WebRequestMetho
 #if defined(SHELF_P4)
   if (url == "/api/websdr" && m == HTTP_GET) {
     sendJson(r, 200, String("{\"relay\":\"") + jsonEsc(kiwiCfg("relay", "")) + "\",\"host\":\"" +
-             jsonEsc(kiwiCfg("host", "")) + "\",\"port\":\"" + jsonEsc(kiwiCfg("port", "8073")) + "\"}");
+             jsonEsc(kiwiCfg("host", "ab9mq.hopto.org")) + "\",\"port\":\"" + jsonEsc(kiwiCfg("port", "8073")) + "\"}");
     return true;
   }
   if (url == "/api/websdr" && m == HTTP_POST) {
@@ -579,6 +587,11 @@ bool handleFilesApi(AsyncWebServerRequest* r, const String& url, WebRequestMetho
     if (b["port"].is<const char*>()) kiwiCfgSet("port", b["port"].as<String>());
     sendJson(r, 200, "{\"ok\":true}"); return true;
   }
+  if (url == "/kiwi-relay.py" && m == HTTP_GET) {
+    AsyncWebServerResponse* res = r->beginResponse(200, "text/x-python", (const uint8_t*)KIWI_RELAY_PY, strlen(KIWI_RELAY_PY));
+    res->addHeader("Content-Disposition", "attachment; filename=kiwi-relay.py");
+    r->send(res); return true;
+  }
   if (url == "/websdr" && m == HTTP_GET) {
     r->send(200, "text/html; charset=utf-8",
       "<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'><title>KiwiSDR relay</title>"
@@ -587,6 +600,10 @@ bool handleFilesApi(AsyncWebServerRequest* r, const String& url, WebRequestMetho
       "<p>Run <b>kiwi-relay.py</b> on a PC on this Wi-Fi. It makes one personal KiwiSDR "
       "connection (identified as AC9HP) and re-serves audio to The Shelf. WebSDR has no "
       "sanctioned third-party clients, so it stays browser-only at websdr.org.</p>"
+      "<p><a href='/kiwi-relay.py' download style='color:#7EE8D8;font-size:19px'><b>Download kiwi-relay.py</b></a> (run: <code>python kiwi-relay.py</code>)<br>"
+      "<a href='https://github.com/wrmichael/Tidy-Pro-Plus' style='color:#7EE8D8'>Relay + source on GitHub</a></p>"
+      "<p><b>1.</b> Download + run kiwi-relay.py on PC (same Wi-Fi, allow Python in Windows Firewall).<br>"
+      "<b>2.</b> Enter that PC\'s LAN IP below (ipconfig). <b>3.</b> Kiwi host prefilled (AB9MQ, Illinois) or pick at kiwisdr.com/public. <b>4.</b> Save, then Play.</p>"
       "<p>PC relay IP<br><input id=relay size=24 placeholder='192.168.68.10'></p>"
       "<p>KiwiSDR host (from kiwisdr.com/public)<br><input id=host size=36 placeholder='example.kiwisdr.com'></p>"
       "<p>KiwiSDR port<br><input id=port size=8 value=8073></p>"

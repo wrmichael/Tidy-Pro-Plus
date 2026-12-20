@@ -760,7 +760,11 @@ bool spkBegin() {
   if (s_pref.begin("p4spk", false)) { s_vol = s_pref.getInt("vol", 70); s_shuffle = s_pref.getBool("shuf", false); s_muted = s_pref.getBool("mute", false); }
   codecVolume();
   synthReset();
-  xTaskCreatePinnedToCore(playerTask, "speaker", 8192, nullptr, 5, nullptr, 1);
+  // 32 KB stack: libopus is built USE_ALLOCA, so a stereo Opus frame puts its
+  // scratch on this task's stack (celt X ~3.8 KB + quant_all_bands norm ~2.5 KB
+  // + its 1.8 KB frame + nested quant_band/silk/MP3). The old 8 KB overflowed
+  // in quant_all_bands (bands.c ALLOC) and crashed the song task.
+  xTaskCreatePinnedToCore(playerTask, "speaker", 32768, nullptr, 5, nullptr, 1);
   s_ok = true; s_err = ""; s_changed++;
   Serial.println("[speaker] ES8311 ready, amplifier on GPIO 53");
   return true;

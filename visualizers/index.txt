@@ -4,3 +4,4 @@ acid-flowers.viz
 deep-vortex.viz
 gold-bars.viz
 matrix-classic.viz
+sparc-cube.viz
