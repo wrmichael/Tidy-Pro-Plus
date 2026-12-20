@@ -67,8 +67,14 @@ static bool appsOpen = false;   // app launcher grid (stays under child screens;
 static void drawLauncher();
 static bool mediaOpen = false, mediaView = false;
 static void drawMedia();
-static std::vector<String> songs;                                // full paths
+static std::vector<String> songs;                                // current view (full paths)
+static std::vector<String> allSongs;                             // everything scanned
 static int listTop = 0;
+// Songs views: 0 all, 1 artists, 2 albums, 3 filtered (category/search)
+static int songView = 0;
+static String songFilter;                                        // category name or search text
+static std::vector<std::pair<String,int>> songCats;
+static String songSearch;
 static bool heldShown = false;
 static uint32_t shownChanged = 0, shownSec = 0xFFFFFFFF;
 static int shownVol = -1;
@@ -180,24 +186,69 @@ static void scanSongsDir(const String& dir, int depth) {          // Artist/Albu
     if (e.dir) { if (depth < 3) scanSongsDir(p, depth + 1); }
     else { String e2 = e.name; e2.toLowerCase();
       if (spkCanPlay(e.name) || e2.endsWith(".flac") || e2.endsWith(".m4a") || e2.endsWith(".ogg") ||
-          e2.endsWith(".opus") || e2.endsWith(".aac")) songs.push_back(p); }
-    if (songs.size() > 8000) return;
+          e2.endsWith(".opus") || e2.endsWith(".aac")) allSongs.push_back(p); }
+    if (allSongs.size() > 8000) return;
   }
 }
+static void applySongView();
 static void scanSongs() {
-  songs.clear();
+  allSongs.clear(); songs.clear();
   FsGuard g;
   for (const char* shelf : { "/Music", "/MIDI", "/Opus" }) {
-    size_t before = songs.size(); scanSongsDir(shelf, 0);
-    Serial.printf("[shelf] Songs scan %s: %u songs\n", shelf, (unsigned)(songs.size() - before));
-    esp_rom_printf("[shelf touch %lu ms] Songs scan %s: %u\n", (unsigned long)millis(), shelf, (unsigned)(songs.size() - before));
+    size_t before = allSongs.size(); scanSongsDir(shelf, 0);
+    Serial.printf("[shelf] Songs scan %s: %u songs\n", shelf, (unsigned)(allSongs.size() - before));
+    esp_rom_printf("[shelf touch %lu ms] Songs scan %s: %u\n", (unsigned long)millis(), shelf, (unsigned)(allSongs.size() - before));
   }
-  std::sort(songs.begin(), songs.end(), [](const String& a, const String& b) { return strcasecmp(shownName(a).c_str(), shownName(b).c_str()) < 0; });
+  std::sort(allSongs.begin(), allSongs.end(), [](const String& a, const String& b) { return strcasecmp(shownName(a).c_str(), shownName(b).c_str()) < 0; });
+  applySongView();
 }
-static Btn rowBtn(int r) { return { 24, RY + r * RH, 816, RH - 8 }; }
+// Category of a song path: artist = first folder under the shelf,
+// album = second. Loose files group under "(loose songs)"/"(no album)".
+static String songCatOf(const String& p, int kind) {   // kind 1 artist, 2 album
+  String n = p.substring(1); int sl = n.indexOf('/'); n = n.substring(sl + 1);
+  std::vector<String> parts; int at = 0;
+  while (true) { int i = n.indexOf('/', at); if (i < 0) { parts.push_back(n.substring(at)); break; } parts.push_back(n.substring(at, i)); at = i + 1; }
+  if (kind == 1) return parts.size() >= 2 ? parts[0] : String("(loose songs)");
+  return parts.size() >= 3 ? parts[1] : String("(no album)");
+}
+static void applySongView() {
+  songs.clear(); songCats.clear(); listTop = 0;
+  if (songView == 1 || songView == 2) {
+    for (auto& p : allSongs) {
+      String c = songCatOf(p, songView);
+      bool found = false;
+      for (auto& pr : songCats) if (pr.first == c) { pr.second++; found = true; break; }
+      if (!found) songCats.push_back({c, 1});
+    }
+    std::sort(songCats.begin(), songCats.end(),
+              [](const std::pair<String,int>& a, const std::pair<String,int>& b) { return strcasecmp(a.first.c_str(), b.first.c_str()) < 0; });
+    return;
+  }
+  for (auto& p : allSongs) {
+    if (songView == 3) {
+      if (songSearch.length()) {
+        String hay = shownName(p); hay.toLowerCase(); String q = songSearch; q.toLowerCase();
+        if (hay.indexOf(q) < 0) continue;
+      } else if (songCatOf(p, songFilter.startsWith("Album: ") ? 2 : 1) !=
+                 songFilter.substring(songFilter.indexOf(' ') + 1)) continue;
+    }
+    songs.push_back(p);
+  }
+}
+static Btn rowBtn(int r) { return { 24, RY + r * RH, 760, RH - 8 }; }
 static void drawRow(int r, bool pressed = false) {
   Btn b = rowBtn(r);
   int i = listTop + r;
+  if (songView == 1 || songView == 2) {
+    if (i >= (int)songCats.size()) { p4lcd::fill(b.x, b.y, b.w, b.h, BLACK); return; }
+    uint16_t face = pressed ? INK : FACE;
+    p4lcd::fill(b.x, b.y, b.w, b.h, EDGE, false);
+    p4lcd::fill(b.x + 2, b.y + 2, b.w - 4, b.h - 4, face);
+    p4lcd::text(b.x + 16, b.y + 12, songCats[i].first.c_str(), F_BTN, pressed ? BLACK : INK, face, 1, b.w - 140);
+    String cnt = String(songCats[i].second) + (songCats[i].second == 1 ? " song" : " songs");
+    p4lcd::text(b.x + b.w - 16 - p4lcd::textW(cnt.c_str(), F_INFO), b.y + 16, cnt.c_str(), F_INFO, pressed ? BLACK : DIM, face);
+    return;
+  }
   if (i >= (int)songs.size()) { p4lcd::fill(b.x, b.y, b.w, b.h, BLACK); return; }
   String t = songs[i].substring(songs[i].lastIndexOf('/') + 1); int d = t.lastIndexOf('.'); if (d > 0) t = t.substring(0, d);
   bool cur = spkActive() && t == spkTitle();
@@ -213,11 +264,28 @@ static void drawList() {
                  (unsigned long)millis(), (unsigned)songs.size(), listTop, (int)screenIsOn(), p4lcd::blPct, (int)p4lcd::mirrorOn);
   if (screenIsOn()) p4lcd::backlight(100);
   p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK);
-  String h = "Songs: " + String(songs.size());
-  if (songs.size() > ROWS) h += "     (" + String(listTop + 1) + "-" + String(std::min<int>(listTop + ROWS, songs.size())) + ")";
-  p4lcd::text(24, 14, h.c_str(), F_TITLE, INK, BLACK);
+  int total = (songView == 1 || songView == 2) ? (int)songCats.size() : (int)songs.size();
+  String h = songView == 1 ? "Artists: " + String(total)
+           : songView == 2 ? "Albums: " + String(total)
+           : songView == 3 ? songFilter + "  (" + String(total) + ")"
+           : "Songs: " + String(total);
+  if (total > ROWS) h += "  (" + String(listTop + 1) + "-" + String(std::min<int>(listTop + ROWS, total)) + ")";
+  p4lcd::text(24, 14, h.c_str(), F_TITLE, INK, BLACK, 1, 368);
+  { const char* chips[4] = {"All", "Artists", "Albums", "Search"};
+    for (int i = 0; i < 4; i++) {
+      Btn cb = {400 + i * 152, 8, 144, 44};
+      bool on = (i == 0 && songView == 0) || (i == 1 && songView == 1) ||
+                (i == 2 && songView == 2) || (i == 3 && songView == 3 && songSearch.length());
+      p4lcd::button(cb, chips[i], F_BTN, on ? ACCENT : FACE, on ? BLACK : INK, EDGE);
+    } }
+  { const char* az[9] = {"#", "ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ"};
+    for (int i = 0; i < 9; i++)
+      p4lcd::button({792, RY + i * 52, 56, 46}, az[i], u8g2_font_6x10_tf, FACE, INK, EDGE); }
   for (int r = 0; r < ROWS; r++) drawRow(r);
-  if (songs.empty()) {
+  if (total == 0 && songView == 3) {
+    p4lcd::text(40, 120, "Nothing matches.", F_TITLE, INK, BLACK);
+    p4lcd::text(40, 180, "Tap All to see every song again.", F_INFO, DIM, BLACK);
+  } else if (songs.empty() && songView == 0) {
     p4lcd::text(40, 120, "No songs yet.", F_TITLE, INK, BLACK);
     p4lcd::text(40, 180, "Put music on the Music shelf (web /upload-folder)", F_INFO, DIM, BLACK);
     p4lcd::text(40, 216, "(from its web page), then tap Songs again.", F_INFO, DIM, BLACK);
@@ -227,7 +295,8 @@ static void drawList() {
   p4lcd::button(bAll, "Play all", F_BTN, FACE, INK, EDGE);
   p4lcd::button(bShufAll, "Shuffle", F_BTN, FACE, INK, EDGE);
   p4lcd::button(bClose, "Close", F_BTN, FACE, INK, EDGE);
-  p4lcd::text(24, 548, "Tap a song to play it (the rest follow).", F_INFO, DIM, BLACK);
+  p4lcd::text(24, 548, songView == 1 || songView == 2 ? "Tap a name to see its songs. A-Z rail jumps; tap again for next letter."
+                      : "Tap a song to play it (the rest follow). A-Z rail jumps; tap again for next letter.", F_INFO, DIM, BLACK, 1, 820);
   esp_rom_printf("[shelf touch %lu ms] Songs drawList done\n", (unsigned long)millis());
 }
 static void openList() {
@@ -238,6 +307,7 @@ static void openList() {
   listOpen = true;
   { p4lcd::Batch batch; p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK); }
   drawWait("Looking for songs...");
+  songView = 0; songFilter = ""; songSearch = "";
   scanSongs();
   esp_rom_printf("[shelf touch %lu ms] Songs scan done: %u songs\n", (unsigned long)millis(), (unsigned)songs.size());
   listTop = 0;
@@ -505,10 +575,10 @@ static void drawDigi() {
 static bool saverOpen = false;
 static int saverPick() { Preferences pr; int v = -1; if (pr.begin("shelfui", true)) { v = pr.getInt("saver", -1); pr.end(); } return v; }
 static uint32_t saverOpenedAt = 0;
-static const char* SAVER_NAMES[] = {"Music Bars","3D Tunnel","Flowers","Vortex","Geometry","Plasma","Starfield","Lissajous","Radial Bars","Wave Ribbon","Kaleidoscope","Matrix Rain","SPARC Cube"};
-static const int NSAVER = 13;
+static const char* SAVER_NAMES[] = {"Music Bars","3D Tunnel","Flowers","Vortex","Geometry","Plasma","Starfield","Lissajous","Radial Bars","Wave Ribbon","Kaleidoscope","Matrix Rain","AC9HP Cube","Lava Flow"};
+static const int NSAVER = 14;
 // Downloadable visualizer presets: /Visualizers/*.viz on SD, key=value lines:
-//   name=Neon Tunnel / mode=tunnel|bars|flowers|vortex|geometry|plasma|stars|lissajous|radial|ribbon|kaleido|matrix|cube
+//   name=Neon Tunnel / mode=tunnel|bars|flowers|vortex|geometry|plasma|stars|lissajous|radial|ribbon|kaleido|matrix|cube|lava
 //   palette=0..7  speed=0.2..3.0
 // Hosted in the GitHub repo (visualizers/ + index.txt); Settings saver row
 // long list cycles built-ins, arrows in the saver step through built-ins
@@ -535,10 +605,12 @@ static void vizScan() {
       else if (k == "palette") pr.pal = val.toInt() & 7;
       else if (k == "speed") { pr.speed = val.toFloat(); if (pr.speed < 0.2f) pr.speed = 0.2f; if (pr.speed > 3) pr.speed = 3; }
       else if (k == "mode") { val.toLowerCase();
-        const char* keys[NSAVER] = {"bars","tunnel","flowers","vortex","geometry","plasma","stars","lissajous","radial","ribbon","kaleido","matrix","cube"};
+        const char* keys[NSAVER] = {"bars","tunnel","flowers","vortex","geometry","plasma","stars","lissajous","radial","ribbon","kaleido","matrix","cube","lava"};
         for (int i = 0; i < NSAVER; i++) if (val == keys[i]) pr.mode = i; }
     }
-    f.close(); vizPresets.push_back(pr);
+    f.close();
+    if (pr.name == "SPARC Cube") pr.name = "AC9HP Cube";   // renamed 3.6.43
+    vizPresets.push_back(pr);
     if (vizPresets.size() >= 64) break;
   }
 }
@@ -753,19 +825,23 @@ static void drawSaver() {
         }
       }
       break; }
-    case 5: { // plasma: blocky sine interference, palette by value
-      const int CS = 8;
-      for (int y = 0; y < p4lcd::H / CS; y++)
+    case 5: { // plasma: smooth sine interference, interpolated palette
+      const int CS = 4;
+      if (p4lcd::fb) for (int y = 0; y < 556 / CS; y++)
         for (int x = 0; x < p4lcd::W / CS; x++) {
-          float v = sinf(x * 0.32f + t * 1.7f) + sinf(y * 0.41f - t * 1.3f)
-                  + sinf((x + y) * 0.18f + t) + sinf(sqrtf((x - 64) * (x - 64) + (y - 37) * (y - 37)) * 0.18f - t * 2.2f);
-          int idx = (int)((v + 4) * 2 + lvl * 3) & 7;
-          uint16_t pc = saverPal(idx, lvl);
+          float v = sinf(x * 0.16f + t * 1.7f) + sinf(y * 0.21f - t * 1.3f)
+                  + sinf((x + y) * 0.09f + t) + sinf(sqrtf((x - 128) * (x - 128) + (y - 70) * (y - 70)) * 0.09f - t * 2.2f);
+          float fi = (v + 4) * 1.0f + lvl * 2 + saverPalOff;
+          int i0 = ((int)floorf(fi) % 8 + 8) % 8;
+          uint16_t pc = p4lcd::blend565(saverPal(i0 + 1, lvl), saverPal(i0, lvl),
+                                        (int)((fi - floorf(fi)) * 255));
           if (vizPhotoEnabled() && vizBg)   // plasma is opaque: blend it over the photo
-            pc = p4lcd::blend565(pc, vizBg[(size_t)(y * CS + 4) * p4lcd::W + x * CS + 4], 150);
-          p4lcd::fill(x * CS, y * CS, CS, CS, pc, false);
+            pc = p4lcd::blend565(pc, vizBg[(size_t)(y * CS + 2) * p4lcd::W + x * CS + 2], 150);
+          for (int j = 0; j < CS; j++) {
+            uint16_t* row = p4lcd::fb + (size_t)(y * CS + j) * p4lcd::W + x * CS;
+            row[0] = row[1] = row[2] = row[3] = pc;
+          }
         }
-      p4lcd::flush(0, 0, p4lcd::W, p4lcd::H);
       break; }
     case 6: { // starfield: stars rushing past, speed with the music
       static float sx[140], sy[140], sz[140]; static bool init = false;
@@ -826,10 +902,11 @@ static void drawSaver() {
       }
       p4lcd::flush(0, 0, p4lcd::W, 556);
       break; }
-    case 12: { // SPARC Cube: spinning liquid cube in Sun/SPARC colours
-      // (purple/blue/teal/magenta/orange/indigo), AC9HP vector-lettered on
-      // five faces, the -X face blank. Text is drawn in face UV space and
-      // projected with the cube, so it spins/foreshortens with each side.
+    case 12: { // AC9HP Cube: spinning liquid cube in Sun/SPARC colours
+      // (purple/blue/teal/magenta/orange/indigo), AC9HP in Audiowide (the
+      // aw118 splash atlas) on five faces, the -X face blank. Glyph alpha
+      // is sampled in face UV space and projected with the cube, so the
+      // lettering spins/foreshortens with each side.
       struct CubeFace { float n[3], r[3], u[3]; uint8_t cr, cg, cb; bool blank; };
       static const CubeFace FACES[6] = {
         {{0,0,1},  {1,0,0},  {0,1,0},  106,46,181,  false},   // front purple
@@ -839,19 +916,6 @@ static void drawSaver() {
         {{0,1,0},  {1,0,0},  {0,0,-1}, 0,165,165,   false},   // top teal
         {{0,-1,0}, {1,0,0},  {0,0,1},  52,42,140,   false},   // bottom indigo
       };
-      // AC9HP as stroke glyphs in a 0..1 box (y down), max 10 segments each
-      static const float GLYPH[5][10][4] = {
-        {{0,1,.5f,0},{.5f,0,1,1},{.22f,.62f,.78f,.62f}},                                  // A
-        {{.85f,.15f,.55f,0},{.55f,0,.2f,.12f},{.2f,.12f,0,.35f},{0,.35f,0,.65f},
-         {0,.65f,.2f,.88f},{.2f,.88f,.55f,1},{.55f,1,.85f,.85f}},                         // C
-        {{.82f,.32f,.68f,.08f},{.68f,.08f,.34f,0},{.34f,0,.08f,.16f},{.08f,.16f,.04f,.4f},
-         {.04f,.4f,.28f,.57f},{.28f,.57f,.62f,.55f},{.62f,.55f,.82f,.32f},
-         {.82f,.32f,.78f,.72f},{.78f,.72f,.52f,.98f},{.52f,.98f,.18f,.94f}},              // 9
-        {{0,0,0,1},{1,0,1,1},{0,.5f,1,.5f}},                                              // H
-        {{0,1,0,0},{0,0,.68f,0},{.68f,0,.94f,.16f},{.94f,.16f,.94f,.38f},
-         {.94f,.38f,.68f,.55f},{.68f,.55f,0,.55f}},                                       // P
-      };
-      static const int GLYPH_N[5] = {3, 7, 10, 3, 6};
       float a = t * 0.85f, b = 0.55f + 0.28f * sinf(t * 0.6f), cz2 = 0.12f * sinf(t * 0.45f);
       float ca = cosf(a), sa = sinf(a), cb = cosf(b), sb = sinf(b), cc = cosf(cz2), sc = sinf(cz2);
       auto rot = [&](const float p[3], float o[3]) {
@@ -926,23 +990,89 @@ static void drawSaver() {
           int f2 = (e + 1) % 4;
           p4lcd::lineAA(px[e], py[e], px[f2], py[f2], p4lcd::rgb(210,235,255), 3);
         }
-        if (fc.blank) continue;                            // the blank side
-        float tw = 2.5f + 4.0f * faceZ[order[oi]];
-        for (int pass = 0; pass < 2; pass++) {             // dark underlay, then gold
-          uint16_t tc = pass ? p4lcd::rgb(255,214,90) : p4lcd::rgb(18,10,42);
-          for (int ch = 0; ch < 5; ch++)
-            for (int sgi = 0; sgi < GLYPH_N[ch]; sgi++) {
-              float sx[2], sy[2];
-              for (int end = 0; end < 2; end++) {
-                float u = -0.80f + ch * 0.33f + GLYPH[ch][sgi][end * 2] * 0.27f;
-                float v = 0.24f - GLYPH[ch][sgi][end * 2 + 1] * 0.48f;
-                float p[3] = {fc.n[0] * 1.01f + fc.r[0] * u + fc.u[0] * v,
-                              fc.n[1] * 1.01f + fc.r[1] * u + fc.u[1] * v,
-                              fc.n[2] * 1.01f + fc.r[2] * u + fc.u[2] * v};
-                proj(p, sx[end], sy[end]);
+        if (fc.blank || !p4lcd::fb) continue;              // the blank side
+        // AC9HP in Audiowide: sample the aw118 alpha masks (stride 3) in
+        // face UV space; dark shadow pass, then metallic gold by glyph row.
+        {
+          const char* word = "AC9HP";
+          float totalAdv = 0;
+          for (int ch = 0; ch < 5; ch++) { const p4lcd::AAGlyph* g = p4lcd::aaGlyph(&p4lcd::aw118, word[ch]); if (g) totalAdv += g->adv; }
+          for (int pass = 0; pass < 2; pass++) {
+            float pen = 0;
+            for (int ch = 0; ch < 5; ch++) {
+              const p4lcd::AAGlyph* g = p4lcd::aaGlyph(&p4lcd::aw118, word[ch]);
+              if (!g) continue;
+              const uint8_t* alpha = p4lcd::aw118.alpha + g->off;
+              for (int j = 0; j < g->h; j += 3) {
+                uint16_t tc = pass ? p4lcd::rgb(255 - j, 214 - j / 2, 90)
+                                   : p4lcd::rgb(18, 10, 42);
+                for (int i = 0; i < g->w; i += 3) {
+                  int a8 = alpha[j * g->w + i];
+                  if (a8 < 24) continue;
+                  float u = -0.81f + (pen + g->xo + i) / totalAdv * 1.62f + (pass ? 0 : 0.014f);
+                  float v = 0.24f - (float)j / g->h * 0.48f - (pass ? 0 : 0.014f);
+                  float pp[3] = {fc.n[0] * 1.01f + fc.r[0] * u + fc.u[0] * v,
+                                 fc.n[1] * 1.01f + fc.r[1] * u + fc.u[1] * v,
+                                 fc.n[2] * 1.01f + fc.r[2] * u + fc.u[2] * v};
+                  float sx, sy; proj(pp, sx, sy);
+                  int aa = pass ? a8 : a8 * 3 / 4;
+                  p4lcd::pxBlend((int)sx, (int)sy, tc, aa);
+                  p4lcd::pxBlend((int)sx + 1, (int)sy, tc, aa);
+                  p4lcd::pxBlend((int)sx, (int)sy + 1, tc, aa);
+                  p4lcd::pxBlend((int)sx + 1, (int)sy + 1, tc, aa);
+                }
               }
-              p4lcd::lineAA(sx[0], sy[0], sx[1], sy[1], tc, pass ? tw : tw + 3);
+              pen += g->adv;
             }
+          }
+        }
+      }
+      break; }
+    case 13: { // Lava Flow: metaball blobs rising/wobbling, molten ramp.
+      // 4px cells written straight to fb; field = sum r^2/d^2, colour by
+      // intensity through deep purple -> red -> orange -> yellow -> white.
+      static const struct { float x, ph, rate, r; } BLOBS[8] = {
+        {140, 0.0f, 26, 120}, {300, 2.1f, 19, 88}, {450, 4.0f, 31, 140},
+        {590, 1.2f, 22, 96}, {720, 3.3f, 28, 126}, {850, 5.1f, 18, 84},
+        {950, 0.7f, 24, 110}, {210, 5.8f, 34, 70}};
+      float bx[8], by[8], br[8];
+      for (int i = 0; i < 8; i++) {
+        bx[i] = BLOBS[i].x + 46 * sinf(t * 0.35f + BLOBS[i].ph);
+        float rise = fmodf(t * BLOBS[i].rate * (0.7f + lvl * 0.7f) + BLOBS[i].ph * 130, 820);
+        by[i] = 660 - rise + 16 * sinf(t * 0.8f + BLOBS[i].ph * 2);
+        br[i] = BLOBS[i].r * (0.85f + 0.35f * lvl + 0.08f * sinf(t * 1.1f + BLOBS[i].ph));
+      }
+      static const struct { float at; uint8_t r, g, b; } RAMP[] = {
+        {0.00f, 12, 2, 26}, {0.32f, 92, 4, 44}, {0.52f, 196, 34, 2},
+        {0.72f, 255, 112, 0}, {0.88f, 255, 198, 58}, {1.00f, 255, 252, 226}};
+      auto ramp = [&](float v) -> uint16_t {
+        if (v <= 0) return p4lcd::rgb(RAMP[0].r, RAMP[0].g, RAMP[0].b);
+        for (int i = 1; i < 6; i++) if (v <= RAMP[i].at) {
+          float k = (v - RAMP[i - 1].at) / (RAMP[i].at - RAMP[i - 1].at);
+          return p4lcd::rgb((int)(RAMP[i - 1].r + (RAMP[i].r - RAMP[i - 1].r) * k),
+                            (int)(RAMP[i - 1].g + (RAMP[i].g - RAMP[i - 1].g) * k),
+                            (int)(RAMP[i - 1].b + (RAMP[i].b - RAMP[i - 1].b) * k));
+        }
+        return p4lcd::rgb(255, 252, 226);
+      };
+      const int CS = 4;
+      if (p4lcd::fb) for (int y = 0; y < 556 / CS; y++) {
+        float py = y * CS + 2;
+        for (int x = 0; x < p4lcd::W / CS; x++) {
+          float px = x * CS + 2, field = 0;
+          for (int i = 0; i < 8; i++) {
+            float dx = px - bx[i], dy = (py - by[i]) * 1.12f;   // slightly tall blobs
+            field += br[i] * br[i] / (dx * dx + dy * dy + 900);
+          }
+          float v = (field - 0.42f) / 1.5f;
+          v = v < 0 ? 0 : v > 1 ? 1 : v;
+          uint16_t pc = ramp(v * v * (3 - 2 * v));               // smoothstep
+          if (vizPhotoEnabled() && vizBg)
+            pc = p4lcd::blend565(pc, vizBg[(size_t)(y * CS + 2) * p4lcd::W + x * CS + 2], 165);
+          for (int j = 0; j < CS; j++) {
+            uint16_t* row = p4lcd::fb + (size_t)(y * CS + j) * p4lcd::W + x * CS;
+            row[0] = row[1] = row[2] = row[3] = pc;
+          }
         }
       }
       break; }
@@ -993,7 +1123,7 @@ static const char* SET_SUBS[6] = {"Wi-Fi name, password, hotspot", "Theme, scree
                                   "Speaker on/off and volume", "eQSL login, KiwiSDR callsign",
                                   "Weather alert alarm, news categories", "Reboot, Reset settings, Master Reset"};
 static uint32_t resetArmAt = 0, rebootArmAt = 0;
-static String kbBuf, kbTitle; static int kbField = 0;   // 0 ssid, 1 pass, 2 eqsl call, 3 eqsl pass, 6 kiwi call
+static String kbBuf, kbTitle; static int kbField = 0;   // 0 ssid, 1 pass, 2 eqsl call, 3 eqsl pass, 4/5 books, 6 kiwi call, 7 song search
 static bool kbShift = false, kbSym = false;
 static String setSsid, setPass, setEqCall, setEqPass;
 // menu tiles (2 x 3) and the shared Back/Close box
@@ -1203,6 +1333,21 @@ static bool frameShowPhotoFile(const String& path){
   free(b); Serial.printf("[frame] png %s %s\n",path.c_str(),ok?"ok":"FAIL (needs 8-bit <=1024px)");
   return ok;
 }
+// Photos the P4 cannot decode (web shrink used to make AVIF; fixed to JPEG
+// in the www app 3.6.43). Counted so Photo Slide/Photos can say why a
+// Pictures folder that looks full on the web page shows nothing here.
+static int unsupportedPhotoCount() {
+  FsGuard g; int n = 0;
+  std::vector<String> dirs = {"/Pictures"};
+  for (size_t d = 0; d < dirs.size() && d < 40; d++) {
+    std::vector<DirEnt> v; listDir(dirs[d], v, 3000);
+    for (auto& e : v) { if (e.name.startsWith(".")) continue;
+      if (e.dir) { if (dirs.size() < 40) dirs.push_back(dirs[d] + "/" + e.name); }
+      else { String e2 = e.name; e2.toLowerCase();
+        if (e2.endsWith(".avif") || e2.endsWith(".webp") || e2.endsWith(".heic") || e2.endsWith(".heif")) n++; } }
+  }
+  return n;
+}
 static void frameNext() {
   frameVid.close(); frameIsVideo=false;
   if (frameFiles.empty()) { frameOpen=false;
@@ -1230,12 +1375,15 @@ static void frameStart(bool eqslOnly = false, bool photosOnly = false) {
   if (eqslOnly) frameScanDir("/Pictures/eQSL",0);
   else if (photosOnly) frameScanDir("/Pictures",0,true);
   else { frameScanDir("/Pictures",0); frameScanDir("/Videos",0); }
-  Serial.printf("[frame] %u files\n",(unsigned)frameFiles.size());
+  int unsup = frameFiles.empty() ? unsupportedPhotoCount() : 0;
+  Serial.printf("[frame] %u files (%d AVIF/WebP/HEIC not displayable)\n",(unsigned)frameFiles.size(),unsup);
   if (frameFiles.empty()) { if (setOpen) drawSettings(); else if (appsOpen) drawLauncher();
     else { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn=true; drawMain(); }
     std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock());
     p4lcd::fill(24,548,976,40,WARN);
-    p4lcd::text(36,556,photosOnly?"No JPG/PNG photos in Pictures yet.":"No JPEG/MJPEG in Pictures or Videos yet.",F_INFO,BLACK,WARN); return; }
+    String msg = unsup ? String(unsup) + " AVIF/WebP/HEIC photo(s) cannot display here - re-upload as JPG (web shrink fixed)."
+                       : photosOnly ? "No JPG/PNG photos in Pictures yet." : "No JPEG/MJPEG in Pictures or Videos yet.";
+    p4lcd::text(36,556,msg.c_str(),F_INFO,BLACK,WARN,1,952); return; }
   frameOpen=true; { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn=false; }
   frameNext();
 }
@@ -1375,6 +1523,7 @@ static void drawLauncher() {
 // ---- media library: Photos / Videos / Movies (Movies = the Videos library)
 static int mediaKind = 1, mediaTop = 0;   // 0 photos, 1 videos/movies
 static std::vector<String> mediaFiles;
+static int mediaUnsup = 0;
 static MjpegPlayer mediaVid; static uint32_t mediaNextAt = 0;
 static void mediaScanDir(const String& dir, int depth) {
   std::vector<DirEnt> v; listDir(dir, v, 3000);
@@ -1393,7 +1542,8 @@ static void drawMedia() {
   if ((int)mediaFiles.size() > 7) h += "  (" + String(mediaTop + 1) + "-" + String(std::min<int>(mediaTop + 7, mediaFiles.size())) + ")";
   p4lcd::text(24, 14, h.c_str(), F_TITLE, INK, BLACK);
   if (mediaFiles.empty())
-    p4lcd::text(24, 90, mediaKind == 0 ? "No JPG/PNG in Pictures yet (upload via web page)." : "No MJPEG/AVI in Videos or Movies yet (upload via web page).", F_INFO, WARN, BLACK, 1, 980);
+    p4lcd::text(24, 90, mediaKind == 0 && mediaUnsup ? (String(mediaUnsup) + " AVIF/WebP/HEIC photo(s) in Pictures cannot display on this screen. Re-upload them: the web page now shrinks photos to JPG (or use its Shrink button to convert).").c_str()
+              : mediaKind == 0 ? "No JPG/PNG in Pictures yet (upload via web page)." : "No MJPEG/AVI in Videos or Movies yet (upload via web page).", F_INFO, WARN, BLACK, 1, 980);
   for (int r = 0; r < 7; r++) {
     int i = mediaTop + r; if (i >= (int)mediaFiles.size()) break;
     Btn b = {24, 70 + r * 64, 816, 56};
@@ -1412,7 +1562,8 @@ static void openMedia(int kind) {
     if (kind == 0) mediaScanDir("/Pictures", 0);
     else { mediaScanDir("/Videos", 0); mediaScanDir("/Movies", 0); } }
   std::sort(mediaFiles.begin(), mediaFiles.end());
-  Serial.printf("[media] kind %d: %u files\n", kind, (unsigned)mediaFiles.size());
+  mediaUnsup = (kind == 0 && mediaFiles.empty()) ? unsupportedPhotoCount() : 0;
+  Serial.printf("[media] kind %d: %u files (%d AVIF/WebP/HEIC not displayable)\n", kind, (unsigned)mediaFiles.size(), mediaUnsup);
   mediaOpen = true; drawMedia();
 }
 static void mediaPlay(int i) {
@@ -1650,7 +1801,7 @@ static bool fingerOnPage = false, swallow = false;
 //   New singletons: use 28-99. (ID_RADIO/ID_BOOKS keep their values even
 //   though Radio/Books left the front page: Books is still a Settings
 //   control, and renumbering the 100s would churn every ID after them.)
-enum { ID_SETCAT = 20, ID_SETBACK = 26, ID_PHOTOSLIDE = 27, ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_RADIO, ID_MUTE, ID_SAVER, ID_SET, ID_SSID, ID_PASS, ID_SAVE, ID_FORGET, ID_THEME, ID_FRAME, ID_HOT, ID_EQCALL, ID_EQPASS, ID_EQFRAME, ID_EQDL, ID_KIWI, ID_KSTATION, ID_KMODE, ID_KBW, ID_KPLAY, ID_BOOKS, ID_RPREV, ID_RNEXT, ID_RREAD, ID_APPS, ID_WXNOAA, ID_WXRADAR, ID_WXSTOP, ID_WXALERT, ID_NEWSCATS, ID_KCALL, ID_SAVERPICK, ID_RESET, ID_DIGI, ID_DIGIBAND, ID_DIGICLEAR, ID_KBAND, ID_MASTER, ID_MASTERYES, ID_MASTERNO, ID_REBOOT = 149, ID_DIGIMODE = 160, ID_KF = 150, ID_ROW = 200, ID_BROW = 300, ID_APP = 400, ID_MROW = 500 };
+enum { ID_SETCAT = 20, ID_SETBACK = 26, ID_PHOTOSLIDE = 27, ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_RADIO, ID_MUTE, ID_SAVER, ID_SET, ID_SSID, ID_PASS, ID_SAVE, ID_FORGET, ID_THEME, ID_FRAME, ID_HOT, ID_EQCALL, ID_EQPASS, ID_EQFRAME, ID_EQDL, ID_KIWI, ID_KSTATION, ID_KMODE, ID_KBW, ID_KPLAY, ID_BOOKS, ID_RPREV, ID_RNEXT, ID_RREAD, ID_APPS, ID_WXNOAA, ID_WXRADAR, ID_WXSTOP, ID_WXALERT, ID_NEWSCATS, ID_KCALL, ID_SAVERPICK, ID_RESET, ID_DIGI, ID_DIGIBAND, ID_DIGICLEAR, ID_KBAND, ID_MASTER, ID_MASTERYES, ID_MASTERNO, ID_REBOOT = 149, ID_DIGIMODE = 160, ID_KF = 150, ID_ROW = 200, ID_BROW = 300, ID_APP = 400, ID_MROW = 500, ID_SONGCHIP = 600, ID_AZ = 610 };
 // ID audit guards: every range must stay disjoint from its neighbours, so a
 // future ID inserted in the 100s (shifting the rest) fails the build instead
 // of silently aliasing another control (Download eQSL vs Master Reset).
@@ -1658,6 +1809,7 @@ static_assert(M_SHUF < ID_SETCAT && ID_SETCAT + 6 <= ID_SETBACK && ID_PHOTOSLIDE
 static_assert(ID_NEXT <= ID_EQDL && ID_EQDL < ID_MASTER && ID_MASTER < ID_REBOOT && ID_REBOOT < ID_KF, "touch ID ranges overlap");
 static_assert(ID_KF + 6 <= ID_DIGIMODE && ID_DIGIMODE + DIGI_NMODES <= ID_ROW, "touch ID ranges overlap");
 static_assert(ID_ROW + ROWS <= ID_BROW && ID_BROW + 23 <= ID_APP && ID_APP + NAPPS <= ID_MROW, "touch ID ranges overlap");
+static_assert(ID_MROW + 21 <= ID_SONGCHIP && ID_SONGCHIP + 4 <= ID_AZ && ID_AZ + 9 < 700, "touch ID ranges overlap");
 static int hit(int x, int y) {
   if (masterStep) {
     if (p4lcd::inBtn(mbCancel, x, y)) return ID_MASTERNO;
@@ -1722,7 +1874,10 @@ static int hit(int x, int y) {
     if (p4lcd::inBtn(bAll, x, y)) return ID_ALL;
     if (p4lcd::inBtn(bShufAll, x, y)) return ID_SHUFALL;
     if (p4lcd::inBtn(bClose, x, y)) return ID_CLOSE;
-    for (int r = 0; r < ROWS; r++) if (listTop + r < (int)songs.size() && p4lcd::inBtn(rowBtn(r), x, y)) return ID_ROW + r;
+    for (int i = 0; i < 4; i++) if (p4lcd::inBtn({400 + i * 152, 8, 144, 44}, x, y)) return ID_SONGCHIP + i;
+    for (int i = 0; i < 9; i++) if (p4lcd::inBtn({792, RY + i * 52, 56, 46}, x, y)) return ID_AZ + i;
+    int total = (songView == 1 || songView == 2) ? (int)songCats.size() : (int)songs.size();
+    for (int r = 0; r < ROWS; r++) if (listTop + r < total && p4lcd::inBtn(rowBtn(r), x, y)) return ID_ROW + r;
     return -1;
   }
   if (newsCatsOpen) {
@@ -1862,7 +2017,7 @@ static const char* idName(int id) {
     case ID_SETBACK: return "Settings back"; case ID_WXALERT: return "Wx alert alarm"; case ID_NEWSCATS: return "News categories";
     case ID_UP: return "List Up"; case ID_DOWN: return "List Down";
     case ID_ALL: return "Play all"; case ID_SHUFALL: return "Shuffle all"; case ID_CLOSE: return "Close";
-    default: return id >= ID_MROW && id <= ID_MROW + 20 ? "Media row" : id >= ID_APP && id < ID_APP + NAPPS ? APPS[id - ID_APP].label : id >= ID_BROW && id <= ID_BROW + 22 ? "Book row" : id >= ID_ROW && id < ID_ROW + ROWS ? "Row" : id >= ID_KF && id < ID_KF + 6 ? "Kiwi freq" : "none";
+    default: return id >= ID_SONGCHIP && id < ID_SONGCHIP + 4 ? "Songs view" : id >= ID_AZ && id < ID_AZ + 9 ? "A-Z jump" : id >= ID_MROW && id <= ID_MROW + 20 ? "Media row" : id >= ID_APP && id < ID_APP + NAPPS ? APPS[id - ID_APP].label : id >= ID_BROW && id <= ID_BROW + 22 ? "Book row" : id >= ID_ROW && id < ID_ROW + ROWS ? "Row" : id >= ID_KF && id < ID_KF + 6 ? "Kiwi freq" : "none";
   }
 }
 static void act(int id) {
@@ -1925,7 +2080,8 @@ static void act(int id) {
                 if (listTop > 0) { listTop = std::max(0, listTop - ROWS); drawList(); return; } break;
     case ID_DOWN: if (mediaOpen) { if (mediaTop + 7 < (int)mediaFiles.size()) mediaTop += 7; drawMedia(); return; }
                   if (radioOpen) { radioTop = std::min(std::max(0, NST - 6), radioTop + 6); drawRadio(); return; }
-                  if (listTop + ROWS < (int)songs.size()) { listTop += ROWS; drawList(); return; } break;
+                  { int total = (songView == 1 || songView == 2) ? (int)songCats.size() : (int)songs.size();
+                    if (listTop + ROWS < total) { listTop += ROWS; drawList(); return; } } break;
     case ID_SET: { Preferences pr; if(pr.begin("shelf",true)){ setSsid=pr.getString("ssid",""); setPass=pr.getString("pass",""); pr.end(); }
                    { Preferences e; if(e.begin("eqsl",true)){ setEqCall=e.getString("call",""); setEqPass=e.getString("pass",""); e.end(); } }
                    setOpen=true; setPage=0; rebootArmAt=resetArmAt=0; { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn=false; } drawSettings(); return; }
@@ -1965,8 +2121,8 @@ static void act(int id) {
         digiSyncFromKiwi(); kiwiTune(); drawKiwi(); return; }
     case ID_KSTATION: kiwiStation = (kiwiStation + 1) % NKIWI; kiwiCfgSet("host", KIWI_STATIONS[kiwiStation].host); if (spkActive()) kiwiPlay(); drawKiwi(); return;
     case ID_KPLAY: if (digiOpen) { digiTune(true); drawDigi(); } else { kiwiPlay(); drawKiwi(); } return;
-    case ID_ALL: playSongs(0, false); return;
-    case ID_SHUFALL: playSongs(-1, true); return;
+    case ID_ALL: if (songView == 1 || songView == 2) { songView = 0; songFilter = ""; songSearch = ""; applySongView(); } playSongs(0, false); return;
+    case ID_SHUFALL: if (songView == 1 || songView == 2) { songView = 0; songFilter = ""; songSearch = ""; applySongView(); } playSongs(-1, true); return;
     case ID_CLOSE: if (digiOpen) { digiOpen=false; digiSetActive(false); drawKiwi(); return; }
                    if (readerOpen) { readerOpen=false; readerSave(); drawBooks(); return; }
                    if (newsCatsOpen) { newsCatsOpen=false; drawSettings(); return; }
@@ -2030,7 +2186,39 @@ static void act(int id) {
       if (id >= ID_ROW && id < ID_ROW + ROWS && radioOpen) { int idx = radioTop + id - ID_ROW;
         spkPlayUrl(STATIONS[idx].url, STATIONS[idx].name);
         drawRadio(); return; }   // stay in SWL; Close exits manually
-      if (id >= ID_ROW && id < ID_ROW + ROWS) { playSongs(listTop + id - ID_ROW, spkShuffle()); return; }
+      if (id >= ID_SONGCHIP && id < ID_SONGCHIP + 4) {
+        int chip = id - ID_SONGCHIP;
+        if (chip == 3) { kbField = 7; kbBuf = songSearch; kbTitle = "Search songs (artist, album or title)";
+          kbSym = false; kbOpen = true; drawKeyboard(); return; }
+        songView = chip; songFilter = ""; songSearch = ""; applySongView(); drawList(); return; }
+      if (id >= ID_AZ && id < ID_AZ + 9) {
+        static const char* groups[9] = {"#", "ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ"};
+        static int lastGroup = -1, lastLetter = 0; static uint32_t lastAt = 0;
+        int g = id - ID_AZ;
+        int glen = strlen(groups[g]);
+        int letter = (g == lastGroup && millis() - lastAt < 4000) ? (lastLetter + 1) % glen : 0;
+        lastGroup = g; lastLetter = letter; lastAt = millis();
+        char want = groups[g][letter];
+        int total = (songView == 1 || songView == 2) ? (int)songCats.size() : (int)songs.size();
+        for (int i = 0; i < total; i++) {
+          String nm = (songView == 1 || songView == 2) ? songCats[i].first : shownName(songs[i]);
+          char c = nm.length() ? toupper((uint8_t)nm[0]) : '#';
+          if (c < 'A' || c > 'Z') c = '#';
+          if (c >= want) { listTop = std::min(i, std::max(0, total - ROWS)); break; }
+          if (i == total - 1) listTop = std::max(0, total - ROWS);
+        }
+        Serial.printf("[shelf] A-Z jump %c -> top %d of %d\n", want, listTop, total);
+        drawList(); return; }
+      if (id >= ID_ROW && id < ID_ROW + ROWS) {
+        if (songView == 1 || songView == 2) {
+          int i = listTop + id - ID_ROW;
+          if (i < (int)songCats.size()) {
+            songFilter = String(songView == 1 ? "Artist: " : "Album: ") + songCats[i].first;
+            songSearch = ""; songView = 3; applySongView(); drawList();
+          }
+          return;
+        }
+        playSongs(listTop + id - ID_ROW, spkShuffle()); return; }
   }
 }
 
@@ -2194,7 +2382,7 @@ static void closeSaverToApp() {
 // is still down: that works just like holding the PRG button.
 bool p4UiTick() {
   static uint32_t lastPoll = 0, lastInfo = 0, lastSaver = 0;
-  if (saverOpen && millis() - lastSaver >= 50) { lastSaver = millis(); drawSaver(); }
+  if (saverOpen && millis() - lastSaver >= 33) { lastSaver = millis(); drawSaver(); }
   voiceTick();
   if (digiOpen) { static uint32_t digiRedraw=0; if (millis()-digiRedraw>600) { digiRedraw=millis(); drawDigi(); } }
   if (booksOpen && !readerOpen && !kbOpen) {
@@ -2244,13 +2432,16 @@ bool p4UiTick() {
                             if (kbField==6) { String c=kbBuf; c.trim(); c.toUpperCase();
                               String clean; for (size_t i=0;i<c.length();i++) if (isalnum((uint8_t)c[i])||c[i]=='-'||c[i]=='/') clean+=c[i];
                               if (clean.length()) kiwiCfgSet("call", clean); drawSettings(); }
+                            else if (kbField==7) { songSearch=kbBuf; songSearch.trim(); songFilter="Search: "+songSearch;
+                              songView = songSearch.length() ? 3 : 0; applySongView(); drawList(); }
                             else if (kbField>=4) { bookQuery=kbBuf; bookResults=true;
                               drawWait("Searching catalog..."); booksSearchStart(bookSearchKind, bookQuery); drawBooks(); }
                             else { if (kbField==0) setSsid=kbBuf; else if (kbField==1) setPass=kbBuf;
                                    else if (kbField==2) setEqCall=kbBuf; else setEqPass=kbBuf;
                                    drawSettings(); } }
         else if (k == -6) { kbOpen=false; swallow=true;
-                            if (kbField==4||kbField==5) drawBooks(); else drawSettings(); }
+                            if (kbField==7) drawList();
+                            else if (kbField==4||kbField==5) drawBooks(); else drawSettings(); }
         else if (k > 0 && kbBuf.length() < 63) kbBuf += (char)k;
         if (kbOpen) drawKeyboard();
       }

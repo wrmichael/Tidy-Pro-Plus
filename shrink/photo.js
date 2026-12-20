@@ -1,5 +1,5 @@
-// Photo shrinker (Tidy Pro Plus / The Shelf): resizes in the browser and saves as JPEG (TidyOS Pro: its Pictures
-// app decodes JPEG on the board) or AVIF (The Shelf). iPhone HEIC photos are read with heic-to, and AVIF is made with
+// Photo shrinker (Tidy Pro Plus / The Shelf): resizes in the browser and saves as JPEG (both boards decode
+// JPEG on screen; AVIF photos cannot display on the ESP32-P4, so The Shelf shrinker uses JPEG too). iPhone HEIC photos are read with heic-to, and AVIF is made with
 // the jsquash AVIF encoder; both load from the jsDelivr CDN only when needed (nothing is stored on the board).
 var PHOTO_CDN={avif:'https://cdn.jsdelivr.net/npm/@jsquash/avif@2.1.1/codec/enc/',heic:'https://cdn.jsdelivr.net/npm/heic-to@1.6.7/dist/heic-to.js'};
 var AVIF_OPTS={quality:55,qualityAlpha:-1,denoiseLevel:0,tileColsLog2:0,tileRowsLog2:0,speed:6,subsample:1,chromaDeltaQ:false,sharpness:0,tune:0,enableSharpYUV:false,bitDepth:8,lossless:false};

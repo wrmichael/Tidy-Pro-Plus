@@ -4,4 +4,5 @@ acid-flowers.viz
 deep-vortex.viz
 gold-bars.viz
 matrix-classic.viz
-sparc-cube.viz
+ac9hp-cube.viz
+lava-flow.viz
