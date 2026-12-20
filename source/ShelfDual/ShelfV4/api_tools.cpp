@@ -305,7 +305,8 @@ bool handleLocationApi(AsyncWebServerRequest* r, const String& url, WebRequestMe
 }
 const char* wxStatusText() {                        // the screen's graph page, while it has nothing to draw
   if (!staOK) return "Needs home Wi-Fi";
-  if (wxErr.length()) return "Couldn't get them yet";
+  if (wxErr.length()) return wxErr.c_str();
+  if (isnan(wxLat)) return "Finding where the board is...";
   return "Getting them...";
 }
 // The GPS has a fix: the board is exactly here (beats a typed-in ZIP or an internet-address guess).
@@ -337,10 +338,10 @@ static bool ipLocate() {
   f["status"] = true; f["lat"] = true; f["lon"] = true; f["regionName"] = true;
   JsonDocument j;
   float la = NAN, lo = NAN; String city, region;
-  if (getJson("https://ipwho.is/", j, f) && (j["success"] | true) && !j["latitude"].isNull()) {
-    la = j["latitude"]; lo = j["longitude"]; city = j["city"] | ""; region = j["region"] | "";
-  } else if (getJson("http://ip-api.com/json/?fields=status,lat,lon,city,regionName", j, f) && String(j["status"] | "") == "success") {
+  if (getJson("http://ip-api.com/json/?fields=status,lat,lon,city,regionName", j, f) && String(j["status"] | "") == "success") {
     la = j["lat"]; lo = j["lon"]; city = j["city"] | ""; region = j["regionName"] | "";
+  } else if (getJson("https://ipwho.is/", j, f) && (j["success"] | true) && !j["latitude"].isNull()) {
+    la = j["latitude"]; lo = j["longitude"]; city = j["city"] | ""; region = j["region"] | "";
   }
   if (isnan(la)) return false;
   wxLat = la; wxLon = lo;
@@ -370,16 +371,17 @@ static bool storeHours(JsonArray t, JsonArray v) {
 // plain-http requests got a redirect instead of the weather). Runs in its own task: the secure
 // connection needs more stack than the web server's.
 static bool getJson(const String& url, JsonDocument& doc, JsonDocument& filter) {
-  HTTPClient http; http.setTimeout(12000);
+  HTTPClient http; http.setTimeout(12000); http.setUserAgent("TheShelf/1.22 (personal board; AC9HP)");
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   WiFiClientSecure tls; WiFiClient plain;
   bool ok;
-  if (url.startsWith("https://")) { tls.setInsecure(); ok = http.begin(tls, url); } else ok = http.begin(plain, url);
-  if (!ok) return false;
+  if (url.startsWith("https://")) { tls.setInsecure(); tls.setHandshakeTimeout(15); ok = http.begin(tls, url); } else ok = http.begin(plain, url);
+  if (!ok) { Serial.printf("[shelf] weather: begin failed %s\n", url.substring(0, 48).c_str()); return false; }
   int code = http.GET();
-  if (code != 200) { Serial.printf("[shelf] weather: %s answered %d\n", url.substring(0, 40).c_str(), code); http.end(); return false; }
+  if (code != 200) { Serial.printf("[shelf] weather: %s answered %d\n", url.substring(0, 48).c_str(), code); http.end(); return false; }
   DeserializationError e = deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter));
   http.end();
+  if (e) Serial.printf("[shelf] weather: bad JSON from %s (%s)\n", url.substring(0, 48).c_str(), e.c_str());
   return !e;
 }
 
@@ -407,11 +409,18 @@ static void wxTask(void*) {
   JsonDocument f; f["hourly"]["time"] = true; f["hourly"]["temperature_2m"] = true;
   f["current"]["temperature_2m"] = true; f["current"]["weather_code"] = true; f["current"]["is_day"] = true;
   JsonDocument j(&psAlloc);
+  Serial.printf("[shelf] weather: fetching %.3f,%.3f\n", wxLat, wxLon);
   bool ok = getJson(url, j, f) && storeHours(j["hourly"]["time"], j["hourly"]["temperature_2m"]);
+  if (!ok) {   // plain http (redirects to https, but a fresh try sometimes gets through)
+    char u2[300]; snprintf(u2, sizeof u2, "http://api.open-meteo.com/v1/forecast?latitude=%.3f&longitude=%.3f&current=temperature_2m,weather_code,is_day&hourly=temperature_2m&past_days=4&forecast_days=1&temperature_unit=fahrenheit&timeformat=unixtime", wxLat, wxLon);
+    JsonDocument j2(&psAlloc);
+    if (getJson(u2, j2, f) && storeHours(j2["hourly"]["time"], j2["hourly"]["temperature_2m"])) { j = j2; ok = true; }
+  }
+  Serial.printf("[shelf] weather: %s (%d hours)\n", ok ? "got it" : "failed", histN);
   if (ok && !j["current"]["temperature_2m"].isNull()) {
     curF = j["current"]["temperature_2m"]; curCode = j["current"]["weather_code"] | -1; curDay = (j["current"]["is_day"] | 1) != 0; curAt = millis() | 1;
   }
-  wxErr = ok ? "" : "Couldn't get the temperatures. Trying again in 5 minutes (or open The Shelf).";
+  wxErr = ok ? "" : "Couldn't get weather - retrying in 5 min";
   histAt = ok ? millis() | 1 : millis() - 3300000;                  // didn't work: try again in 5 minutes
   histBusy = false;
   vTaskDelete(nullptr);
@@ -422,7 +431,7 @@ void wxHistoryTick() {
   if (histAt && millis() - histAt < 3600000) return;
   if (!tlsRoom("weather")) { histAt = millis() - 3300000; return; }           // try again in 5 minutes
   histBusy = true;
-  if (xTaskCreatePinnedToCore(wxTask, "wxhist", 12288, nullptr, 1, nullptr, 1) != pdPASS) { histBusy = false; histAt = millis() - 3300000; }
+  if (xTaskCreatePinnedToCore(wxTask, "wxhist", 20480, nullptr, 1, nullptr, 1) != pdPASS) { histBusy = false; histAt = millis() - 3300000; }
 }
 
 // ------------------------------------------------------------ news headlines, for the screen
@@ -452,7 +461,8 @@ static void plainCopy(char* out, size_t max, const char* in) {
   snprintf(out, max, "%s", t.c_str());
 }
 static void newsTask(void*) {
-  static const char* const FEEDS[][2] = {{"https://feeds.npr.org/1001/rss.xml", "NPR"}, {"https://feeds.bbci.co.uk/news/rss.xml", "BBC News"}};
+  static const char* const FEEDS[][2] = {{"https://flipboard.com/@associatedpress/top-stories-u7govdf1z.rss", "AP News"},
+                                         {"https://feeds.npr.org/1001/rss.xml", "NPR"}, {"https://feeds.bbci.co.uk/news/rss.xml", "BBC News"}};
   bool ok = false;
   for (auto& fd : FEEDS) {
     JsonDocument f; f["status"] = true; f["items"][0]["title"] = true;
@@ -461,7 +471,23 @@ static void newsTask(void*) {
     JsonArray it = j["items"];
     if (String(j["status"] | "") != "ok" || it.size() == 0) continue;
     char tmp[NEWS_MAX][NEWS_LEN]; int n = 0;
-    for (JsonVariant v : it) { if (n == NEWS_MAX) break; plainCopy(tmp[n], NEWS_LEN, v["title"] | ""); if (tmp[n][0]) n++; }
+    Preferences np; int excl = 0;
+    if (np.begin("shelfui", true)) { excl = np.getInt("newscat", 0); np.end(); }
+    static const char* const CATKW[7][8] = {
+      {"trump","biden","congress","senate","election","democrat","republican","politic"},
+      {"football","basketball","baseball","nfl","nba","soccer","olympic","championship"},
+      {"stock","market","economy","inflation","earnings","wall street","trade","business"},
+      {"movie","film","music","celebrity","actor","singer","hollywood","entertainment"},
+      {"health","virus","cancer","climate","science","space","nasa","research"},
+      {"ukraine","russia","china","israel","gaza","europe","war ","global"},
+      {"police","court","shooting","fire ","crash","storm","flood","school"}};
+    for (JsonVariant v : it) { if (n == NEWS_MAX) break;
+      String title = v["title"] | ""; String low = title; low.toLowerCase();
+      bool skip = false;
+      for (int c = 0; c < 7 && !skip; c++) if (excl & (1 << c))
+        for (auto kw : CATKW[c]) if (low.indexOf(kw) >= 0) { skip = true; break; }
+      if (skip) continue;
+      plainCopy(tmp[n], NEWS_LEN, title.c_str()); if (tmp[n][0]) n++; }
     if (!n) continue;
     portENTER_CRITICAL(&newsMux);
     memcpy(news, tmp, sizeof tmp); newsN = n; snprintf(newsSrc, sizeof newsSrc, "%s", fd[1]);
@@ -486,6 +512,76 @@ int newsCopy(char out[][NEWS_LEN], int max, char* src, size_t srcMax) {
   portEXIT_CRITICAL(&newsMux);
   return n;
 }
+
+// ------------------------------------------------------------ daily slides data
+static char histEv[HIST_MAX][HIST_LEN]; static int histEvN = 0;
+static char comicTitle[96] = "", comicAlt[320] = ""; static int comicNum = 0;
+static uint32_t dailyAt = 0; static volatile bool dailyBusy = false; static int dailyDay = -1;
+int historyCopy(char out[][HIST_LEN], int max) {
+  portENTER_CRITICAL(&newsMux);
+  int n = std::min(histEvN, max); memcpy(out, histEv, n * HIST_LEN);
+  portEXIT_CRITICAL(&newsMux); return n;
+}
+bool comicCopy(char* title, size_t tMax, char* alt, size_t aMax, int* num) {
+  portENTER_CRITICAL(&newsMux);
+  bool ok = comicNum > 0;
+  if (ok) { snprintf(title, tMax, "%s", comicTitle); snprintf(alt, aMax, "%s", comicAlt); *num = comicNum; }
+  portEXIT_CRITICAL(&newsMux); return ok;
+}
+static bool pgClean(const String& t) {   // xkcd is mostly PG; skip the rare salty one
+  String l = t; l.toLowerCase();
+  for (const char* w : {"fuck","shit","bitch","damn","hell ","bastard","porn","sex "})
+    if (l.indexOf(w) >= 0) return false;
+  return true;
+}
+static void dailyTask(void*) {
+  time_t lt = time(nullptr) + (time_t)shelfTzMin() * 60;
+  struct tm tmv; gmtime_r(&lt, &tmv);
+  char url[160];
+  snprintf(url, sizeof url, "https://en.wikipedia.org/api/rest_v1/feed/onthisday/selected/%02d/%02d", tmv.tm_mon + 1, tmv.tm_mday);
+  JsonDocument f; f["selected"][0]["text"] = true; f["selected"][0]["year"] = true;
+  JsonDocument j(&psAlloc);
+  bool okH = false;
+  if (getJson(url, j, f)) {
+    char tmp[HIST_MAX][HIST_LEN]; int n = 0;
+    for (JsonObject e : j["selected"].as<JsonArray>()) {
+      if (n == HIST_MAX) break;
+      String line = String((int)(e["year"] | 0)) + ": " + String((const char*)(e["text"] | ""));
+      if (line.length() > 8) { plainCopy(tmp[n], HIST_LEN, line.c_str()); if (tmp[n][0]) n++; }
+    }
+    if (n) { portENTER_CRITICAL(&newsMux); memcpy(histEv, tmp, sizeof tmp); histEvN = n; portEXIT_CRITICAL(&newsMux); okH = true; }
+  }
+  bool okC = false;
+  JsonDocument cf; cf["title"] = true; cf["alt"] = true; cf["num"] = true; cf["safe_title"] = true;
+  JsonDocument cj(&psAlloc);
+  if (getJson("https://xkcd.com/info.0.json", cj, cf)) {
+    String title = cj["safe_title"] | (cj["title"] | "");
+    String alt = cj["alt"] | "";
+    if (title.length() && pgClean(title) && pgClean(alt)) {
+      portENTER_CRITICAL(&newsMux);
+      plainCopy(comicTitle, sizeof comicTitle, title.c_str());
+      plainCopy(comicAlt, sizeof comicAlt, alt.c_str());
+      comicNum = cj["num"] | 0;
+      portEXIT_CRITICAL(&newsMux); okC = comicNum > 0;
+    } else Serial.println("[shelf] xkcd skipped (PG filter)");
+  }
+  Serial.printf("[shelf] daily: history %s, xkcd %s\n", okH ? "ok" : "failed", okC ? "ok" : "failed");
+  dailyAt = (okH || okC) ? millis() | 1 : millis() - 3300000;   // retry in 30 min on failure
+  if (okH && okC) dailyDay = tmv.tm_yday;
+  dailyBusy = false;
+  vTaskDelete(nullptr);
+}
+void dailyTick() {
+  if (!staOK || dailyBusy || histBusy || newsBusy || time(nullptr) < 1700000000) return;
+  time_t lt = time(nullptr) + (time_t)shelfTzMin() * 60;
+  struct tm tmv; gmtime_r(&lt, &tmv);
+  if (dailyDay == tmv.tm_yday) return;                          // got today's already
+  if (dailyAt && millis() - dailyAt < 3600000) return;
+  if (!tlsRoom("daily")) { dailyAt = millis() - 3300000; return; }
+  dailyBusy = true;
+  if (xTaskCreatePinnedToCore(dailyTask, "daily", 20480, nullptr, 1, nullptr, 1) != pdPASS) { dailyBusy = false; dailyAt = millis() - 3300000; }
+}
+
 // a browser passing on what it fetched: {titles:[...], source}
 static void newsPush(AsyncWebServerRequest* r) {
   JsonDocument b(&psAlloc);
@@ -499,6 +595,128 @@ static void newsPush(AsyncWebServerRequest* r) {
     newsAt = millis() | 1;
   }
   sendJson(r, 200, "{\"ok\":true}");
+}
+
+
+// ------------------------------------------------------------ NWS alerts + RainViewer radar
+static char alertEvent[80] = "", alertHead[240] = "", alertSev[24] = "", alertId[96] = "";
+static volatile bool alertIsNew = false;
+static uint32_t alertAt = 0; static volatile bool alertBusy = false;
+bool alertCopy(char* e, size_t eMax, char* h, size_t hMax, char* sev, size_t sMax) {
+  portENTER_CRITICAL(&newsMux);
+  bool ok = alertEvent[0] != 0;
+  if (ok) { snprintf(e, eMax, "%s", alertEvent); snprintf(h, hMax, "%s", alertHead); snprintf(sev, sMax, "%s", alertSev); }
+  portEXIT_CRITICAL(&newsMux); return ok;
+}
+bool alertNew() { return alertIsNew; }
+void alertAck() { alertIsNew = false; }
+static void alertTask(void*) {
+  float lat, lon;
+  if (!wxLocation(lat, lon)) { lat = 39.77f; lon = -86.16f; }   // Indianapolis fallback
+  char url[200];
+  snprintf(url, sizeof url, "https://api.weather.gov/alerts/active?point=%.3f,%.3f", lat, lon);
+  JsonDocument f; f["features"][0]["id"] = true;
+  f["features"][0]["properties"]["event"] = true;
+  f["features"][0]["properties"]["headline"] = true;
+  f["features"][0]["properties"]["severity"] = true;
+  JsonDocument j(&psAlloc);
+  if (getJson(url, j, f) && j["features"].size() > 0) {
+    JsonObject pr = j["features"][0]["properties"];
+    String id = j["features"][0]["id"] | "";
+    portENTER_CRITICAL(&newsMux);
+    bool isNew = id.length() && id != alertId;
+    snprintf(alertId, sizeof alertId, "%s", id.c_str());
+    plainCopy(alertEvent, sizeof alertEvent, pr["event"] | "");
+    plainCopy(alertHead, sizeof alertHead, pr["headline"] | "");
+    snprintf(alertSev, sizeof alertSev, "%s", (const char*)(pr["severity"] | ""));
+    portEXIT_CRITICAL(&newsMux);
+    Preferences wp; bool enabled = true;
+    if (wp.begin("shelfui", true)) { enabled = wp.getBool("wxalert", true); wp.end(); }
+    String sev = alertSev;
+    if (isNew && enabled && (sev == "Severe" || sev == "Extreme" || sev == "Moderate")) {
+      alertIsNew = true;
+      Serial.printf("[wx] ALERT %s (%s): %s\n", alertEvent, alertSev, alertHead);
+    }
+  } else {
+    portENTER_CRITICAL(&newsMux); alertEvent[0] = 0; alertId[0] = 0; portEXIT_CRITICAL(&newsMux);
+  }
+  alertAt = millis() | 1; alertBusy = false;
+  vTaskDelete(nullptr);
+}
+void alertTick() {
+  if (!staOK || alertBusy || histBusy || newsBusy || dailyBusy) return;
+  if (alertAt && millis() - alertAt < 600000) return;            // every 10 min
+  if (!tlsRoom("alerts")) { alertAt = millis() - 300000; return; }
+  alertBusy = true;
+  if (xTaskCreatePinnedToCore(alertTask, "wxalert", 20480, nullptr, 1, nullptr, 1) != pdPASS) { alertBusy = false; alertAt = millis() - 300000; }
+}
+// RainViewer public API (free personal use, attribution shown on screen): past frames, PNG tiles
+#define RADAR_FRAMES 6
+static uint8_t* radarPng[RADAR_FRAMES] = {0};
+static size_t radarLen[RADAR_FRAMES] = {0};
+static uint32_t radarWhen[RADAR_FRAMES] = {0};
+static volatile int radarN = 0; static volatile bool radarBusy = false;
+int radarCount() { return radarN; }
+bool radarFrame(int i, const uint8_t** buf, size_t* len, uint32_t* when) {
+  if (i < 0 || i >= radarN || !radarPng[i]) return false;
+  *buf = radarPng[i]; *len = radarLen[i]; *when = radarWhen[i]; return true;
+}
+static bool downloadBytes(const String& url, uint8_t** out, size_t* outLen) {
+  HTTPClient http; http.setTimeout(12000); http.setUserAgent("TheShelf/1.22 (personal board; AC9HP)");
+  WiFiClientSecure tls; tls.setInsecure(); tls.setHandshakeTimeout(15);
+  if (!http.begin(tls, url)) return false;
+  int code = http.GET();
+  if (code != 200) { Serial.printf("[radar] %s -> %d\n", url.substring(0, 60).c_str(), code); http.end(); return false; }
+  int total = http.getSize();
+  if (total <= 0 || total > 512 * 1024) { http.end(); return false; }
+  uint8_t* b = (uint8_t*)heap_caps_malloc(total, MALLOC_CAP_SPIRAM);
+  if (!b) { http.end(); return false; }
+  WiFiClient* st = http.getStreamPtr();
+  int got = 0; uint32_t t0 = millis();
+  while (got < total && millis() - t0 < 15000) {
+    int a = st->available();
+    if (a > 0) { int r = st->read(b + got, std::min(total - got, a)); if (r > 0) { got += r; t0 = millis(); } }
+    else delay(5);
+  }
+  http.end();
+  if (got != total) { free(b); return false; }
+  *out = b; *outLen = total; return true;
+}
+static void radarTask(void*) {
+  float lat, lon;
+  if (!wxLocation(lat, lon)) { lat = 39.77f; lon = -86.16f; }
+  JsonDocument f; f["host"] = true; f["radar"]["past"][0]["time"] = true; f["radar"]["past"][0]["path"] = true;
+  JsonDocument j(&psAlloc);
+  int got = 0;
+  if (getJson("https://api.rainviewer.com/public/weather-maps.json", j, f)) {
+    String host = j["host"] | "https://tilecache.rainviewer.com";
+    JsonArray past = j["radar"]["past"];
+    int start = past.size() > RADAR_FRAMES ? past.size() - RADAR_FRAMES : 0;
+    const int Z = 6;
+    int tx = (int)((lon + 180.0) / 360.0 * (1 << Z));
+    double latR = lat * M_PI / 180.0;
+    int ty = (int)((1.0 - log(tan(latR) + 1.0 / cos(latR)) / M_PI) / 2.0 * (1 << Z));
+    for (size_t i = start; i < past.size() && got < RADAR_FRAMES; i++) {
+      String path = past[i]["path"] | "";
+      if (!path.length()) continue;
+      char url[320];
+      snprintf(url, sizeof url, "%s%s/256/%d/%d/%d/2/1_1.png", host.c_str(), path.c_str(), Z, tx, ty);
+      uint8_t* b = nullptr; size_t n = 0;
+      if (downloadBytes(url, &b, &n)) {
+        if (radarPng[got]) free(radarPng[got]);
+        radarPng[got] = b; radarLen[got] = n; radarWhen[got] = past[i]["time"] | 0u; got++;
+      }
+    }
+  }
+  radarN = got;
+  Serial.printf("[radar] %d frames\n", got);
+  radarBusy = false;
+  vTaskDelete(nullptr);
+}
+void radarStart() {
+  if (radarBusy || !staOK) return;
+  radarBusy = true;
+  if (xTaskCreatePinnedToCore(radarTask, "radar", 20480, nullptr, 1, nullptr, 1) != pdPASS) radarBusy = false;
 }
 
 // ------------------------------------------------------------ Weather (Open-Meteo, cached 10 minutes)

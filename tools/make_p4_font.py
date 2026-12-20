@@ -12,7 +12,7 @@ ASCII = list(range(32, 127))
 LATIN = ASCII + list(range(160, 256))
 FONTS = [
     ("aw34", AW, 34, ASCII),          # headings (RigDeck Audiowide)
-    ("aw118", AW, 118, [ord(c) for c in " AC9HPTHESLF"]),  # splash callsign
+    ("aw118", AW, 118, [ord(c) for c in " AC9HPTHESLFKD8WKY"]),  # splash callsign
     ("bold25", BOLD, 25, LATIN),      # buttons / rows
     ("reg23", REG, 23, LATIN),        # body / info
     ("small16", BOLD, 16, ASCII),     # tiny labels

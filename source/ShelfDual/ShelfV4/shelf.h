@@ -250,10 +250,22 @@ int wxHistoryCopy(float* out, int max, uint32_t* startUtc);   // hourly °F, old
 void wxHistoryTick();
 void wxFromGps(double lat, double lon);
 // the top news headlines, for the screen
-#define NEWS_MAX 6
+#define NEWS_MAX 12
 #define NEWS_LEN 140
 void newsTick();
-int newsCopy(char out[][NEWS_LEN], int max, char* src, size_t srcMax);                 // the GPS knows exactly where the board is
+int newsCopy(char out[][NEWS_LEN], int max, char* src, size_t srcMax);
+int shelfTzMin();
+// daily slides: Today in History (Wikipedia onthisday) + xkcd comic of the day (CC BY-NC, PG-filtered)
+#define HIST_MAX 4
+#define HIST_LEN 220
+void dailyTick();
+int historyCopy(char out[][HIST_LEN], int max);
+bool comicCopy(char* title, size_t tMax, char* alt, size_t aMax, int* num);
+// weather alerts (NWS api.weather.gov) + RainViewer radar frames (PNG tiles, attribution on screen)
+void alertTick();
+bool alertCopy(char* event, size_t eMax, char* headline, size_t hMax, char* severity, size_t sMax);
+bool alertNew(); void alertAck();
+void radarStart(); int radarCount(); bool radarFrame(int i, const uint8_t** buf, size_t* len, uint32_t* when);
 // gps.cpp: Heltec's GPS kit on the V4's GNSS connector
 extern bool sdOnAlt;                                    // the card is on CS 4 / MISO 6 / CLK 47 / MOSI 48
 void gpsBegin(); void gpsTick(); void gpsSleep();

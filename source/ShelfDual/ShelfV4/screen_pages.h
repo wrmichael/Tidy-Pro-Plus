@@ -9,7 +9,7 @@
 #include "daily_gen.h"
 #include "world_map.h"
 
-enum { P_STATUS, P_WATCH, P_NOW, P_EARTH, P_GPS, P_NEWS, P_AFFIRM, P_CLOCK, P_WXGRAPH, P_COLOR, P_TEMP, P_COUNT };
+enum { P_STATUS, P_WATCH, P_NOW, P_EARTH, P_GPS, P_NEWS, P_AFFIRM, P_CLOCK, P_WXGRAPH, P_COLOR, P_TEMP, P_HISTORY, P_TODAY, P_COMIC, P_COUNT };
 static int page = P_STATUS;
 static uint32_t pageAt = 0, pageLen = 10000;
 static volatile bool nextPageNow = false;
@@ -418,12 +418,325 @@ static void drawNewsPage(uint32_t el) {
   for (int k = 0; k < nhN; k++) { int x = 128 - (nhN - k) * 8 + 3; if (k == i) oled.drawDisc(x, 58, 2); else oled.drawCircle(x, 58, 2); }
 }
 
+#if defined(SHELF_P4)
+// ---- native 1024x600 rendering of clock/chart pages in the page area (24,24,640x320):
+// AA fonts, color gradients, smooth AA lines instead of the 128x64 mirror scaled 5x.
+namespace nat {
+using namespace p4lcd;
+static const int AX=24, AY=24, AW=640, AH=320;
+static uint16_t INKc(){return rgb(231,240,255);} static uint16_t DIMc(){return rgb(140,165,190);}
+static uint16_t ACC(){return rgb(0,220,200);} static uint16_t GOLD(){return rgb(255,190,60);}
+static uint16_t BLUE(){return rgb(70,160,255);} static uint16_t RED(){return rgb(255,90,80);}
+static void bg(){ gradV(AX,AY,AW,AH,rgb(16,34,52),rgb(6,12,22)); }
+static void title(const char*t,const char*r=nullptr){
+  text(AX+22,AY+12,t,u8g2_font_helvB24_tf,INKc(),rgb(14,30,46));
+  if(r){int w=textW(r,u8g2_font_helvB18_tf); text(AX+AW-22-w,AY+18,r,u8g2_font_helvB18_tf,ACC(),rgb(14,30,46));}
+  gradV(AX+22,AY+58,AW-44,3,ACC(),rgb(0,90,110));
+}
+static void center(int y,const char*t,const uint8_t*f,uint16_t c,int scale=1){
+  int w=textW(t,f,scale); text(AX+(AW-w)/2,y,t,f,c,rgb(10,22,36),scale);
+}
+static int natLastPage=-1; static uint32_t natLastFull=0;
+static bool watch(){
+  struct timeval tv; gettimeofday(&tv,nullptr);
+  time_t lt=tv.tv_sec+(time_t)tzMin*60; struct tm t; gmtime_r(&lt,&t);
+  static int lastSec=-1,lastMin=-1;
+  bool full = natLastPage!=P_WATCH || t.tm_min!=lastMin || millis()-natLastFull>9000;
+  if(!full && t.tm_sec==lastSec){ scrolling=true; return true; }   // nothing changed: no flicker
+  lastSec=t.tm_sec; lastMin=t.tm_min;
+  float cx=AX+168,cy=AY+172,R=128;
+  if(full){ bg(); natLastFull=millis();
+    char b[48]; int dx=AX+360;
+    snprintf(b,sizeof b,"%s",WDAY[t.tm_wday]); text(dx,AY+52,b,u8g2_font_helvB24_tf,ACC(),rgb(12,26,42));
+    snprintf(b,sizeof b,"%d",t.tm_mday); text(dx,AY+92,b,u8g2_font_helvB24_tf,INKc(),rgb(10,22,36),3);
+    snprintf(b,sizeof b,"%s %d",MON[t.tm_mon],t.tm_year+1900); text(dx,AY+210,b,u8g2_font_helvB18_tf,DIMc(),rgb(8,18,30));
+  }
+  // dirty rect: dial only (erase disc, redraw ticks+hands), digital seconds strip
+  discAA(cx,cy,R+10,rgb(10,26,40)); ringAA(cx,cy,R+8,ACC(),3); ringAA(cx,cy,R-6,rgb(40,80,105),2);
+  for(int i=0;i<60;i++){float a=i*(float)M_PI/30,ss=sinf(a),c=cosf(a);
+    if(i%5==0) lineAA(cx+ss*(R-24),cy-c*(R-24),cx+ss*(R-10),cy-c*(R-10),i%15==0?GOLD():INKc(),i%15==0?6:4);
+    else discAA(cx+ss*(R-14),cy-c*(R-14),2.2f,DIMc());}
+  float sec=t.tm_sec, mn=t.tm_min+t.tm_sec/60.0f, hr=(t.tm_hour%12)+mn/60.0f;
+  auto hand=[&](float a,float len,uint16_t c,float w){lineAA(cx-sinf(a)*14,cy+cosf(a)*14,cx+sinf(a)*len,cy-cosf(a)*len,c,w);};
+  hand(hr*(float)M_PI/6,R*0.52f,INKc(),11); hand(mn*(float)M_PI/30,R*0.78f,INKc(),8);
+  hand(sec*(float)M_PI/30,R*0.86f,RED(),3.5f);
+  discAA(cx,cy,9,GOLD()); discAA(cx,cy,4,rgb(20,30,40));
+  char b[48]; int dx=AX+360;
+  gradV(dx,AY+248,260,40,rgb(7,15,26),rgb(6,12,22));
+  snprintf(b,sizeof b,"%d:%02d:%02d %s",t.tm_hour%12?t.tm_hour%12:12,t.tm_min,t.tm_sec,t.tm_hour<12?"AM":"PM");
+  text(dx,AY+252,b,u8g2_font_helvB18_tf,GOLD(),rgb(7,15,26));
+  scrolling=true; return true;
+}
+static bool clock(){
+  struct tm t; localNow(&t); char b[64];
+  static int lastSec=-1,lastMin=-1;
+  bool full = natLastPage!=P_CLOCK || t.tm_min!=lastMin || millis()-natLastFull>9000;
+  if(!full && t.tm_sec==lastSec){ scrolling=true; return true; }
+  float cx=AX+AW/2,cy=AY+148,R=118;
+  if(full){ bg(); natLastFull=millis(); lastMin=t.tm_min;
+    ringAA(cx,cy,R,rgb(35,70,95),5);
+    int h=t.tm_hour%12?t.tm_hour%12:12;
+    // scale 3 = aw34 atlas (all glyphs); scale 4 = aw118 splash atlas (AC9HP only, no digits!)
+    snprintf(b,sizeof b,"%d:%02d",h,t.tm_min);
+    int w=textW(b,u8g2_font_helvB24_tf,3);
+    text(AX+(AW-w)/2-24,AY+92,b,u8g2_font_helvB24_tf,INKc(),rgb(11,24,40),3);
+    snprintf(b,sizeof b,"%s",t.tm_hour<12?"AM":"PM");
+    text(AX+(AW+w)/2-12,AY+168,b,u8g2_font_helvB24_tf,ACC(),rgb(9,20,34));
+    snprintf(b,sizeof b,"%s, %s %d, %d",WDAY[t.tm_wday],MON[t.tm_mon],t.tm_mday,t.tm_year+1900);
+    center(AY+278,b,u8g2_font_helvB18_tf,DIMc());
+    lastSec=-1;
+  }
+  // per-second dirty update: arc dots since last second + :ss strip only
+  int from = lastSec<0?0:lastSec+1;
+  for(int sec=from;sec<=t.tm_sec;sec++){float a=sec*(float)M_PI/30;
+    discAA(cx+sinf(a)*R,cy-cosf(a)*R,4.2f,sec>53?RED():ACC());}
+  lastSec=t.tm_sec;
+  gradV((int)cx-52,AY+206,104,36,rgb(8,18,30),rgb(7,15,26));
+  snprintf(b,sizeof b,":%02d",t.tm_sec);
+  int w=textW(b,u8g2_font_helvB24_tf); text((int)cx-w/2,AY+208,b,u8g2_font_helvB24_tf,ACC(),rgb(8,18,30));
+  scrolling=true; return true;
+}
+static bool wx(){
+  static float v[WX_HOURS]; uint32_t start=0; int n=wxHistoryCopy(v,WX_HOURS,&start);
+  bg(); char b[64];
+  if(n<2){title("OUTSIDE - LAST 4 DAYS"); center(AY+130,"Outside temperature",u8g2_font_helvB18_tf,INKc());
+    center(AY+180,wxStatusText(),u8g2_font_helvR18_tf,DIMc()); return true;}
+  float lo=v[0],hi=v[0]; for(int i=1;i<n;i++){lo=min(lo,v[i]);hi=max(hi,v[i]);}
+  float dlo=lo,dhi=hi; if(lo<45&&hi>20){dlo=min(dlo,32.0f);dhi=max(dhi,32.0f);}
+  if(dhi-dlo<10){float m=(dhi+dlo)/2;dlo=m-5;dhi=m+5;}
+  snprintf(b,sizeof b,"%.0f\xC2\xB0""F now",v[n-1]); title("OUTSIDE - 4 DAYS",b);
+  const int X0=AX+58,X1=AX+AW-26,Y0=AY+84,Y1=AY+252;
+  auto Y=[&](float f){return Y1-(f-dlo)*(Y1-Y0)/(dhi-dlo);};
+  auto X=[&](int i){return X0+(float)(i+WX_HOURS-n)*(X1-X0)/(WX_HOURS-1);};
+  // gridlines + y labels
+  for(int g=0;g<=4;g++){float f=dlo+(dhi-dlo)*g/4; int y=(int)Y(f);
+    lineAA(X0,y,X1,y,rgb(32,58,80),1.2f);
+    snprintf(b,sizeof b,"%.0f",f); int w=textW(b,u8g2_font_6x10_tf);
+    text(X0-8-w,y-8,b,u8g2_font_6x10_tf,DIMc(),rgb(10,22,36));}
+  // day separators + labels
+  long off=(long)tzMin*60; uint32_t firstLocal=start+off;
+  uint32_t mid=(firstLocal/86400+1)*86400; float prevX=X(0);
+  for(;;mid+=86400){int hi_=(int)((mid-firstLocal)/3600); float mx=hi_<n?X(hi_):X(n-1);
+    time_t dayT=(time_t)(mid-86400); struct tm d; gmtime_r(&dayT,&d);
+    char nm[4]; snprintf(nm,sizeof nm,"%.3s",WDAY[d.tm_wday]);
+    if(mx-prevX>50){int w=textW(nm,u8g2_font_6x10_tf); text((int)((prevX+mx)/2)-w/2,Y1+10,nm,u8g2_font_6x10_tf,DIMc(),rgb(7,15,26));}
+    if(hi_>=n)break; lineAA(mx,Y0,mx,Y1,rgb(45,75,100),1.2f); prevX=mx;}
+  // gradient area fill under curve (smooth interpolated)
+  for(int px=X0;px<=X1;px++){
+    float fi=(float)(px-X0)*(WX_HOURS-1)/(X1-X0)-(WX_HOURS-n);
+    if(fi<0||fi>n-1)continue; int i=min((int)fi,n-2); float fr=fi-i;
+    float f=v[i]*(1-fr)+v[i+1]*fr; int y=(int)Y(f);
+    // color by temperature: blue cold -> teal -> gold -> red hot
+    uint16_t c=f<32?BLUE():f<55?ACC():f<75?GOLD():RED();
+    gradV(px,y,1,Y1-y,blend565(c,rgb(8,18,30),120),rgb(8,18,30));
+  }
+  // smooth thick line, color segments
+  for(int i=1;i<n;i++){float f=(v[i]+v[i-1])/2;
+    uint16_t c=f<32?BLUE():f<55?ACC():f<75?GOLD():RED();
+    lineAA(X(i-1),Y(v[i-1]),X(i),Y(v[i]),c,3.5f);}
+  // freezing line
+  if(32>=dlo&&32<=dhi){int fy=(int)Y(32);
+    for(int x=X0;x<X1;x+=14) lineAA(x,fy,min(x+8,X1),fy,rgb(150,210,255),2);
+    text(X0+4,fy-22,"32 freezing",u8g2_font_6x10_tf,rgb(150,210,255),rgb(10,22,36));}
+  // hi/lo markers
+  int ihi=0,ilo=0; for(int i=1;i<n;i++){if(v[i]>v[ihi])ihi=i; if(v[i]<v[ilo])ilo=i;}
+  discAA(X(ihi),Y(v[ihi]),5,RED()); discAA(X(ilo),Y(v[ilo]),5,BLUE());
+  snprintf(b,sizeof b,"%.0f",hi); text((int)X(ihi)-10,(int)Y(hi)-30,b,u8g2_font_6x10_tf,RED(),rgb(12,26,42));
+  snprintf(b,sizeof b,"%.0f",lo); text((int)X(ilo)-10,(int)Y(lo)+8,b,u8g2_font_6x10_tf,BLUE(),rgb(8,18,30));
+  discAA(X(n-1),Y(v[n-1]),6,INKc()); ringAA(X(n-1),Y(v[n-1]),10,ACC(),2.5f);
+  snprintf(b,sizeof b,"lo %.0f\xC2\xB0   hi %.0f\xC2\xB0",lo,hi);
+  center(AY+AH-30,b,u8g2_font_helvR18_tf,DIMc());
+  return true;
+}
+static bool temp(){
+  bg(); title("CPU TEMPERATURE"); float c=temperatureRead(); char b[64];
+  // thermometer
+  int tx=AX+90; roundRect(tx,AY+84,34,150,17,rgb(30,55,78));
+  float frac=constrain((c-20)/70.0f,0.03f,1.0f); int fh=(int)(140*frac);
+  uint16_t tc=c<55?ACC():c<70?GOLD():RED();
+  gradV(tx+5,AY+84+145-fh,24,fh,tc,blend565(tc,rgb(0,0,0),140));
+  discAA(tx+17,AY+252,30,rgb(30,55,78)); discAA(tx+17,AY+252,22,tc);
+  snprintf(b,sizeof b,"%.0f\xC2\xB0""C",c); text(AX+190,AY+96,b,u8g2_font_helvB24_tf,INKc(),rgb(12,26,42),3);
+  snprintf(b,sizeof b,"%.0f\xC2\xB0""F",c*9/5+32); text(AX+430,AY+140,b,u8g2_font_helvB24_tf,DIMc(),rgb(10,22,36),2);
+  // gauge bar 20..90
+  int gx=AX+190,gw=400; roundRect(gx,AY+216,gw,18,9,rgb(30,55,78));
+  gradV(gx+3,AY+219,(int)((gw-6)*frac),12,ACC(),BLUE());
+  uint32_t up=millis()/60000;
+  if(up>=1440)snprintf(b,sizeof b,"Up %ud %uh   %u KB free   %u MHz",(unsigned)(up/1440),(unsigned)(up%1440/60),(unsigned)(ESP.getFreeHeap()/1024),(unsigned)getCpuFrequencyMhz());
+  else snprintf(b,sizeof b,"Up %uh %um   %u KB free   %u MHz",(unsigned)(up/60),(unsigned)(up%60),(unsigned)(ESP.getFreeHeap()/1024),(unsigned)getCpuFrequencyMhz());
+  center(AY+268,b,u8g2_font_helvR18_tf,DIMc());
+  scrolling=true; return true;
+}
+static bool status(){
+  bg(); title("THE SHELF",onSD?"microSD":"board flash"); char b[96];
+  if(staOK){snprintf(b,sizeof b,"%s.local",hostName.c_str()); text(AX+22,AY+84,b,u8g2_font_helvB24_tf,INKc(),rgb(12,26,42));
+    snprintf(b,sizeof b,"Wi-Fi %d dBm    IP %s",WiFi.RSSI(),WiFi.localIP().toString().c_str());
+    text(AX+22,AY+136,b,u8g2_font_helvR18_tf,DIMc(),rgb(10,22,36));
+    // signal bars chart
+    int bars=constrain((WiFi.RSSI()+90)/10,0,5);
+    for(int i=0;i<5;i++){int h=14+i*12; gradV(AX+520+i*20,AY+150-h,14,h,i<bars?ACC():rgb(35,60,82),i<bars?rgb(0,100,110):rgb(20,38,55));}
+  } else if(apActive){snprintf(b,sizeof b,"%s %s",firstSetup?"Join":"WiFi",ownSSID.c_str());
+    text(AX+22,AY+84,b,u8g2_font_helvB24_tf,INKc(),rgb(12,26,42));
+    snprintf(b,sizeof b,"%s    IP %s",ownPass.length()>=8?("Password: "+ownPass).c_str():"Open network",WiFi.softAPIP().toString().c_str());
+    text(AX+22,AY+136,b,u8g2_font_helvR18_tf,DIMc(),rgb(10,22,36));
+  } else {text(AX+22,AY+84,"Connecting Wi-Fi...",u8g2_font_helvB24_tf,INKc(),rgb(12,26,42));
+    text(AX+22,AY+136,wifiSSID.c_str(),u8g2_font_helvR18_tf,DIMc(),rgb(10,22,36));}
+  if(storeTotal){
+    float frac=(float)storeUsed/storeTotal;
+    snprintf(b,sizeof b,"Storage  %.0f%% used",frac*100); text(AX+22,AY+196,b,u8g2_font_helvB18_tf,INKc(),rgb(8,18,30));
+    String fr=fmtShort(storeTotal-storeUsed)+" free"; int w=textW(fr.c_str(),u8g2_font_helvR18_tf);
+    text(AX+AW-22-w,AY+196,fr.c_str(),u8g2_font_helvR18_tf,DIMc(),rgb(8,18,30));
+    int gx=AX+22,gw=AW-44; roundRect(gx,AY+232,gw,26,13,rgb(30,55,78));
+    uint16_t c=frac<0.75f?ACC():frac<0.9f?GOLD():RED();
+    if(frac>0.01f) gradV(gx+3,AY+235,(int)((gw-6)*frac),20,c,blend565(c,rgb(0,0,0),130));
+    // donut
+    float cx=AX+AW-70,cy=AY+118; ringAA(cx,cy,34,rgb(35,60,82),11);
+    for(float a=0;a<frac*2*(float)M_PI;a+=0.03f) discAA(cx+sinf(a)*34,cy-cosf(a)*34,5.5f,c);
+  }
+  snprintf(b,sizeof b,"v%s   tap 1x hold  2x next",FW_VERSION);
+  center(AY+AH-30,b,u8g2_font_helvR18_tf,DIMc());
+  return true;
+}
+
+static int wrapText(int x,int y,int maxW,const char*t,const uint8_t*f,uint16_t c,int lh,int maxY){
+  String line, word;
+  auto flush=[&](){ if(line.length()&&y<maxY){ text(x,y,line.c_str(),f,c,rgb(9,20,34),1,maxW); y+=lh; line=""; } };
+  for(const char* p=t;;p++){
+    if(*p==' '||*p=='\0'){
+      if(word.length()){
+        String cand=line.length()?line+" "+word:word;
+        if(textW(cand.c_str(),f)>maxW && line.length()){ flush(); line=word; } else line=cand;
+        word="";
+      }
+      if(*p=='\0') break;
+    } else word+=*p;
+  }
+  flush(); return y;
+}
+static bool history(){
+  bg(); struct tm t; localNow(&t); char b[64];
+  snprintf(b,sizeof b,"%s %d",MON[t.tm_mon],t.tm_mday); title("TODAY IN HISTORY",b);
+  static char ev[HIST_MAX][HIST_LEN]; int n=historyCopy(ev,HIST_MAX);
+  if(!n){ center(AY+140,"Getting history...",u8g2_font_helvB18_tf,DIMc()); return true; }
+  int y=AY+76;
+  for(int i=0;i<n && y<AY+AH-40;i++){
+    discAA(AX+30,y+12,5,i%2?GOLD():ACC());
+    y=wrapText(AX+48,y,AW-76,ev[i],u8g2_font_helvR18_tf,INKc(),27,AY+AH-16)+8;
+  }
+  return true;
+}
+// built-in observances: fixed dates + movable (US holidays, Easter-based)
+struct Obs{int mon,day; const char* name;};
+static const Obs OBS[]={
+ {1,1,"New Year's Day"},{1,20,"Inauguration Day (US, every 4 yrs)"},{2,2,"Groundhog Day"},{2,12,"Lincoln's Birthday"},
+ {2,14,"Valentine's Day"},{2,22,"Washington's Birthday"},{3,14,"Pi Day"},{3,17,"St. Patrick's Day"},
+ {3,20,"First Day of Spring (approx)"},{4,1,"April Fools' Day"},{4,15,"Tax Day (US)"},{4,22,"Earth Day"},
+ {5,4,"Star Wars Day - May the 4th"},{5,5,"Cinco de Mayo"},{6,14,"Flag Day (US)"},{6,19,"Juneteenth"},
+ {6,20,"First Day of Summer (approx)"},{7,4,"Independence Day (US)"},{8,26,"International Dog Day"},
+ {9,11,"Patriot Day (US)"},{9,19,"Talk Like a Pirate Day"},{9,22,"First Day of Fall (approx)"},
+ {10,4,"World Animal Day"},{10,16,"World Food Day"},{10,31,"Halloween"},{11,1,"All Saints' Day"},
+ {11,11,"Veterans Day / Armistice Day"},{12,7,"Pearl Harbor Remembrance"},{12,21,"First Day of Winter (approx)"},
+ {12,24,"Christmas Eve"},{12,25,"Christmas Day"},{12,26,"Boxing Day"},{12,31,"New Year's Eve"},
+ {1,27,"Holocaust Remembrance Day"},{3,8,"International Women's Day"},{4,23,"World Book Day"},
+ {5,1,"May Day / Intl Workers' Day"},{6,5,"World Environment Day"},{7,20,"Moon Landing Day (1969)"},
+ {8,12,"International Youth Day"},{9,21,"International Day of Peace"},{10,1,"International Coffee Day"},
+ {11,13,"World Kindness Day"},{12,10,"Human Rights Day"},{2,4,"World Cancer Day"},{3,3,"World Wildlife Day"},
+ {4,7,"World Health Day"},{5,31,"World No Tobacco Day"},{6,8,"World Oceans Day"},{8,19,"World Photography Day"},
+ {10,10,"World Mental Health Day"},{11,20,"Universal Children's Day"},
+};
+static int nthWeekday(int y,int m,int wd,int nth){ // day-of-month of nth weekday (wd 0=Sun)
+  struct tm t={}; t.tm_year=y-1900; t.tm_mon=m-1; t.tm_mday=1; mktime(&t);
+  int first=1+((wd-t.tm_wday+7)%7); return first+(nth-1)*7;
+}
+static int lastWeekday(int y,int m,int wd){
+  struct tm t={}; t.tm_year=y-1900; t.tm_mon=m; t.tm_mday=0; mktime(&t); // last day of month m
+  return t.tm_mday-((t.tm_wday-wd+7)%7);
+}
+static void easterSunday(int y,int& m,int& d){ // Anonymous Gregorian computus
+  int a=y%19,b=y/100,c=y%100,dd=b/4,e=b%4,f=(b+8)/25,g=(b-f+1)/3;
+  int h=(19*a+b-dd-g+15)%30,i=c/4,k=c%4,l=(32+2*e+2*i-h-k)%7;
+  int mm=(a+11*h+22*l)/451; m=(h+l-7*mm+114)/31; d=((h+l-7*mm+114)%31)+1;
+}
+static int todayObservances(const struct tm& t, const char* out[], int max){
+  int n=0, y=t.tm_year+1900, mon=t.tm_mon+1, day=t.tm_mday;
+  auto add=[&](const char* s){ if(n<max) out[n++]=s; };
+  for(auto&o:OBS) if(o.mon==mon&&o.day==day) add(o.name);
+  struct Mov{int m,d; const char* name;} mov[16]; int nm=0;
+  int em,ed; easterSunday(y,em,ed);
+  auto addDays=[&](int m,int d,int delta,const char* name){
+    struct tm x={}; x.tm_year=y-1900; x.tm_mon=m-1; x.tm_mday=d+delta; mktime(&x);
+    mov[nm++]={x.tm_mon+1,x.tm_mday,name}; };
+  addDays(em,ed,-47,"Mardi Gras"); addDays(em,ed,-46,"Ash Wednesday");
+  addDays(em,ed,-7,"Palm Sunday"); addDays(em,ed,-2,"Good Friday"); addDays(em,ed,0,"Easter Sunday");
+  mov[nm++]={1,nthWeekday(y,1,1,3),"Martin Luther King Jr. Day"};
+  mov[nm++]={2,nthWeekday(y,2,1,3),"Presidents' Day (US)"};
+  mov[nm++]={5,nthWeekday(y,5,0,2),"Mother's Day"};
+  mov[nm++]={5,lastWeekday(y,5,1),"Memorial Day (US)"};
+  mov[nm++]={6,nthWeekday(y,6,0,3),"Father's Day"};
+  mov[nm++]={9,nthWeekday(y,9,1,1),"Labor Day (US)"};
+  mov[nm++]={10,nthWeekday(y,10,1,2),"Columbus / Indigenous Peoples' Day"};
+  mov[nm++]={11,nthWeekday(y,11,4,4),"Thanksgiving (US)"};
+  for(int i=0;i<nm;i++) if(mov[i].m==mon&&mov[i].d==day) add(mov[i].name);
+  return n;
+}
+static bool todayIs(){
+  bg(); struct tm t; localNow(&t); char b[80];
+  snprintf(b,sizeof b,"%s %d",MON[t.tm_mon],t.tm_mday); title("TODAY IS",b);
+  const char* names[6]; int n=todayObservances(t,names,6);
+  int y=AY+96;
+  if(!n){
+    snprintf(b,sizeof b,"%s, %s %d",WDAY[t.tm_wday],MON[t.tm_mon],t.tm_mday);
+    center(y,b,u8g2_font_helvB24_tf,INKc()); y+=64;
+    center(y,"No major holiday or observance today.",u8g2_font_helvR18_tf,DIMc()); y+=40;
+    center(y,"Make it a good one anyway.",u8g2_font_helvR18_tf,ACC());
+    return true;
+  }
+  for(int i=0;i<n;i++){
+    discAA(AX+AW/2- textW(names[i],u8g2_font_helvB24_tf)/2 -26, y+18, 8, (i%2?GOLD():ACC()));
+    center(y,names[i],u8g2_font_helvB24_tf,i%2?GOLD():INKc()); y+=58;
+  }
+  snprintf(b,sizeof b,"%s, %s %d, %d",WDAY[t.tm_wday],MON[t.tm_mon],t.tm_mday,t.tm_year+1900);
+  center(AY+AH-44,b,u8g2_font_helvR18_tf,DIMc());
+  return true;
+}
+static bool comic(){
+  bg(); char title_[96], alt[320]; int num=0;
+  title("COMIC OF THE DAY","xkcd");
+  if(!comicCopy(title_,sizeof title_,alt,sizeof alt,&num)){
+    center(AY+140,"Getting today's comic...",u8g2_font_helvB18_tf,DIMc()); return true; }
+  char b[64]; snprintf(b,sizeof b,"#%d",num);
+  text(AX+AW-22-textW(b,u8g2_font_helvB18_tf),AY+64,b,u8g2_font_helvB18_tf,GOLD(),rgb(12,26,42));
+  int y=wrapText(AX+40,AY+84,AW-80,title_,u8g2_font_helvB24_tf,INKc(),40,AY+190);
+  y=wrapText(AX+40,y+14,AW-80,alt,u8g2_font_helvR18_tf,DIMc(),27,AY+AH-44);
+  center(AY+AH-36,"xkcd.com - CC BY-NC 2.5 (title + alt text; art on the web)",u8g2_font_6x10_tf,DIMc());
+  return true;
+}
+static bool draw(int p){
+  static uint32_t lastSlow=0;
+  bool r=false;
+  switch(p){case P_WATCH:r=watch();break;case P_CLOCK:r=clock();break;
+    case P_HISTORY: case P_TODAY: case P_COMIC:
+    case P_WXGRAPH: case P_TEMP: case P_STATUS:
+      if(p!=natLastPage || millis()-lastSlow>4000){ lastSlow=millis();
+        r = p==P_WXGRAPH?wx():p==P_TEMP?temp():p==P_HISTORY?history():p==P_TODAY?todayIs():p==P_COMIC?comic():status(); }
+      else r=true;   // unchanged: keep what's on screen (no full-redraw flicker)
+      break;
+    default:return false;}
+  if(r) natLastPage=p;
+  return r;
+}
+} // namespace nat
+#endif
+
 // ---- the carousel
 static bool pageReady(int p) {
   switch (p) {
     case P_NOW: return nowPlayingRecent() && npName[0];   // a song, game, program, video or picture
     case P_WATCH: case P_CLOCK: case P_AFFIRM: case P_COLOR: case P_EARTH: return clockOK();
     case P_WXGRAPH: return clockOK();
+    case P_HISTORY: { static char t[1][HIST_LEN]; return clockOK() && historyCopy(t,1)>0; }
+    case P_TODAY: return clockOK();
+    case P_COMIC: { char a[8],b[8]; int n; return comicCopy(a,sizeof a,b,sizeof b,&n); }
     case P_GPS: return gpsRunning();
     case P_NEWS: { static char t[1][NEWS_LEN]; return newsCopy(t, 1, nullptr, 0) > 0; }
     default: return true;
@@ -439,6 +752,9 @@ static uint32_t pageDuration(int p) {
     case P_GPS: return 9000;
     case P_NEWS: return newsDuration();
     case P_WXGRAPH: return 9000;
+    case P_HISTORY: return 14000;
+    case P_TODAY: return 8000;
+    case P_COMIC: return 12000;
     case P_NOW: return 10000;
     case P_AFFIRM: oled.setFont(u8g2_font_helvB12_tf); return max<uint32_t>(7000, passMs(oled.getUTF8Width(todaysAffirmation())));
     case P_COLOR: oled.setFont(u8g2_font_6x10_tf); return max<uint32_t>(7000, passMs(oled.getUTF8Width(DAILY_COLOR_MEANINGS[todaysColor()])));
@@ -455,13 +771,24 @@ static void drawScreen() {
   oled.clearBuffer();
   // things to show right away: joining the Wi-Fi, setup, a Coms message, a song that just started
   bool urgent = firstSetup || (!staOK && !apActive) || (comsLastAt && now - comsLastAt < 15000);
+  #if defined(SHELF_P4)
+  if (urgent && (staOK || apActive) && !(comsLastAt && now - comsLastAt < 15000)) { nat::status(); p4lcd::lastValid = false; return; }
+#endif
   if (urgent) { drawStatusPage(); oled.sendBuffer(); return; }
+  #if defined(SHELF_P4)
+  if (nowPlayingFresh()) { p4lcd::frameAround(); p4lcd::lastValid = false; }
+#endif
   if (nowPlayingFresh()) { drawNowPage(now - npAt); oled.sendBuffer(); return; }
   if (skip || (!pageHeld && now - pageAt >= pageLen) || !pageReady(page)) {   // held: two presses still turn it
     for (int i = 0; i < P_COUNT; i++) { page = (page + 1) % P_COUNT; if (pageReady(page)) break; }
     pageAt = now; pageLen = pageDuration(page);
   }
   uint32_t el = now - pageAt;
+#if defined(SHELF_P4)
+  static bool wasNative = false;
+  if (nat::draw(page)) { wasNative = true; p4lcd::lastValid = false; return; }
+  if (wasNative) { wasNative = false; nat::natLastPage = -1; p4lcd::frameAround(); p4lcd::lastValid = false; }
+#endif
   switch (page) {
     case P_NOW: drawNowPage(el); break;
     case P_WATCH: drawWatchPage(); break;
@@ -473,6 +800,7 @@ static void drawScreen() {
     case P_GPS: drawGpsPage(); break;
     case P_NEWS: drawNewsPage(el); break;
     case P_WXGRAPH: drawWxGraphPage(); break;
+    case P_HISTORY: case P_TODAY: case P_COMIC: drawClockPage(); break;  // OLED fallback (native on P4)
     default: drawStatusPage(); break;
   }
   if (holdNoteAt && now - holdNoteAt < 1500) {      // "Holding" / "Turning" for a moment after a press

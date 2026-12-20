@@ -183,6 +183,61 @@ async function play(p){await fetch('/api/books/play?dir='+encodeURIComponent(p),
 lv.onclick=()=>search('lv');pg.onclick=()=>search('pg');localBooks();poll();
 </script></body>)HTML";
 
+
+// ---- on-screen search (same catalogs as the web page)
+bool booksBusy() { return s_busy; }
+struct BookHit { String id, title, author, extra; };
+static std::vector<BookHit> s_hits; static String s_searchQ; static int s_searchKind = 0;
+static volatile bool s_searchBusy = false;
+int booksSearchCount() { return s_searchBusy ? -1 : (int)s_hits.size(); }
+bool booksSearchResult(int i, String& id, String& title, String& author, String& extra) {
+  if (i < 0 || i >= (int)s_hits.size()) return false;
+  id = s_hits[i].id; title = s_hits[i].title; author = s_hits[i].author; extra = s_hits[i].extra; return true;
+}
+static void searchTask(void*) {
+  s_hits.clear();
+  String body;
+  if (s_searchKind == 0) {
+    String u = "https://librivox.org/api/feed/audiobooks/?format=json&limit=20&title=" + urlEnc("^" + s_searchQ);
+    if (httpsGet(u, body, 1024 * 1024) == 200) {
+      JsonDocument doc(&psAlloc);
+      if (!deserializeJson(doc, body))
+        for (JsonObject b : doc["books"].as<JsonArray>()) {
+          String author;
+          for (JsonObject a : b["authors"].as<JsonArray>()) { if (author.length()) author += ", ";
+            author += String(a["first_name"] | "") + " " + String(a["last_name"] | ""); }
+          s_hits.push_back({String(b["id"] | ""), String(b["title"] | ""), author,
+                            String(b["num_sections"] | "") + " chapters, " + String(b["totaltime"] | "")});
+          if (s_hits.size() >= 12) break;
+        }
+    }
+  } else {
+    String u = "https://gutendex.com/books/?search=" + urlEnc(s_searchQ);
+    if (httpsGet(u, body, 1024 * 1024) == 200) {
+      JsonDocument doc(&psAlloc);
+      if (!deserializeJson(doc, body))
+        for (JsonObject b : doc["results"].as<JsonArray>()) {
+          String author;
+          for (JsonObject a : b["authors"].as<JsonArray>()) { if (author.length()) author += ", "; author += String(a["name"] | ""); }
+          s_hits.push_back({String(b["id"] | 0), String(b["title"] | ""), author,
+                            String(b["download_count"] | 0) + " downloads"});
+          if (s_hits.size() >= 12) break;
+        }
+    }
+  }
+  s_status = String(s_searchKind ? "Gutenberg" : "LibriVox") + ": " + String(s_hits.size()) + " results for " + s_searchQ;
+  Serial.printf("[books] %s\n", s_status.c_str());
+  s_searchBusy = false;
+  vTaskDelete(nullptr);
+}
+void booksSearchStart(int kind, const String& q) {
+  if (s_searchBusy) return;
+  s_searchKind = kind; s_searchQ = q; s_searchBusy = true;
+  s_status = "Searching...";
+  if (xTaskCreatePinnedToCore(searchTask, "booksearch", 16384, nullptr, 2, nullptr, 0) != pdPASS) s_searchBusy = false;
+}
+bool booksDownloadStart(int kind, const String& id) { return startDl(kind, id); }
+
 bool handleBooksApi(AsyncWebServerRequest* r, const String& url, WebRequestMethod m) {
   if (url == "/books" && m == HTTP_GET) { r->send_P(200, "text/html; charset=utf-8", BOOKS_PAGE); return true; }
   if (url == "/api/books/status") {

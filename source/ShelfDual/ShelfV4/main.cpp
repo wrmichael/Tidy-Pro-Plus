@@ -75,6 +75,7 @@ static bool oledOK = false; static volatile bool screenOn = true;
 static void mile(const char* m){ esp_rom_printf("[shelf %lu ms] %s\n",(unsigned long)millis(),m); }
 static bool scrAutoSleep = true;                    // sleeps after 5 minutes; false: stays on, cycling clock and info pages
 static int tzMin = 0;
+int shelfTzMin() { return tzMin; }
 static bool pwrSave = true;                         // power saving while nobody's using it (setting)
 static volatile uint32_t lastWebAt = 0;             // the last web request, any kind
 static bool slowNow = false;                        // running slow: 80 MHz, Wi-Fi napping between beacons                               // the browser's time zone, minutes east of UTC
@@ -380,6 +381,7 @@ static void drawStatusPage() {
 void shelfUiNextPage() { screenWake(); nextPageNow = true; }
 bool shelfUiHeld() { return pageHeld; }
 void shelfUiToggleHold() { screenWake(); pageHeld = !pageHeld; holdNoteAt = millis() | 1; }
+void shelfUiShowSlide(int which) { screenWake(); page = which == 0 ? P_HISTORY : P_COMIC; pageAt = millis(); pageLen = pageDuration(page); pageHeld = true; holdNoteAt = millis() | 1; }
 void shelfUiStatusPage() { screenWake(); page = P_STATUS; pageAt = millis(); pageLen = pageDuration(P_STATUS); pageHeld = true; holdNoteAt = millis() | 1; }
 #endif
 
@@ -1169,6 +1171,8 @@ void loop() {
   gpsTick();
   wxHistoryTick();
   newsTick();
+  dailyTick();
+  alertTick();
   lowBatteryTick(now);
   if (rebootAt && now > rebootAt) { oledMsg("Restarting..."); delay(200); ESP.restart(); }
 

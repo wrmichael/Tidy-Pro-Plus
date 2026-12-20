@@ -22,7 +22,7 @@ extern "C" {
 #include "src/opus/opus.h"
 }
 
-static const int PIN_AMP = 53, PIN_MCLK = 13, PIN_BCLK = 12, PIN_LRCK = 10, PIN_DOUT = 9;
+static const int PIN_AMP = 53, PIN_MCLK = 13, PIN_BCLK = 12, PIN_LRCK = 10, PIN_DOUT = 9, PIN_DIN = 11;
 static const int MIDI_SR = 22050;
 static I2SClass s_i2s;
 static es8311_handle_t s_codec = nullptr;
@@ -182,7 +182,7 @@ struct KiwiSrc : Src {
     c.setTimeout(8000);
     if (!c.connect(host.c_str(), port)) { err = "KiwiSDR didn't answer (" + host + ")"; return false; }
     uint8_t key[16]; for (int i = 0; i < 16; i++) key[i] = esp_random() & 255;
-    char kb[40]; mbedtls_base64_encode((uint8_t*)kb, sizeof kb, nullptr, key, 16);
+    char kb[40] = {0}; size_t kbLen = 0; mbedtls_base64_encode((uint8_t*)kb, sizeof kb, &kbLen, key, 16); kb[kbLen < sizeof kb ? kbLen : sizeof kb - 1] = 0;  // olen must not be null: mbedtls writes through it (Kiwi crash)
     c.printf("GET /%lu/SND HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\nUser-Agent: TheShelf/1.22 (personal, AC9HP)\r\n\r\n",
              (unsigned long)millis(), host.c_str(), port, kb);
     String line = c.readStringUntil('\n');
@@ -598,6 +598,8 @@ static void codecRate(int rate) {
 static void playerTask(void*) {
   const int N = 512;
   int16_t* buf = (int16_t*)heap_caps_malloc(N * 4, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+  if (!buf) buf = (int16_t*)malloc(N * 4);
+  if (!buf) { Serial.println("[speaker] no PCM buffer"); vTaskDelete(nullptr); }
   Src* src = nullptr;
   bool ampOn = false;
   int failures = 0;
@@ -690,7 +692,7 @@ bool spkBegin() {
     s_waveBright[i] = (sinf(a) + 0.35f * sinf(2 * a) + 0.15f * sinf(3 * a) + 0.05f * sinf(4 * a)) / 1.4f;
     s_waveSoft[i] = (sinf(a) + 0.12f * sinf(3 * a)) / 1.08f;
   }
-  s_i2s.setPins(PIN_BCLK, PIN_LRCK, PIN_DOUT, -1, PIN_MCLK);
+  s_i2s.setPins(PIN_BCLK, PIN_LRCK, PIN_DOUT, PIN_DIN, PIN_MCLK);   // DIN: ES7210 mics
   if (!s_i2s.begin(I2S_MODE_STD, 44100, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO)) { s_err = "I2S didn't start"; s_changed++; return false; }
   {
     p4lcd::I2CGuard g;
@@ -712,6 +714,74 @@ bool spkBegin() {
   Serial.println("[speaker] ES8311 ready, amplifier on GPIO 53");
   return true;
 }
+
+// ---- microphones: ES7210 dual-mic ADC (ES8311's ADC is not wired on the 7B).
+// Register sequence follows esp_codec_dev's es7210 driver (slave, MIC1+MIC2, 30 dB).
+static bool s_micOk = false;
+static bool es7210Write(uint8_t reg, uint8_t val) {
+  Wire.beginTransmission(0x40); Wire.write(reg); Wire.write(val);
+  return Wire.endTransmission() == 0;
+}
+bool spkMicBegin() {
+  if (s_micOk) return true;
+  if (!s_ok) return false;
+  p4lcd::I2CGuard g;
+  Wire.beginTransmission(0x40);
+  if (Wire.endTransmission() != 0) { Serial.println("[mic] ES7210 not answering at 0x40"); return false; }
+  auto W = [](uint8_t r, uint8_t v) { es7210Write(r, v); };
+  W(0x00,0xFF); W(0x00,0x41); W(0x01,0x3F); W(0x09,0x30); W(0x0A,0x30);
+  W(0x23,0x2A); W(0x22,0x0A); W(0x20,0x0A); W(0x21,0x2A);       // HPF
+  W(0x08,0x00);                                                // slave
+  W(0x40,0x43); W(0x41,0x70); W(0x42,0x70);                     // mic bias 2.87 V
+  W(0x07,0x20); W(0x02,0xC1);                                  // OSR / DLL
+  W(0x11,0x60);                                                // 16-bit I2S
+  W(0x06,0x00); W(0x47,0x08); W(0x48,0x08); W(0x49,0x08); W(0x4A,0x08);
+  // select MIC1+MIC2, gain 30 dB (reg low nibble: 0x0A ~= 30 dB in esp_codec_dev table)
+  W(0x4B,0x00); W(0x4C,0x00);
+  W(0x43,0x1A); W(0x44,0x1A);                                  // bit4 enable + gain
+  W(0x45,0x00); W(0x46,0x00);
+  W(0x12,0x00);                                                // no TDM (2 mics = stereo)
+  W(0x01,0x00); W(0x40,0x43); W(0x00,0x71); W(0x00,0x41);      // start
+  s_i2s.configureRX(44100, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
+  s_micOk = true;
+  Serial.println("[mic] ES7210 dual mic ready (DIN GPIO11)");
+  return true;
+}
+int spkMicLevel() {
+  if (!s_micOk && !spkMicBegin()) return -1;
+  static int16_t buf[512];
+  int peak = 0, guard = 0;
+  while (s_i2s.available() >= (int)sizeof buf && guard++ < 8) {
+    size_t n = s_i2s.readBytes((char*)buf, sizeof buf);
+    for (size_t i = 0; i < n / 2; i++) { int v = abs((int)buf[i]); if (v > peak) peak = v; }
+  }
+  return constrain(peak * 100 / 16000, 0, 100);
+}
+
+
+void spkAlarm() {   // three two-tone bursts, like a weather radio alert (respect mute)
+  if (!s_ok || s_muted) return;
+  xTaskCreatePinnedToCore([](void*) {
+    static int16_t buf[512];
+    digitalWrite(PIN_AMP, HIGH);
+    for (int burst = 0; burst < 3; burst++)
+      for (int tone = 0; tone < 2; tone++) {
+        float freq = tone ? 1050.0f : 853.0f;
+        for (int blk = 0; blk < 22; blk++) {
+          for (int i = 0; i < 512; i++) {
+            float ph = 2 * M_PI * freq * (blk * 512 + i) / 44100.0f;
+            int16_t v = (int16_t)(sinf(ph) * 9000);
+            buf[i] = v;
+          }
+          // stereo interleave in place from mono scratch via second buffer would race player;
+          // player writes silence only when idle - acceptable overlap during alert
+          s_i2s.write((uint8_t*)buf, sizeof buf);
+        }
+      }
+    vTaskDelete(nullptr);
+  }, "wxalarm", 4096, nullptr, 4, nullptr, 1);
+}
+
 bool spkOk() { return s_ok; }
 String spkStatus() { return s_ok ? String("Speaker ready") : "Speaker: " + s_err; }
 

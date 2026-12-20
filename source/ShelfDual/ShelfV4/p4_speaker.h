@@ -44,5 +44,8 @@ bool spkMuted(); void spkSetMuted(bool m);          // speaker on/off (amp + cod
 String kiwiCfg(const char* k, const char* dflt);    // KiwiSDR relay config (p4_touchui.cpp)
 void kiwiCfgSet(const char* k, const String& v);
 void spkKiwiTune(double freqKhz, int mode, int bw);  // direct KiwiSDR retune
-void spkPlayUrl(const String& url, const String& title);   // internet radio MP3 stream                 // audio-reactive bars 0..255, from the PCM being played                              // goes up each time the song or state changes
+void spkPlayUrl(const String& url, const String& title);
+bool spkMicBegin();                                 // ES7210 dual-mic ADC (I2C 0x40, DIN GPIO11)
+int spkMicLevel();
+void spkAlarm();                                    // weather alert beeps (own task)                                  // 0..100 peak since last call (drains RX)   // internet radio MP3 stream                 // audio-reactive bars 0..255, from the PCM being played                              // goes up each time the song or state changes
 #endif
