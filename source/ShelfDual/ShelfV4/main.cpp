@@ -71,7 +71,7 @@ static U8G2_P4 oled;
 #else
 static U8G2_SSD1306_128X64_NONAME_F_HW_I2C oled(U8G2_R0, OLED_RST, OLED_SCL, OLED_SDA);
 #endif
-static bool oledOK = false, screenOn = true;
+static bool oledOK = false; static volatile bool screenOn = true;
 static void mile(const char* m){ esp_rom_printf("[shelf %lu ms] %s\n",(unsigned long)millis(),m); }
 static bool scrAutoSleep = true;                    // sleeps after 5 minutes; false: stays on, cycling clock and info pages
 static int tzMin = 0;
@@ -83,7 +83,7 @@ static bool slowNow = false;                        // running slow: 80 MHz, Wi-
 static SemaphoreHandle_t oledLock = nullptr;
 struct OledGuard { OledGuard() { if (oledLock) xSemaphoreTakeRecursive(oledLock, portMAX_DELAY); } ~OledGuard() { if (oledLock) xSemaphoreGiveRecursive(oledLock); } };
 static void oledPower(int save) { if (oledOK) { OledGuard g; oled.setPowerSave(save); } }
-static uint32_t lastActivity = 0;
+static volatile uint32_t lastActivity = 0;
 static int onlineShelves = 0;
 
 String currentIP() { return staOK ? WiFi.localIP().toString() : WiFi.softAPIP().toString(); }
@@ -959,7 +959,7 @@ static void handleButton() {
 
 // ------------------------------------------------------------ remote admin (900MHz Coms)
 void screenWake() { lastActivity = millis(); if (!screenOn) { esp_rom_printf("[shelf %lu ms] screenWake: backlight on\n", (unsigned long)millis()); Serial.printf("[shelf] screenWake: backlight on\n"); screenOn = true; oledPower(0); } else oledPower(0); }
-void screenSleep() { if (screenOn) { esp_rom_printf("[shelf %lu ms] screenSleep: backlight OFF\n", (unsigned long)millis()); Serial.printf("[shelf] screenSleep: backlight OFF\n"); screenOn = false; oledPower(1); } }
+void screenSleep() { if (screenOn) { esp_rom_printf("[shelf %lu ms] screenSleep: backlight OFF idle %lu ms\n", (unsigned long)millis(), (unsigned long)(millis()-lastActivity)); Serial.printf("[shelf] screenSleep: backlight OFF idle %lu ms\n", (unsigned long)(millis()-lastActivity)); screenOn = false; oledPower(1); } }
 bool screenIsOn() { return screenOn; }
 int batteryPercentNow() { return batteryPercent(); }
 static uint32_t rebootLaterAt = 0;
@@ -1183,11 +1183,10 @@ void loop() {
   if (now - lastHeapLog > 15000) { lastHeapLog = now; Serial.printf("[shelf] heap free %u, largest block %u, lowest %u\n", ESP.getFreeHeap(), ESP.getMaxAllocHeap(), ESP.getMinFreeHeap()); }
 #endif
 
+#if !defined(SHELF_P4)
   if (scrAutoSleep && screenOn && now - lastActivity > 300000 && !btnDown && !nowPlayingFresh()
-#if defined(SHELF_P4)
-      && !p4UiListOpen()   // never auto-sleep over the Songs/Radio list
+     ) { esp_rom_printf("[shelf %lu ms] auto-sleep: idle %lu ms now %lu last %lu\n", (unsigned long)millis(), (unsigned long)(now - lastActivity), (unsigned long)now, (unsigned long)lastActivity); Serial.printf("[shelf] auto-sleep: idle %lu ms\n", (unsigned long)(now - lastActivity)); screenOn = false; oledPower(1); }
 #endif
-     ) { esp_rom_printf("[shelf %lu ms] auto-sleep: idle %lu ms\n", (unsigned long)millis(), (unsigned long)(now - lastActivity)); screenOn = false; oledPower(1); }
   static uint32_t lastDraw = 0;
   static uint32_t lastBatt = 0;
   if (lastBatt == 0 || now - lastBatt > 10000) { readBattery(); lastBatt = now; }
