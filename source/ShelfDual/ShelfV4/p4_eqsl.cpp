@@ -29,25 +29,185 @@ static String urlEnc(const String& s) {
   }
   return o;
 }
-// HTTPS GET to www.eqsl.cc; body capped. Returns HTTP code or -1.
+// ---- HTTP body reader: full / chunked, completeness-checked ----
+// 2026-12-20: DownloadInBox kept returning exactly 5791 bytes ending
+// right after "Here is your Inbox/Archive in ADIF format" -- the ADIF
+// link is in the part of the page that never arrived, and the old
+// reader treated that truncated page as a complete HTTP 200. The
+// server pauses while it builds the ADIF file, and the old loop
+// (HTTP/1.0, no Content-Length/chunked parsing, connected()/available()
+// polling, unchecked String.concat) gave up during that pause.
+// NetworkClientSecure::available() closes the connection when its
+// mbedtls probe times out, so polling it is not a safe idle wait.
+// This reader therefore: asks HTTP/1.1 + Connection: close, parses
+// Content-Length / Transfer-Encoding: chunked, dechunks
+// incrementally, gives the socket a 90 s idle timeout (the connect()
+// timeout argument is what sets SO_RCVTIMEO; Stream::setTimeout does
+// not), reserves the body up front and verifies every append, and
+// reports truncation distinctly instead of returning a partial page
+// as success. Return codes: HTTP code, -1 connect, -2 too large,
+// -3 append/alloc failed, -4 truncated (framing promised more than
+// arrived), -5 bad chunk framing.
+static const int EQSL_IDLE_MS = 90000;
+struct ChunkDec {
+  enum { SIZE, DATA, DATA_CRLF, TRAILER, DONE } state = SIZE;
+  long remain = 0;
+  String line;
+  int crlf = 0;                 // 0 = expect CR or LF, 1 = expect LF
+  bool error = false;
+  bool done() const { return state == DONE; }
+  // Feed raw bytes; decoded bytes are appended to out (append-checked).
+  bool feed(const uint8_t* buf, int n, String& out) {
+    for (int i = 0; i < n && state != DONE && !error; i++) {
+      char ch = (char)buf[i];
+      if (state == SIZE || state == TRAILER) {
+        if (ch == '\n') {
+          String l = line; line = "";
+          if (l.endsWith("\r")) l = l.substring(0, l.length() - 1);
+          l.trim();
+          if (state == TRAILER) { if (!l.length()) state = DONE; continue; }
+          int semi = l.indexOf(';');
+          if (semi >= 0) l = l.substring(0, semi);
+          l.trim();
+          if (!l.length()) { error = true; break; }
+          char* endp = nullptr;
+          long v = strtol(l.c_str(), &endp, 16);
+          if (!endp || *endp || v < 0) { error = true; break; }
+          remain = v;
+          state = remain > 0 ? DATA : TRAILER;
+        } else {
+          line += ch;
+          if (line.length() > 128) error = true;
+        }
+      } else if (state == DATA) {
+        int take = remain < (long)(n - i) ? (int)remain : n - i;
+        size_t before = out.length();
+        out.concat((const char*)buf + i, take);
+        if (out.length() != before + (size_t)take) return false;
+        i += take - 1;
+        remain -= take;
+        if (remain == 0) { state = DATA_CRLF; crlf = 0; }
+      } else if (state == DATA_CRLF) {
+        if (crlf == 0 && ch == '\r') crlf = 1;
+        else if (ch == '\n') state = SIZE;
+        else error = true;
+      }
+    }
+    return !error;
+  }
+};
+struct HttpHead { int code = -1; long contentLength = -1; bool chunked = false; };
+// Read status line + headers (already-connected client, request sent).
+static bool readHttpHead(WiFiClient& c, HttpHead& h) {
+  String line = c.readStringUntil('\n');
+  if (!line.length()) return false;
+  h.code = line.substring(9, 12).toInt();
+  unsigned long start = millis();
+  while (millis() - start < (unsigned long)EQSL_IDLE_MS) {
+    line = c.readStringUntil('\n');
+    if (line.length() <= 1) return true;          // blank line: end of headers
+    String low = line; low.toLowerCase();
+    if (low.startsWith("content-length:"))
+      h.contentLength = low.substring(15).toInt();
+    else if (low.startsWith("transfer-encoding:") && low.indexOf("chunked") >= 0)
+      h.chunked = true;
+  }
+  return false;
+}
+// Stream the body to a sink: sink(decoded, len) returns false on
+// append/write failure or cap exceeded (distinguished by caller via
+// its own flags). Returns code / -3 / -4 / -5 as above; *received (if
+// given) gets the decoded byte count. A body with neither
+// Content-Length nor chunking ends at EOF (Connection: close).
+template <typename Sink>
+static int readHttpBody(WiFiClient& c, const HttpHead& h, Sink sink,
+                        size_t* received = nullptr) {
+  ChunkDec dec;
+  String decoded;
+  size_t total = 0;
+  unsigned long lastByte = millis();
+  uint8_t buf[2048];
+  while (true) {
+    bool complete = h.chunked ? dec.done()
+                    : (h.contentLength >= 0 && total >= (size_t)h.contentLength);
+    if (complete) break;
+    int want = (int)sizeof buf;
+    if (!h.chunked && h.contentLength >= 0) {
+      long left = h.contentLength - (long)total;
+      if (left < want) want = (int)left;
+    }
+    int n = c.read(buf, want);
+    if (n > 0) {
+      lastByte = millis();
+      if (h.chunked) {
+        decoded = "";
+        if (!dec.feed(buf, n, decoded))
+          return dec.error ? -5 : -3;
+        if (decoded.length() &&
+            !sink((const uint8_t*)decoded.c_str(), decoded.length()))
+          return -3;
+        total += decoded.length();
+      } else {
+        if (!sink(buf, n)) return -3;
+        total += n;
+      }
+      continue;
+    }
+    // No data right now. read() blocks inside the TLS probe up to the
+    // socket timeout, so reaching here disconnected means EOF, a
+    // peer close, or that timeout firing during a server pause.
+    if (!c.connected()) {
+      if (h.chunked || h.contentLength >= 0) {
+        bool complete2 = h.chunked ? dec.done()
+                         : total >= (size_t)h.contentLength;
+        if (!complete2) {
+          Serial.printf("[eqsl] http truncated: got %u of %ld bytes%s\n",
+                        (unsigned)total, h.contentLength,
+                        h.chunked ? " (chunked, no terminal chunk)" : "");
+          if (received) *received = total;
+          return -4;
+        }
+      }
+      break;                                      // EOF ends an unframed body
+    }
+    if (millis() - lastByte > (unsigned long)EQSL_IDLE_MS) {
+      Serial.printf("[eqsl] http idle timeout after %u bytes\n", (unsigned)total);
+      if (received) *received = total;
+      return (h.chunked || h.contentLength >= 0) ? -4 : h.code;
+    }
+    delay(10);
+  }
+  if (received) *received = total;
+  return h.code;
+}
+// HTTPS GET to www.eqsl.cc; body capped. Returns HTTP code or negative
+// (see reader codes above).
 static int httpsGet(const String& path, String& body, size_t cap) {
   WiFiClientSecure c;
   c.setInsecure();   // no CA bundle on device; TLS still encrypts credentials
-  c.setTimeout(20000);
-  if (!c.connect("www.eqsl.cc", 443)) return -1;
-  c.printf("GET %s HTTP/1.0\r\nHost: www.eqsl.cc\r\nUser-Agent: TheShelf/1.22 (AC9HP)\r\n\r\n", path.c_str());
-  String line = c.readStringUntil('\n');
-  int code = line.substring(9, 12).toInt();
-  while (c.connected()) { line = c.readStringUntil('\n'); if (line.length() <= 1) break; }
+  c.setTimeout(EQSL_IDLE_MS);
+  if (!c.connect("www.eqsl.cc", 443, EQSL_IDLE_MS)) return -1;
+  c.printf("GET %s HTTP/1.1\r\nHost: www.eqsl.cc\r\nUser-Agent: TheShelf/1.22 (AC9HP)\r\n"
+           "Accept-Encoding: identity\r\nConnection: close\r\n\r\n", path.c_str());
+  HttpHead h;
+  if (!readHttpHead(c, h)) return -1;
   body = "";
-  uint8_t buf[2048];
-  while (c.connected() || c.available()) {
-    int n = c.read(buf, sizeof buf);
-    if (n > 0) { if (body.length() + n > cap) return -2; body.concat((char*)buf, n); }
-    else if (!c.connected()) break;
-    else delay(10);
-  }
-  return code;
+  size_t want = h.contentLength > 0 ? (size_t)h.contentLength : 16384;
+  if (want > cap) want = cap;
+  body.reserve(want + 1);
+  bool tooLarge = false;
+  size_t received = 0;
+  int rc = readHttpBody(c, h, [&](const uint8_t* p, size_t n) {
+    if (body.length() + n > cap) { tooLarge = true; return false; }
+    size_t before = body.length();
+    body.concat((const char*)p, n);
+    return body.length() == before + n;
+  }, &received);
+  Serial.printf("[eqsl] http %d cl=%ld chunked=%d body=%u rc=%d\n",
+                h.code, h.contentLength, h.chunked ? 1 : 0,
+                (unsigned)body.length(), rc);
+  if (tooLarge) return -2;
+  return rc;
 }
 static bool httpsGetFile(const String& url, const String& dest) {
   // url: https://www.eqsl.cc/... or http://... (image link from GeteQSL page)
@@ -57,26 +217,31 @@ static bool httpsGetFile(const String& url, const String& dest) {
   String host = rest.substring(0, sl), path = rest.substring(sl);
   WiFiClientSecure tls; WiFiClient plain; WiFiClient* c = https ? (WiFiClient*)&tls : &plain;
   if (https) tls.setInsecure();
-  c->setTimeout(20000);
-  if (!c->connect(host.c_str(), https ? 443 : 80)) return false;
-  c->printf("GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: TheShelf/1.22 (AC9HP)\r\n\r\n", path.c_str(), host.c_str());
-  String line = c->readStringUntil('\n');
-  if (line.indexOf("200") < 0) return false;
-  while (c->connected()) { line = c->readStringUntil('\n'); if (line.length() <= 1) break; }
+  c->setTimeout(EQSL_IDLE_MS);
+  if (!c->connect(host.c_str(), https ? 443 : 80, EQSL_IDLE_MS)) return false;
+  c->printf("GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: TheShelf/1.22 (AC9HP)\r\n"
+            "Accept-Encoding: identity\r\nConnection: close\r\n\r\n",
+            path.c_str(), host.c_str());
+  HttpHead h;
+  if (!readHttpHead(*c, h) || h.code != 200) return false;
   File f = store->open(dest, "w");
   if (!f) return false;
-  uint8_t buf[4096]; size_t total = 0; bool jpeg = false;
-  while (c->connected() || c->available()) {
-    int n = c->read(buf, sizeof buf);
-    if (n > 0) {
-      if (total == 0) jpeg = n > 2 && buf[0] == 0xFF && buf[1] == 0xD8;
-      f.write(buf, n); total += n;
-      if (total > 8 * 1024 * 1024) break;
-    } else if (!c->connected()) break;
-    else delay(10);
-  }
+  size_t total = 0; bool jpeg = false, tooLarge = false;
+  int rc = readHttpBody(*c, h, [&](const uint8_t* p, size_t n) {
+    if (total == 0) jpeg = n > 2 && p[0] == 0xFF && p[1] == 0xD8;
+    if (total + n > 8 * 1024 * 1024) { tooLarge = true; return false; }
+    if (f.write(p, n) != n) return false;
+    total += n;
+    return true;
+  });
   f.close();
-  if (!jpeg || total < 1000) { store->remove(dest); return false; }
+  Serial.printf("[eqsl] file http %d cl=%ld chunked=%d bytes=%u rc=%d\n",
+                h.code, h.contentLength, h.chunked ? 1 : 0,
+                (unsigned)total, rc);
+  if (rc != 200 || tooLarge || !jpeg || total < 1000) {
+    store->remove(dest);
+    return false;
+  }
   return true;
 }
 static String adifField(const String& rec, const char* name) {
@@ -192,6 +357,10 @@ static int countCI(const String& hay, const char* needle) {
     if (at < 0) return n;
     n++; from = at + (int)String(needle).length();
   }
+}
+static bool eqslBuilt(const String& body) {
+  return containsCI(body, "Your ADIF log file has been built") ||
+         containsCI(body, "Here is your Inbox/Archive in ADIF format");
 }
 static bool eqslNotLoggedIn(const String& body) {
   return containsCI(body, "not yet logged in") ||
@@ -337,7 +506,7 @@ static int adifCandidateScore(const String& tok, bool built) {
 // DownloadedFiles and .adi/.txt tokens anywhere, prefer
 // DownloadedFiles + .adi, accept the .txt twin as fallback.
 static String findAdifLinkBroad(const String& body) {
-  bool built = containsCI(body, "Your ADIF log file has been built");
+  bool built = eqslBuilt(body);
   const char* anchors[3] = {"downloadedfiles", ".adi", ".txt"};
   String best; int bestScore = -1;
   for (int a = 0; a < 3; a++) {
@@ -370,7 +539,7 @@ static void logInboxDiag(const String& body, const String& secret) {
   Serial.printf("[eqsl] inbox diag: len=%u built=%d notLoggedIn=%d noSuchUserPass=%d "
                 "error=%d downloadedFiles=%d adi=%d txt=%d href=%d\n",
                 (unsigned)body.length(),
-                containsCI(body, "Your ADIF log file has been built") ? 1 : 0,
+                eqslBuilt(body) ? 1 : 0,
                 eqslNotLoggedIn(body) ? 1 : 0,
                 containsCI(body, "No such Username/Password") ? 1 : 0,
                 containsCI(body, "Error:") ? 1 : 0,
@@ -464,9 +633,10 @@ static void eqslTask(void*) {
   String path = "/qslcard/DownloadInBox.cfm?UserName=" + urlEnc(user) + "&Password=" + urlEnc(pass);
   if (qth.length()) path += "&QTHNickname=" + urlEnc(qth);
   int code = httpsGet(path, body, 512 * 1024);
-  if (code == -1 && !s_stop) {   // connect failed (Kiwi/TLS contention): one retry
-    Serial.println("[eqsl] inbox connect failed (HTTP -1), retrying once");
-    s_status = "eQSL: connect failed, retrying...";
+  if ((code == -1 || code == -4) && !s_stop) {   // connect failed / truncated: one retry
+    Serial.printf("[eqsl] inbox HTTP %d, retrying once\n", code);
+    s_status = code == -4 ? "eQSL: inbox page truncated, retrying..."
+                          : "eQSL: connect failed, retrying...";
     delay(3000);
     code = httpsGet(path, body, 512 * 1024);
   }
@@ -477,7 +647,7 @@ static void eqslTask(void*) {
   // ".adi" but is not fetchable. Validate, and fall through to the
   // whole-body scan (onclick, JS strings, plain text, .TXT twin).
   bool linkOk = adiUrl.length() &&
-                adifCandidateScore(adiUrl, containsCI(body, "Your ADIF log file has been built")) >= 0 &&
+                adifCandidateScore(adiUrl, eqslBuilt(body)) >= 0 &&
                 adiUrl.indexOf('(') < 0 && adiUrl.indexOf('\'') < 0 &&
                 adiUrl.indexOf('"') < 0 && adiUrl.indexOf(' ') < 0;
   if (code == 200 && !linkOk) {
@@ -490,12 +660,15 @@ static void eqslTask(void*) {
     // ADIF link; say which failure it was instead of one generic message.
     if (code == -1) s_status = "eQSL: connect failed (check Wi-Fi, try again)";
     else if (code == -2) s_status = "eQSL: inbox page too large";
+    else if (code == -4 || code == -5)
+      s_status = "eQSL: inbox page truncated (" + String(body.length()) + " bytes, see log)";
+    else if (code == -3) s_status = "eQSL: out of memory reading inbox";
     else if (code != 200) s_status = "eQSL: inbox HTTP " + String(code);
     else if (containsCI(body, "No such Username/Password"))
       s_status = "eQSL: wrong callsign/password (or QTH nickname)";
     else if (eqslNotLoggedIn(body))
       s_status = "eQSL: not logged in (credentials not accepted)";
-    else if (containsCI(body, "Your ADIF log file has been built"))
+    else if (eqslBuilt(body))
       s_status = "eQSL: inbox built but ADIF link not found (parse)";
     else if (containsCI(body, "Error:"))
       s_status = "eQSL: inbox error (see log)";
@@ -513,10 +686,12 @@ static void eqslTask(void*) {
   {
     String p = adiUrl.substring(adiUrl.indexOf('/', 8));
     int ac = httpsGet(p, adif, 4 * 1024 * 1024);
-    if (ac == -1 && !s_stop) { delay(3000); ac = httpsGet(p, adif, 4 * 1024 * 1024); }
+    if ((ac == -1 || ac == -4) && !s_stop) { delay(3000); ac = httpsGet(p, adif, 4 * 1024 * 1024); }
     if (ac != 200) {
       s_status = ac == -1 ? "eQSL: ADIF connect failed (try again)"
-                          : "eQSL: ADIF download failed HTTP " + String(ac);
+                 : (ac == -4 || ac == -5)
+                     ? "eQSL: ADIF download truncated (" + String(adif.length()) + " bytes)"
+                     : "eQSL: ADIF download failed HTTP " + String(ac);
       logFail("adif", ac, adif, pass);
       s_run = false; vTaskDelete(nullptr); return;
     }
