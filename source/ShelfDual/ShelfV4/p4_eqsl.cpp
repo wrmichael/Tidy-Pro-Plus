@@ -359,8 +359,12 @@ static int countCI(const String& hay, const char* needle) {
   }
 }
 static bool eqslBuilt(const String& body) {
-  return containsCI(body, "Your ADIF log file has been built") ||
-         containsCI(body, "Here is your Inbox/Archive in ADIF format");
+  // NB: "Here is your Inbox/Archive in ADIF format" is only the page
+  // template heading -- it is present on error pages too, and on the
+  // header-only page eQSL returns when the inbox build dies server-side
+  // (2026-12-20: complete Content-Length 5791, template + ad, then
+  // nothing). Success is only the spec string below.
+  return containsCI(body, "Your ADIF log file has been built");
 }
 static bool eqslNotLoggedIn(const String& body) {
   return containsCI(body, "not yet logged in") ||
@@ -588,6 +592,9 @@ static void logInboxDiag(const String& body, const String& secret) {
     shown++;
   }
   if (!shown) Serial.println("[eqsl] inbox diag link: (no href/src values)");
+  Serial.printf("[eqsl] inbox diag tail: %s\n",
+                textSnippet(body.substring(body.length() > 600 ? body.length() - 600 : 0),
+                            secret, 200).c_str());
 }
 // Resolve a link from a /qslcard/ page to an absolute https URL, folding
 // "." and ".." segments (DownloadedFiles moved above QSLCard in 2019, so
@@ -618,85 +625,69 @@ static String resolveEqslUrl(const String& link) {
   return "https://www.eqsl.cc" + norm + suffix;
 }
 
-static void eqslTask(void*) {
-  s_run = true; s_stop = false;
-  Preferences pr; String user, pass, qth;
-  if (pr.begin("eqsl", true)) {
-    user = pr.getString("call", ""); pass = pr.getString("pass", "");
-    qth = pr.getString("qth", ""); pr.end();
-  }
-  user.trim(); qth.trim();   // password untouched: spaces/case may matter
-  if (!user.length() || !pass.length()) { s_status = "eQSL: set callsign + password in Settings"; s_run = false; vTaskDelete(nullptr); return; }
-  mkdirs("/Pictures/eQSL");
-  s_status = "eQSL: fetching inbox list...";
+// One DownloadInBox request (+ ADIF file fetch). extra = extra query
+// params ("" or "&LimitDateLo=...&LimitDateHi=..."). Returns 1 = ADIF in
+// adifOut, 0 = server gave no ADIF link (header-only page / 50000-record
+// refusal / empty window: caller may retry with a narrower date window),
+// -1 = fatal (credentials/connect), status already set/logged.
+static int fetchInboxAdif(const String& user, const String& pass,
+                          const String& qth, const String& extra,
+                          const char* label, String& adifOut) {
+  // Spec example + every logger (CQRLog/HRD) always sends QTHNickname
+  // (empty is fine) and RcvdSince; omitting both got Wayne a header-only
+  // page with no main content at all. Match the known-good shape.
+  String path = "/qslcard/DownloadInBox.cfm?UserName=" + urlEnc(user) +
+                "&Password=" + urlEnc(pass) +
+                "&QTHNickname=" + urlEnc(qth) + "&RcvdSince=19000101" + extra;
   String body;
-  String path = "/qslcard/DownloadInBox.cfm?UserName=" + urlEnc(user) + "&Password=" + urlEnc(pass);
-  if (qth.length()) path += "&QTHNickname=" + urlEnc(qth);
   int code = httpsGet(path, body, 512 * 1024);
-  if ((code == -1 || code == -4) && !s_stop) {   // connect failed / truncated: one retry
-    Serial.printf("[eqsl] inbox HTTP %d, retrying once\n", code);
-    s_status = code == -4 ? "eQSL: inbox page truncated, retrying..."
-                          : "eQSL: connect failed, retrying...";
+  if ((code == -1 || code == -4) && !s_stop) {
+    Serial.printf("[eqsl] inbox %s HTTP %d, retrying once\n", label, code);
     delay(3000);
     code = httpsGet(path, body, 512 * 1024);
   }
   String adiUrl = code == 200 ? unescapeEntities(findLink(body, ".adi")) : String("");
-  bool broadScan = false;
-  // findLink can also "succeed" with a non-URL: an href of
-  // javascript:popupPrintPage('../DownloadedFiles/x.ADI') contains
-  // ".adi" but is not fetchable. Validate, and fall through to the
-  // whole-body scan (onclick, JS strings, plain text, .TXT twin).
   bool linkOk = adiUrl.length() &&
                 adifCandidateScore(adiUrl, eqslBuilt(body)) >= 0 &&
                 adiUrl.indexOf('(') < 0 && adiUrl.indexOf('\'') < 0 &&
                 adiUrl.indexOf('"') < 0 && adiUrl.indexOf(' ') < 0;
   if (code == 200 && !linkOk) {
     String broad = findAdifLinkBroad(body);
-    if (broad.length()) { adiUrl = broad; broadScan = true; }
-    else if (!linkOk) adiUrl = "";
+    if (broad.length()) adiUrl = broad; else adiUrl = "";
   }
   if (code != 200 || adiUrl.isEmpty()) {
-    // Wrong credentials still return HTTP 200, with an error page and no
-    // ADIF link; say which failure it was instead of one generic message.
-    if (code == -1) s_status = "eQSL: connect failed (check Wi-Fi, try again)";
-    else if (code == -2) s_status = "eQSL: inbox page too large";
-    else if (code == -4 || code == -5)
-      s_status = "eQSL: inbox page truncated (" + String(body.length()) + " bytes, see log)";
-    else if (code == -3) s_status = "eQSL: out of memory reading inbox";
-    else if (code != 200) s_status = "eQSL: inbox HTTP " + String(code);
-    else if (containsCI(body, "No such Username/Password"))
-      s_status = "eQSL: wrong callsign/password (or QTH nickname)";
-    else if (eqslNotLoggedIn(body))
-      s_status = "eQSL: not logged in (credentials not accepted)";
-    else if (eqslBuilt(body))
-      s_status = "eQSL: inbox built but ADIF link not found (parse)";
-    else if (containsCI(body, "Error:"))
-      s_status = "eQSL: inbox error (see log)";
-    else s_status = "eQSL: no ADIF link in inbox page (see log)";
-    logFail("inbox", code, body, pass);
+    if (containsCI(body, "No such Username/Password")) {
+      s_status = "eQSL: wrong callsign/password (or QTH nickname)"; logFail("inbox", code, body, pass); return -1;
+    }
+    if (eqslNotLoggedIn(body)) {
+      s_status = "eQSL: not logged in (credentials not accepted)"; logFail("inbox", code, body, pass); return -1;
+    }
+    if (code == -1) { s_status = "eQSL: connect failed (check Wi-Fi, try again)"; return -1; }
+    // Header-only / 50000-record refusal / built-but-no-link: not fatal,
+    // a narrower LimitDate window may succeed where the whole inbox dies.
+    Serial.printf("[eqsl] inbox %s: no ADIF link (http %d, %u bytes, built=%d, 50k=%d)\n",
+                  label, code, (unsigned)body.length(), eqslBuilt(body) ? 1 : 0,
+                  containsCI(body, "50000") ? 1 : 0);
     if (body.length()) logInboxDiag(body, pass);
-    s_run = false; vTaskDelete(nullptr); return;
+    return 0;
   }
   adiUrl = resolveEqslUrl(adiUrl);
-  Serial.printf("[eqsl] inbox HTTP 200 body %u bytes, ADIF %s%s\n",
-                (unsigned)body.length(),
-                scrubForLog(adiUrl.substring(adiUrl.indexOf('/', 8)), pass).c_str(),
-                broadScan ? " (broad scan)" : "");
-  String adif;
-  {
-    String p = adiUrl.substring(adiUrl.indexOf('/', 8));
-    int ac = httpsGet(p, adif, 4 * 1024 * 1024);
-    if ((ac == -1 || ac == -4) && !s_stop) { delay(3000); ac = httpsGet(p, adif, 4 * 1024 * 1024); }
-    if (ac != 200) {
-      s_status = ac == -1 ? "eQSL: ADIF connect failed (try again)"
-                 : (ac == -4 || ac == -5)
-                     ? "eQSL: ADIF download truncated (" + String(adif.length()) + " bytes)"
-                     : "eQSL: ADIF download failed HTTP " + String(ac);
-      logFail("adif", ac, adif, pass);
-      s_run = false; vTaskDelete(nullptr); return;
-    }
+  String p = adiUrl.substring(adiUrl.indexOf('/', 8));
+  int ac = httpsGet(p, adifOut, 4 * 1024 * 1024);
+  if ((ac == -1 || ac == -4) && !s_stop) { delay(3000); ac = httpsGet(p, adifOut, 4 * 1024 * 1024); }
+  if (ac != 200) {
+    Serial.printf("[eqsl] inbox %s: ADIF fetch http %d\n", label, ac);
+    return 0;
   }
-  int total = 0, got = 0, skipped = 0, failed = 0;
+  Serial.printf("[eqsl] inbox %s: ADIF %u bytes\n", label, (unsigned)adifOut.length());
+  return 1;
+}
+// Download card graphics for every record in one ADIF chunk. Existing
+// files are skipped, so overlapping windows are harmless. Returns false
+// on an account-level GeteQSL error (every card would fail the same way).
+static bool processAdifCards(const String& adif, const String& user,
+                             const String& pass, int& total, int& got,
+                             int& skipped, int& failed) {
   int pos = 0;
   while (!s_stop) {
     int eor = adif.indexOf("<EOR>", pos); if (eor < 0) eor = adif.indexOf("<eor>", pos);
@@ -718,7 +709,6 @@ static void eqslTask(void*) {
                 "&QSOMode=" + urlEnc(mode);
     String page;
     int gc = httpsGet(gp, page, 256 * 1024);
-    // GeteQSL returns <IMG SRC=...jpg> (not an href); findLink scans both.
     String img = gc == 200 ? findLink(page, ".jpg") : String("");
     if (img.isEmpty() && gc == 200) img = findLink(page, ".jpeg");
     bool ok = false;
@@ -728,18 +718,65 @@ static void eqslTask(void*) {
       failed++;
       Serial.printf("[eqsl] card failed %s\n", call.c_str());
       logFail("geteQSL", gc, page, pass);
-      // Account-level errors will fail every card the same way (GeteQSL has
-      // no QTHNickname parameter to disambiguate): stop instead of pacing
-      // through the whole inbox. Spec also warns against retrying errors.
       if (containsCI(page, "No match on Username/Password") ||
           containsCI(page, "overlapping accounts")) {
         s_status = "eQSL: wrong callsign/password (or overlapping accounts)";
         Serial.printf("[eqsl] %s\n", s_status.c_str());
-        s_run = false; vTaskDelete(nullptr); return;
+        return false;
       }
     }
-    // eQSL spec: slower than 6 graphics/minute
-    for (int i = 0; i < 110 && !s_stop; i++) delay(100);
+    for (int i = 0; i < 110 && !s_stop; i++) delay(100);   // slower than 6/min
+  }
+  return true;
+}
+static void eqslTask(void*) {
+  s_run = true; s_stop = false;
+  Preferences pr; String user, pass, qth;
+  if (pr.begin("eqsl", true)) {
+    user = pr.getString("call", ""); pass = pr.getString("pass", "");
+    qth = pr.getString("qth", ""); pr.end();
+  }
+  user.trim(); qth.trim();   // password untouched: spaces/case may matter
+  if (!user.length() || !pass.length()) { s_status = "eQSL: set callsign + password in Settings"; s_run = false; vTaskDelete(nullptr); return; }
+  mkdirs("/Pictures/eQSL");
+  int total = 0, got = 0, skipped = 0, failed = 0;
+  s_status = "eQSL: fetching inbox list...";
+  String adif;
+  int r = fetchInboxAdif(user, pass, qth, "", "all", adif);
+  if (r < 0) { s_run = false; vTaskDelete(nullptr); return; }
+  if (r == 1) {
+    processAdifCards(adif, user, pass, total, got, skipped, failed);
+  } else {
+    // Whole-inbox build died server-side (header-only page, or the
+    // 50000-records-at-once refusal). Walk LimitDateLo/Hi windows,
+    // newest year first; a year that still fails is split in halves,
+    // then quarters. Empty years just return no link and are skipped.
+    Serial.println("[eqsl] whole inbox failed; trying per-year windows");
+    for (int year = 2027; year >= 1998 && !s_stop; year--) {
+      // spans: [loMonth, hiMonth] halves/quarters tried only on failure
+      const int spans[7][2] = {{1,12},{1,6},{7,12},{1,3},{4,6},{7,9},{10,12}};
+      bool yearDone = false;
+      for (int sp = 0; sp < 7 && !s_stop; sp++) {
+        if (sp == 1 && yearDone) break;          // whole year worked
+        if (sp == 3 && yearDone) break;          // halves worked
+        char extra[96], label[24];
+        snprintf(extra, sizeof(extra),
+                 "&LimitDateLo=%02d%%2F01%%2F%d&LimitDateHi=%02d%%2F31%%2F%d",
+                 spans[sp][0], year, spans[sp][1], year);
+        snprintf(label, sizeof(label), "%d/%d-%d", year, spans[sp][0], spans[sp][1]);
+        s_status = "eQSL: fetching inbox " + String(label) + "...";
+        String chunk;
+        int rr = fetchInboxAdif(user, pass, qth, extra, label, chunk);
+        if (rr < 0) { s_run = false; vTaskDelete(nullptr); return; }
+        if (rr == 1) {
+          if (!processAdifCards(chunk, user, pass, total, got, skipped, failed)) {
+            s_run = false; vTaskDelete(nullptr); return;
+          }
+          if (sp == 0 || sp == 2) yearDone = true;
+        }
+        delay(2000);   // pace DownloadInBox builds too
+      }
+    }
   }
   s_status = "eQSL: done " + String(got) + " new, " + String(skipped) + " already had, " +
              String(failed) + " failed of " + String(total);

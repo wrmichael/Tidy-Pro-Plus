@@ -1154,7 +1154,7 @@ static const char* SET_CATS[6] = {"Network / Wi-Fi", "Display / Theme / Visualiz
 static const char* SET_SUBS[6] = {"Wi-Fi name, password, hotspot", "Theme, screen saver, photo frame, books",
                                   "Speaker on/off and volume", "eQSL login, KiwiSDR callsign",
                                   "Weather alert alarm, news categories", "Firmware update, Reboot, Reset, Master Reset"};
-static uint32_t resetArmAt = 0, rebootArmAt = 0;
+static uint32_t resetArmAt = 0, rebootArmAt = 0, updArmAt = 0;
 static String kbBuf, kbTitle; static int kbField = 0;   // 0 ssid, 1 pass, 2 eqsl call, 3 eqsl pass, 4/5 books, 6 kiwi call, 7 song search, 8 eqsl QTH nickname
 static bool kbShift = false, kbSym = false;
 static String setSsid, setPass, setEqCall, setEqPass, setEqQth;
@@ -1258,9 +1258,17 @@ static void drawSettings() {
       bool updBusy = otaDeviceBusy(), updAvail = otaDeviceAvailable();
       String updLatest = otaDeviceLatest();
       p4lcd::button(sbUpdCheck,updBusy?"Working...":"Check for update",F_BTN,FACE,INK,EDGE);
-      p4lcd::button(sbUpdInstall,updAvail?(String("Install v")+updLatest).c_str():(updLatest.length()?"Reinstall":"Install update"),
-                    F_BTN,updAvail?ACCENT:FACE,updAvail?BLACK:INK,EDGE);
-      p4lcd::text(24,240,(String("Firmware v")+FW_VERSION+" - "+otaDeviceStatus()).c_str(),F_INFO,updAvail?ACCENT:DIM,BLACK,1,976);
+      bool uArm = updArmAt && millis() - updArmAt < 8000 && !updBusy;
+      String updLabel = uArm ? (updAvail ? String("Tap again: INSTALL v") + updLatest
+                                         : String("Tap again: REINSTALL same version"))
+                             : (updAvail ? String("Install v") + updLatest
+                                         : (updLatest.length() ? String("Reinstall") : String("Install update")));
+      p4lcd::button(sbUpdInstall,updLabel.c_str(),
+                    F_BTN,uArm?WARN:(updAvail?ACCENT:FACE),(uArm||updAvail)?BLACK:INK,EDGE);
+      p4lcd::text(24,240,uArm?(updAvail?("Are you sure? Install v"+updLatest+" and restart? Tap again to confirm.")
+                                        :String("Are you sure? That is the SAME version already running. Tap again to reinstall.")).c_str()
+                              :(String("Firmware v")+FW_VERSION+" - "+otaDeviceStatus()).c_str(),
+                  F_INFO,uArm?WARN:(updAvail?ACCENT:DIM),BLACK,1,976);
       int updPct = otaDevicePercent();
       if (updPct >= 0) {
         p4lcd::fill(24,280,976,22,EDGE,false);
@@ -2083,10 +2091,10 @@ static const char* idName(int id) {
 }
 static void act(int id) {
   if (id >= ID_SETCAT && id < ID_SETCAT + 6) {
-    setPage = id - ID_SETCAT + 1; rebootArmAt = resetArmAt = 0; drawSettings(); return;
+    setPage = id - ID_SETCAT + 1; rebootArmAt = resetArmAt = updArmAt = 0; drawSettings(); return;
   }
   switch (id) {
-    case ID_SETBACK: setPage = 0; rebootArmAt = resetArmAt = 0; drawSettings(); return;
+    case ID_SETBACK: setPage = 0; rebootArmAt = resetArmAt = updArmAt = 0; drawSettings(); return;
     case M_SONGS: openList(); return;
     case M_PREV: spkPrev(); break;
     case M_PLAY: if (!spkActive() && spkCount() == 0) { openList(); return; } spkToggle(); break;
@@ -2096,9 +2104,15 @@ static void act(int id) {
     case M_VUP: spkSetVol(spkVol() + 5); break;
     case M_SHUF: spkSetShuffle(!spkShuffle()); break;
     case ID_APPS: appsOpen = true; drawLauncher(); return;
-    case ID_UPDCHECK: otaDeviceCheck(); drawSettings(); return;
+    case ID_UPDCHECK: updArmAt = 0; otaDeviceCheck(); drawSettings(); return;
     case ID_UPDINSTALL:
-      if (!otaDeviceBusy()) { spkStop(); eqslStopDownload(); otaDeviceInstall(); }
+      // Are-you-sure arm, like Reboot/Reset: first tap only arms (the
+      // button + status line say what will happen, incl. same-version
+      // reinstall); a second tap within 8 s actually installs.
+      if (otaDeviceBusy()) { updArmAt = 0; drawSettings(); return; }
+      if (updArmAt && millis() - updArmAt < 8000) {
+        updArmAt = 0; spkStop(); eqslStopDownload(); otaDeviceInstall();
+      } else updArmAt = millis();
       drawSettings(); return;
     case ID_MASTER: masterStep = 1; drawMasterReset(); return;
     case ID_MASTERNO: masterStep = 0; drawSettings(); return;

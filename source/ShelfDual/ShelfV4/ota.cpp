@@ -455,7 +455,11 @@ $('check').onclick=async()=>{if(busy)return;lock(true);try{say('Checking…','',
   say(up?'v'+latest.version+' is ready to install.':'This board is up to date.',up?'good':'',0)}
   catch(e){say(/Failed to fetch|NetworkError|Load failed/i.test(e.message)?"Couldn't reach the internet from this browser. Turn on cellular data (or use Update from a file).":e.message,'bad')}
   finally{lock(false)}};
-$('install').onclick=async()=>{if(busy||!latest)return;lock(true);try{
+$('install').onclick=async()=>{if(busy||!latest)return;
+  const same=latest.version===info.fw;
+  if(!confirm(same?'Are you sure? v'+latest.version+' is the SAME version already running. Reinstall it and restart the board?'
+                   :'Are you sure? Install v'+latest.version+' and restart the board?'))return;
+  lock(true);try{
   const app=await download(BASE+'ota/'+latest.app,'firmware',0,.2),www=await download(BASE+'ota/'+latest.www,'web app',.2,.35);
   if(latest.appSize&&app.length!==latest.appSize)throw new Error('The firmware download was incomplete. Try again.');
   if(latest.wwwSize&&www.length!==latest.wwwSize)throw new Error('The web app download was incomplete. Try again.');

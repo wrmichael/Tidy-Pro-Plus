@@ -41,6 +41,23 @@ static bool drawJpeg(const uint8_t* data, size_t len) {
   uint32_t outSize = 0;
   esp_err_t e = jpeg_decoder_process(s_dec, &cfg, data, len, out, alloc, &outSize);
   if (e != ESP_OK) { free(out); Serial.printf("[frame] jpeg decode err %d %ux%u\n", (int)e, info.width, info.height); return false; }
+  // Output pitch: HW pads to MCU boundaries, which depend on the JPEG
+  // subsampling (4:2:0 -> 16px, 4:4:4 -> 8px). Assuming 16 always made
+  // browser-converted MJPEG (854 wide, 4:4:4-ish) shear into noisy,
+  // colour-garbled diagonal bands. Derive the real pitch from outSize:
+  // outSize = pitch * paddedHeight * 2 (try ph, then exact height).
+  uint32_t pitch = pw;
+  if (outSize && ph && outSize % (ph * 2) == 0) pitch = outSize / (ph * 2);
+  else if (outSize && info.height && outSize % (info.height * 2) == 0)
+    pitch = outSize / (info.height * 2);
+  if (pitch < info.width || pitch > pw + 64) pitch = pw;
+  static uint32_t lastLogW = 0, lastLogH = 0, lastLogPitch = 0;
+  if (info.width != lastLogW || info.height != lastLogH || pitch != lastLogPitch) {
+    lastLogW = info.width; lastLogH = info.height; lastLogPitch = pitch;
+    Serial.printf("[frame] jpeg %ux%u sample %d outSize %lu pitch %lu\n",
+                  info.width, info.height, (int)info.sample_method,
+                  (unsigned long)outSize, (unsigned long)pitch);
+  }
   // scale to fit, letterbox
   float sc = std::min((float)p4lcd::W / info.width, (float)p4lcd::H / info.height);
   int dw = (int)(info.width * sc), dh = (int)(info.height * sc);
@@ -51,7 +68,7 @@ static bool drawJpeg(const uint8_t* data, size_t len) {
   for (int y = 0; y < dh; y++) {
     int sy = y * (int)info.height / dh;
     uint16_t* row = p4lcd::fb + (size_t)(dy + y) * p4lcd::W + dx;
-    for (int x = 0; x < dw; x++) row[x] = src[(size_t)sy * pw + x * (int)info.width / dw];
+    for (int x = 0; x < dw; x++) row[x] = src[(size_t)sy * pitch + x * (int)info.width / dw];
   }
   p4lcd::flush(0, 0, p4lcd::W, p4lcd::H);
   free(out);
