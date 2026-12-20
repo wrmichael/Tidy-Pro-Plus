@@ -13,6 +13,7 @@
 #include "p4_digi.h"
 #include <algorithm>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <Preferences.h>
 #include <nvs_flash.h>
 #include <math.h>
@@ -439,6 +440,7 @@ static void drawDigi() {
     uint32_t h = 2166136261u ^ (uint32_t)(digiMode() * 131 + digiBand * 17 + (int)kiwiFreq);
     for (size_t i = 0; i < key.length(); i++) h = (h ^ (uint8_t)key[i]) * 16777619u;
     for (int i = 0; i < 64; i++) h = (h ^ (sp[i] >> 5)) * 16777619u;
+    h ^= digiWaterfall(nullptr) * 2654435761u;   // waterfall scroll forces repaint (gen only, no copy)
     if (h == lastHash && p4lcd::presentGen == lastGen) return;
     lastHash = h;
   }
@@ -456,15 +458,22 @@ static void drawDigi() {
     p4lcd::button(bb, digiModeName(i), F_BTN, on ? ACCENT : FACE, on ? BLACK : INK, EDGE);
   }
   p4lcd::button({836, 58, 164, 52}, (String("Band ") + DIGI_BANDS[digiBand] + " >").c_str(), F_BTN, FACE, INK, EDGE);
-  // spectrum bars
+  // spectrum bars (top) + waterfall (below, newest at top, ~100..3100 Hz)
   uint8_t spec[64]; digiSpectrum(spec);
-  p4lcd::fill(24, 122, 976, 74, PLATE, false);
+  p4lcd::fill(24, 118, 976, 34, PLATE, false);
   for (int i = 0; i < 64; i++) {
-    int h = 3 + spec[i] * 66 / 255;
-    p4lcd::fill(28 + i * 15, 192 - h, 11, h, i % 8 == 0 ? WARN : ACCENT, false);
+    int h = 2 + spec[i] * 30 / 255;
+    p4lcd::fill(28 + i * 15, 150 - h, 11, h, i % 8 == 0 ? WARN : ACCENT, false);
   }
-  p4lcd::flush(24, 122, 976, 74);
-  p4lcd::text(24, 200, digiStatus().c_str(), F_INFO, DIM, BLACK, 1, 976);
+  static uint8_t wf[64 * DIGI_WF_ROWS]; digiWaterfall(wf);
+  static const uint16_t WFPAL[8] = {0x0000,0x0011,0x045F,0x07E8,0x2FE8,0xFFE0,0xFD20,0xF800};
+  for (int r = 0; r < DIGI_WF_ROWS; r++)
+    for (int i = 0; i < 64; i++) {
+      uint8_t v = wf[r * 64 + i];
+      if (v > 18) p4lcd::fill(28 + i * 15, 154 + r * 2, 14, 2, WFPAL[v >> 5], false);
+    }
+  p4lcd::flush(24, 118, 976, 118);
+  p4lcd::text(24, 240, digiStatus().c_str(), F_INFO, DIM, BLACK, 1, 976);
   // decoded text, last lines
   String txt = digiText();
   if (digiMode() == DIGI_FT8 || digiMode() == DIGI_FT4)
@@ -477,8 +486,8 @@ static void drawDigi() {
     if (c == '\n' || cur.length() >= 88) { lines.push_back(cur); cur = ""; if (c != '\n') cur += c; }
     else if (c >= 32) cur += c;
   }
-  int start = lines.size() > 11 ? lines.size() - 11 : 0;
-  int y = 236;
+  int start = lines.size() > 9 ? lines.size() - 9 : 0;
+  int y = 272;
   for (size_t i = start; i < lines.size(); i++) { p4lcd::text(24, y, lines[i].c_str(), u8g2_font_6x10_tf, INK, BLACK, 1, 976); y += 24; }
   p4lcd::button({24, 516, 200, 56}, "Clear", F_BTN, FACE, INK, EDGE);
   p4lcd::button({240, 516, 260, 56}, spkActive() ? "Retune Kiwi" : "Start Kiwi", F_BTN, ACCENT, BLACK, EDGE);
@@ -491,8 +500,87 @@ static void drawDigi() {
 static bool saverOpen = false;
 static int saverPick() { Preferences pr; int v = -1; if (pr.begin("shelfui", true)) { v = pr.getInt("saver", -1); pr.end(); } return v; }
 static uint32_t saverOpenedAt = 0;
-static const char* SAVER_NAMES[] = {"Music Bars","3D Tunnel","Flowers","Vortex","Geometry","Plasma","Starfield","Lissajous"};
-static uint16_t saverPal(int i, float lvl) {
+static const char* SAVER_NAMES[] = {"Music Bars","3D Tunnel","Flowers","Vortex","Geometry","Plasma","Starfield","Lissajous","Radial Bars","Wave Ribbon","Kaleidoscope","Matrix Rain"};
+static const int NSAVER = 12;
+// Downloadable visualizer presets: /Visualizers/*.viz on SD, key=value lines:
+//   name=Neon Tunnel / mode=tunnel|bars|flowers|vortex|geometry|plasma|stars|lissajous|radial|ribbon|kaleido|matrix
+//   palette=0..7  speed=0.2..3.0
+// Hosted in the GitHub repo (visualizers/ + index.txt); Settings saver row
+// long list cycles built-ins, arrows in the saver step through built-ins
+// AND SD presets. Download task fetches the index + files to SD.
+struct VizPreset { String name; int mode; int pal; float speed; };
+static std::vector<VizPreset> vizPresets;
+static int vizIndex = -1;              // -1 = cycle/pick logic, else index into builtins+presets
+static volatile bool vizDlBusy = false;
+static String vizDlStatus;
+static void vizScan() {
+  vizPresets.clear();
+  std::vector<DirEnt> v; FsGuard g;
+  if (!listDir("/Visualizers", v, 200)) return;
+  for (auto& e : v) {
+    String ln = e.name; ln.toLowerCase();
+    if (e.dir || !ln.endsWith(".viz")) continue;
+    File f = store->open("/Visualizers/" + e.name, "r"); if (!f) continue;
+    VizPreset pr; pr.name = e.name.substring(0, e.name.length() - 4); pr.mode = 5; pr.pal = 0; pr.speed = 1;
+    while (f.available()) {
+      String line = f.readStringUntil('\n'); line.trim();
+      int eq = line.indexOf('='); if (eq < 0) continue;
+      String k = line.substring(0, eq), val = line.substring(eq + 1); k.trim(); val.trim(); k.toLowerCase();
+      if (k == "name") pr.name = val;
+      else if (k == "palette") pr.pal = val.toInt() & 7;
+      else if (k == "speed") { pr.speed = val.toFloat(); if (pr.speed < 0.2f) pr.speed = 0.2f; if (pr.speed > 3) pr.speed = 3; }
+      else if (k == "mode") { val.toLowerCase();
+        const char* keys[NSAVER] = {"bars","tunnel","flowers","vortex","geometry","plasma","stars","lissajous","radial","ribbon","kaleido","matrix"};
+        for (int i = 0; i < NSAVER; i++) if (val == keys[i]) pr.mode = i; }
+    }
+    f.close(); vizPresets.push_back(pr);
+    if (vizPresets.size() >= 64) break;
+  }
+}
+static int vizTotal() { return NSAVER + (int)vizPresets.size(); }
+// Fetch .viz presets hosted in the GitHub repo into /Visualizers on SD.
+static String vizFetch(const String& path) {
+  WiFiClientSecure c; c.setInsecure(); c.setTimeout(10000);
+  if (!c.connect("raw.githubusercontent.com", 443)) return "";
+  c.printf("GET /wrmichael/Tidy-Pro-Plus/main/visualizers/%s HTTP/1.0\r\nHost: raw.githubusercontent.com\r\nUser-Agent: TheShelf/1.22\r\n\r\n", path.c_str());
+  String line = c.readStringUntil('\n');
+  if (line.indexOf(" 200") < 0) return "";
+  while (c.connected()) { line = c.readStringUntil('\n'); if (line.length() <= 1) break; }
+  String body; uint32_t last = millis();
+  while ((c.connected() || c.available()) && millis() - last < 8000 && body.length() < 8192) {
+    while (c.available()) { body += (char)c.read(); last = millis(); }
+    delay(5);
+  }
+  return body;
+}
+static void vizDlTask(void*) {
+  vizDlBusy = true; vizDlStatus = "downloading visualizers...";
+  String idx = vizFetch("index.txt");
+  int got = 0;
+  if (idx.length()) {
+    { FsGuard g; if (store) store->mkdir("/Visualizers"); }
+    int at = 0;
+    while (at < (int)idx.length()) {
+      int nl = idx.indexOf('\n', at); if (nl < 0) nl = idx.length();
+      String fn = idx.substring(at, nl); fn.trim(); at = nl + 1;
+      String low = fn; low.toLowerCase();
+      if (!low.endsWith(".viz") || fn.indexOf('/') >= 0 || fn.indexOf("..") >= 0) continue;
+      String body = vizFetch(fn);
+      if (!body.length()) continue;
+      FsGuard g; File f = store ? store->open("/Visualizers/" + fn, FILE_WRITE) : File();
+      if (f) { f.print(body); f.close(); got++; }
+    }
+  }
+  vizDlStatus = got ? String("downloaded ") + got + " visualizers" : "visualizer download failed";
+  Serial.printf("[viz] %s\n", vizDlStatus.c_str());
+  vizScan(); vizDlBusy = false; vTaskDelete(nullptr);
+}
+static void vizMaybeDownload() {
+  if (!vizPresets.empty() || vizDlBusy || WiFi.status() != WL_CONNECTED) return;
+  xTaskCreatePinnedToCore(vizDlTask, "vizdl", 12288, nullptr, 1, nullptr, 0);
+}
+static int saverPalOff = 0;
+static uint16_t saverPal(int i, float lvl) { i += saverPalOff;
   static const uint16_t P[] = {0x07E8,0x2D7F,0xF81F,0xFD20,0x2FE8,0xFFE0,0xA2FF,0xF800};
   return P[((i % 8) + 8) % 8];
 }
@@ -506,17 +594,24 @@ static void drawSaver() {
   if (avg < 12) for (int i = 0; i < 16; i++) lv[i] = 90 + (int)(70 * sinf(now / 420.0f + i * 0.7f));
   float lvl = 0.35f + 0.65f * (avg / 255.0f);
   int pick = saverPick();
-  int mode = pick >= 0 && pick < 8 ? pick : (int)((now - saverOpenedAt) / 18000) % 8;
-  float t = now / 1000.0f * (0.7f + lvl);
+  int total = vizTotal();
+  int sel = vizIndex >= 0 ? vizIndex % total
+        : pick >= 0 && pick < NSAVER ? pick : (int)((now - saverOpenedAt) / 18000) % total;
+  int mode = sel < NSAVER ? sel : vizPresets[sel - NSAVER].mode;
+  int palOff = sel < NSAVER ? 0 : vizPresets[sel - NSAVER].pal;
+  float spd = sel < NSAVER ? 1.0f : vizPresets[sel - NSAVER].speed;
+  float t = now / 1000.0f * (0.7f + lvl) * spd;
+  saverPalOff = palOff;
   const int CX = 512, CY = 280;
   p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK, false);
   switch (mode) {
     case 0: { // music bars + gold callsign
-      for (int i = 0; i < 48; i++) {
-        float base = lv[i * 16 / 48] / 255.0f;
+      for (int i = 0; i < 64; i++) {
+        float base = lv[i * 16 / 64] / 255.0f;
         float wave = 0.35f + 0.65f * base + 0.18f * sinf(now / 280.0f + i * 0.55f);
         int h = 24 + (int)(340 * wave * wave); if (h > 420) h = 420;
-        p4lcd::fill(32 + i * 20, 470 - h, 14, h, saverPal(i / 6, lvl), false);
+        p4lcd::fill(24 + i * 15, 470 - h, 11, h, saverPal(i / 8, lvl), false);
+        p4lcd::fill(24 + i * 15, 470 - h, 11, 4, 0xFFFF, false);   // peak cap
       }
       p4lcd::flush(0, 40, p4lcd::W, 440);
       int tw = p4lcd::textW("AC9HP", F_TITLE, 3);
@@ -565,11 +660,11 @@ static void drawSaver() {
       }
       break; }
     case 5: { // plasma: blocky sine interference, palette by value
-      const int CS = 16;
+      const int CS = 8;
       for (int y = 0; y < p4lcd::H / CS; y++)
         for (int x = 0; x < p4lcd::W / CS; x++) {
           float v = sinf(x * 0.32f + t * 1.7f) + sinf(y * 0.41f - t * 1.3f)
-                  + sinf((x + y) * 0.18f + t) + sinf(sqrtf((x - 32) * (x - 32) + (y - 18) * (y - 18)) * 0.35f - t * 2.2f);
+                  + sinf((x + y) * 0.18f + t) + sinf(sqrtf((x - 64) * (x - 64) + (y - 37) * (y - 37)) * 0.18f - t * 2.2f);
           int idx = (int)((v + 4) * 2 + lvl * 3) & 7;
           p4lcd::fill(x * CS, y * CS, CS, CS, saverPal(idx, lvl), false);
         }
@@ -588,6 +683,52 @@ static void drawSaver() {
         p4lcd::lineAA(x, y, CX + (int)(sx[i] / (sz[i] + 0.06f) * 300), CY + (int)(sy[i] / (sz[i] + 0.06f) * 300), EDGE, 1.5f);
       }
       break; }
+    case 8: { // radial bars around a pulsing core
+      for (int i = 0; i < 64; i++) {
+        float a = i / 64.0f * 6.283f + t * 0.25f;
+        float base = lv[i * 16 / 64] / 255.0f;
+        float r0 = 70 + lvl * 30, r1 = r0 + 40 + base * 240;
+        p4lcd::lineAA(CX + cosf(a) * r0, CY + sinf(a) * r0 * 0.72f,
+                      CX + cosf(a) * r1, CY + sinf(a) * r1 * 0.72f, saverPal(i / 8, lvl), 5);
+      }
+      p4lcd::discAA(CX, CY, 34 + lvl * 26, saverPal(3, lvl));
+      p4lcd::discAA(CX, CY, 16 + lvl * 12, 0xFFFF);
+      break; }
+    case 9: { // wave ribbon: layered sine ribbons from levels
+      for (int rib = 0; rib < 5; rib++) {
+        float px = 0, py = 0;
+        for (int x = 0; x <= 1024; x += 8) {
+          float base = lv[(x / 64) % 16] / 255.0f;
+          float y = CY + sinf(x * 0.008f + t * (1.4f + rib * 0.23f) + rib * 1.1f) * (60 + base * 150) + (rib - 2) * 26;
+          if (x) p4lcd::lineAA(px, py, x, y, saverPal(rib + x / 256, lvl), 3.5f);
+          px = x; py = y;
+        }
+      }
+      break; }
+    case 10: { // kaleidoscope: mirrored rotating wedges
+      for (int k = 0; k < 12; k++) {
+        float a = k * 0.524f + t * 0.4f;
+        for (int i = 0; i < 9; i++) {
+          float r = 40 + i * 48 + lvl * 30 * sinf(t * 2 + i);
+          float aa = a + 0.35f * sinf(t + i * 0.8f);
+          p4lcd::discAA(CX + cosf(aa) * r, CY + sinf(aa) * r * 0.7f, 6 + i * 2.2f, saverPal(k / 2 + i / 3, lvl));
+        }
+      }
+      break; }
+    case 11: { // matrix rain, speed with music
+      static float colY[64]; static bool minit = false;
+      if (!minit) { minit = true; for (int i = 0; i < 64; i++) colY[i] = esp_random() % 600; }
+      for (int i = 0; i < 64; i++) {
+        colY[i] += 2 + lvl * 9 + (i % 5);
+        if (colY[i] > 640) colY[i] = -(esp_random() % 200);
+        for (int j = 0; j < 12; j++) {
+          int y = (int)colY[i] - j * 18; if (y < 0 || y > 556) continue;
+          uint16_t c = j == 0 ? 0xFFFF : saverPal(3, lvl);
+          p4lcd::fill(20 + i * 15, y, 9, 12, c, false);
+        }
+      }
+      p4lcd::flush(0, 0, p4lcd::W, 556);
+      break; }
     default: { // lissajous ribbons
       for (int rib = 0; rib < 3; rib++) {
         float px = 0, py = 0;
@@ -602,9 +743,13 @@ static void drawSaver() {
       break; }
   }
   String title = spkTitle();
-  String foot = String(SAVER_NAMES[mode]) + (title.length() ? "  -  " + title : "  -  tap to exit");
+  String foot = String(sel < NSAVER ? SAVER_NAMES[mode] : vizPresets[sel - NSAVER].name.c_str()) +
+                "  (" + String(sel + 1) + "/" + String(total) + ")" +
+                (title.length() ? "  -  " + title : "  -  tap centre to exit");
   p4lcd::fill(0, 556, p4lcd::W, 44, BLACK, false); p4lcd::flush(0, 556, p4lcd::W, 44);
-  p4lcd::text((p4lcd::W - p4lcd::textW(foot.c_str(), F_INFO)) / 2, 564, foot.c_str(), F_INFO, DIM, BLACK, 1, 980);
+  p4lcd::text((p4lcd::W - p4lcd::textW(foot.c_str(), F_INFO)) / 2, 564, foot.c_str(), F_INFO, DIM, BLACK, 1, 760);
+  p4lcd::button({8, 548, 84, 48}, "<", F_TITLE, FACE, INK, EDGE);       // prev visualizer
+  p4lcd::button({932, 548, 84, 48}, ">", F_TITLE, FACE, INK, EDGE);    // next visualizer
   p4lcd::flush(0, 0, p4lcd::W, p4lcd::H);   // whole frame presented once (batch)
 }
 
@@ -644,7 +789,7 @@ static void drawSettings() {
   p4lcd::button({524,350,476,50},"Exclude news categories",F_BTN,FACE,INK,EDGE);
   row(sbKiwiCall, "Kiwi callsign: " + kiwiCfg("call", "AC9HP"));
   { int sp = saverPick();
-    p4lcd::button(sbSaverPick, (String("Screen saver: ") + (sp < 0 ? "Cycle all" : SAVER_NAMES[sp]) + " >").c_str(), F_BTN, FACE, INK, EDGE); }
+    p4lcd::button(sbSaverPick, (String("Screen saver: ") + (sp < 0 || sp >= NSAVER ? "Cycle all" : SAVER_NAMES[sp]) + " >").c_str(), F_BTN, FACE, INK, EDGE); }
   p4lcd::text(24,438,eqslStatus().c_str(),F_INFO,DIM,BLACK,1,476);
   p4lcd::text(24,466,"Reboot / Reset settings: keep SD files.",F_INFO,DIM,BLACK,1,476);
   p4lcd::text(24,496,"Master Reset: erases settings AND all SD files.",F_INFO,WARN,BLACK,1,476);
@@ -1393,7 +1538,7 @@ static void act(int id) {
       }
       resetArmAt = millis(); drawSettings(); return;
     case ID_KCALL: kbField=6; kbBuf=kiwiCfg("call","AC9HP"); kbTitle="KiwiSDR callsign"; kbSym=false; kbOpen=true; drawKeyboard(); return;
-    case ID_SAVERPICK: { int sp=saverPick()+1; if (sp>=8) sp=-1;
+    case ID_SAVERPICK: { int sp=saverPick()+1; if (sp>=NSAVER) sp=-1;
       Preferences pr; if (pr.begin("shelfui",false)) { pr.putInt("saver",sp); pr.end(); } drawSettings(); return; }
     case ID_DIGI: digiOpen=true; digiSetActive(true); digiSyncFromKiwi();
       if (!(spkActive() && spkIsKiwi())) { int m = digiMode(); kiwiFreq = DIGI_FREQ[m][digiBand];
@@ -1446,7 +1591,7 @@ static void act(int id) {
       } else { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock());
         p4lcd::text(24,486,"Set the PC relay IP on /websdr first (TTS runs on the PC).",F_INFO,WARN,BLACK); }
       return; }
-    case ID_SAVER: saverOpen = true; saverOpenedAt = 0; { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn = false; } drawSaver(); return;
+    case ID_SAVER: saverOpen = true; saverOpenedAt = 0; vizIndex = -1; vizScan(); vizMaybeDownload(); { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn = false; } drawSaver(); return;
     case ID_KIWI: kiwiOpen = true; drawKiwi(); return;
     case ID_KMODE: kiwiMode = (kiwiMode + 1) % 4; kiwiTune(); drawKiwi(); return;
     case ID_KBW: kiwiBw = (kiwiBw + 1) % 5; kiwiTune(); drawKiwi(); return;
@@ -1490,7 +1635,7 @@ static void act(int id) {
           case 6: radioOpen = true; drawRadio(); return;                // Radio / SWL
           case 7: frameStart(true); return;                             // eQSL frame
           case 8: frameStart(); return;                                 // Photo Frame
-          case 9: saverOpen = true; saverOpenedAt = 0; drawSaver(); return;                // Screen Saver
+          case 9: saverOpen = true; saverOpenedAt = 0; vizIndex = -1; vizScan(); vizMaybeDownload(); drawSaver(); return;                // Screen Saver
           case 10: act(ID_SET); return;                                 // Settings
           case 11: voiceOpen = true; voiceMsg = ""; spkMicBegin(); drawVoice(); return;
           case 12: wxOpen = true; drawWeather(); return;
@@ -1655,6 +1800,13 @@ bool p4UiTick() {
         screenWake(); p4lcd::backlight(100);
         if (setOpen) drawSettings(); else if (appsOpen) drawLauncher();
         else { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn=true; drawMain(); } }
+      else if (saverOpen && y > 530 && (x < 110 || x > 914)) {   // prev/next visualizer arrows
+        swallow = true; screenWake();
+        int total = vizTotal();
+        int cur = vizIndex >= 0 ? vizIndex : 0;
+        vizIndex = (cur + (x > 914 ? 1 : total - 1)) % total;
+        drawSaver();
+      }
       else if (saverOpen) { saverOpen = false; swallow = true; screenWake(); p4lcd::backlight(100);
         if (appsOpen) drawLauncher();
         else { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn = true; drawMain(); } }

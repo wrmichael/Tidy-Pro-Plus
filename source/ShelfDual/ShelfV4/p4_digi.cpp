@@ -136,6 +136,17 @@ static void updateSpectrum() {
   }
 }
 void digiSpectrum(uint8_t out[64]) { memcpy(out, s_spec, 64); }
+// waterfall history: 64 cols x DIGI_WF_ROWS, newest first
+static uint8_t s_wf[64 * DIGI_WF_ROWS] = {0};
+static volatile uint32_t s_wfGen = 0;
+static volatile int s_levelRms = 0;
+int digiLevelRms() { return s_levelRms; }
+uint32_t digiWaterfall(uint8_t out[64 * DIGI_WF_ROWS]) { if (out) memcpy(out, s_wf, sizeof s_wf); return s_wfGen; }
+static void pushWaterfall() {
+  memmove(s_wf + 64, s_wf, 64 * (DIGI_WF_ROWS - 1));
+  memcpy(s_wf, s_spec, 64);
+  s_wfGen++;
+}
 
 // ---- shared mixer state
 struct Mixer {
@@ -175,7 +186,7 @@ struct CwDec {
   void flushChar() {
     if (!symN) return;
     char c = lookup();
-    if (c && snr() > 2.6f) emitCh(c);   // unknown/weak symbols are garbage: drop, don't print '*'
+    if (c && snr() > 1.9f) emitCh(c);   // unknown/weak symbols are garbage: drop, don't print '*'
     symN = 0; wordGapDone = false;
   }
   void step(float x) {
@@ -190,7 +201,7 @@ struct CwDec {
     float thrHi = envFloor + (envPeak - envFloor) * 0.55f;
     float thrLo = envFloor + (envPeak - envFloor) * 0.35f;
     bool k = key ? (env > thrLo) : (env > thrHi);     // hysteresis
-    if (envPeak < 80 || snr() < 2.6f) k = false;      // no credible signal: stay unkeyed
+    if (envPeak < 60 || snr() < 1.9f) k = false;      // no credible signal: stay unkeyed
     uint32_t nowMs = sampleN * 1000 / SR;
     if (k && !key) {                                   // key down
       key = true; keyAt = nowMs;
@@ -360,7 +371,7 @@ static void trackPeaks() {
       if (d > -1 && d < 1) cand += d * SR / FFTN;      // parabolic interpolation
       int lockBin = std::max(2, std::min(FFTN/2 - 2, (int)(lockHz * FFTN / SR)));
       float lockMag = std::max(s_mag[lockBin-1], std::max(s_mag[lockBin], s_mag[lockBin+1]));
-      if (mag > med * 5) {                             // credible signal present
+      if (mag > med * 3.5f) {                             // credible signal present
         if (fabsf(cand - lockHz) < 70) {               // same signal: slew toward it
           float step = std::max(-18.0f, std::min(18.0f, cand - lockHz));
           lockHz += step; jumpVotes = 0;
@@ -375,7 +386,7 @@ static void trackPeaks() {
       b = peakBin(300, 2800, &mag);
       float d = (s_mag[b-1] - s_mag[b+1]) / (2 * (s_mag[b-1] - 2*s_mag[b] + s_mag[b+1]) + 1e-9f);
       float f = binHz(b) + d * SR / FFTN;
-      if (mag > medianMag(300, 2800) * 4) {            // slew-limited carrier lock
+      if (mag > medianMag(300, 2800) * 3) {            // slew-limited carrier lock
         float cur = s_psk.carrier;
         float nf = (fabsf(f - cur) < 60) ? cur + std::max(-8.0f, std::min(8.0f, f - cur)) : f;
         s_psk.mx.setFreq(nf); s_psk.carrier = nf; s_peakHz = nf; }
@@ -390,7 +401,7 @@ static void trackPeaks() {
         pairE[c] = pairE[c] * 0.92f + s_mag[c - d] + s_mag[c + d];
         if (pairE[c] > bestScore) { bestScore = pairE[c]; bestC = c; }
       }
-      if (bestScore > medianMag(300, 3000) * 8) {      // slew-limited centre lock
+      if (bestScore > medianMag(300, 3000) * 5) {      // slew-limited centre lock
         float f = binHz(bestC), cur = s_rtty.center;
         s_rtty.center = (fabsf(f - cur) < 120) ? cur + std::max(-15.0f, std::min(15.0f, f - cur)) : f;
         s_peakHz = s_rtty.center; }
@@ -413,7 +424,33 @@ static void trackPeaks() {
   s_floorDb = 20 * log10f(medianMag(200, 3000) / 32768.0f / 512 + 1e-9f);
 }
 
-static void processBlock(const int16_t* buf, int n) {
+static float s_agcGain = 1.0f;
+static void processBlock(const int16_t* raw, int n) {
+  // Level check + AGC: Kiwi AGC output level varies a lot by station/mode;
+  // decoders were tuned on loud synthetic audio and starved on quiet taps.
+  // Normalize block RMS toward ~2500 (gain slew-limited, clamped) so the
+  // thresholds mean the same thing on every receiver.
+  static int16_t norm[512];
+  double acc = 0; int pk = 0;
+  for (int i = 0; i < n; i++) { acc += (double)raw[i] * raw[i]; int a = raw[i] < 0 ? -raw[i] : raw[i]; if (a > pk) pk = a; }
+  float rms = n ? sqrtf((float)(acc / n)) : 0;
+  s_levelRms = (int)rms;
+  if (rms > 5) {
+    float want = 2500.0f / rms;
+    if (want > 24.0f) want = 24.0f; if (want < 0.15f) want = 0.15f;
+    s_agcGain += (want - s_agcGain) * 0.08f;          // slow AGC, don't pump on CW keying
+  }
+  for (int i = 0; i < n; i++) {
+    float v = raw[i] * s_agcGain;
+    norm[i] = (int16_t)(v > 32000 ? 32000 : v < -32000 ? -32000 : v);
+  }
+  const int16_t* buf = norm;
+#ifndef DIGI_HOST_TEST
+  { static uint32_t lastLog = 0;
+    if (millis() - lastLog > 5000) { lastLog = millis();
+      Serial.printf("[digi] %s tap rms %d peak %d gain %.1f peakHz %.0f floor %.0f dB\n",
+                    NAMES[s_mode], (int)rms, pk, s_agcGain, s_peakHz, s_floorDb); } }
+#endif
   // FFT window: latest 2048 samples ending at this block (history kept by caller ring copy)
   static int16_t hist[FFTN];
   memmove(hist, hist + n, (FFTN - n) * sizeof(int16_t));
@@ -423,6 +460,7 @@ static void processBlock(const int16_t* buf, int n) {
     s_fftRe[i] = hist[i] * w; s_fftIm[i] = 0;
   }
   fft2048(); updateSpectrum();
+  { static int wfDiv = 0; if (++wfDiv >= 6) { wfDiv = 0; pushWaterfall(); } }  // ~4 rows/s
 #ifndef DIGI_HOST_TEST
   uint32_t now = millis();
 #else
@@ -443,16 +481,19 @@ static void processBlock(const int16_t* buf, int n) {
 String digiStatus() {
   char b[192];
   if (s_mode == DIGI_FT8 || s_mode == DIGI_FT4) {
-    int slot = s_mode == DIGI_FT8 ? 15 : 7;
+    float slot = s_mode == DIGI_FT8 ? 15.0f : 7.5f;
+    float into = 0; bool ntpOk = false; char utc[16] = "--:--:--";
 #ifndef DIGI_HOST_TEST
-    time_t t = time(nullptr); int into = slot == 15 ? (int)(t % 15) : (int)((t * 2) % 15) / 2;
-#else
-    int into = 0;
+    { struct timeval tv; gettimeofday(&tv, nullptr);
+      ntpOk = tv.tv_sec > 1700000000;                 // configTime(0,0,pool.ntp.org) on Wi-Fi join
+      double t = tv.tv_sec + tv.tv_usec / 1e6;
+      into = (float)fmod(t, slot);
+      if (ntpOk) { struct tm g; gmtime_r(&tv.tv_sec, &g); strftime(utc, sizeof utc, "%H:%M:%S", &g); } }
 #endif
     char cand[64] = "";
     for (int i = 0; i < s_candN; i++) { char c[16]; snprintf(c, sizeof c, " %.0f", s_candHz[i]); strncat(cand, c, sizeof cand - strlen(cand) - 1); }
-    snprintf(b, sizeof b, "%s slot %ds (into %ds)  peak %.0f Hz  cand:%s  [LDPC decode phased]",
-             NAMES[s_mode], slot, into, s_peakHz, s_candN ? cand : " none");
+    snprintf(b, sizeof b, "%s UTC %s %s slot %.1fs into %.1fs (next in %.1fs) peak %.0f Hz cand:%s [LDPC phased]",
+             NAMES[s_mode], utc, ntpOk ? "NTP ok" : "NTP NOT SYNCED", slot, into, slot - into, s_peakHz, s_candN ? cand : " none");
   } else if (s_mode == DIGI_CW) {
     snprintf(b, sizeof b, "CW pitch %.0f Hz  ~%.0f WPM  SNR %.1f  peak %.0f dB", s_cw.mx.freq, 1200.0f / s_cw.ditMs, s_cw.snr(), s_peakDb);
   } else if (s_mode == DIGI_RTTY) {
@@ -460,7 +501,9 @@ String digiStatus() {
   } else {
     snprintf(b, sizeof b, "PSK31 carrier %.0f Hz  peak %.0f dB", s_psk.carrier, s_peakDb);
   }
-  return String(b);
+  char b2[224];
+  snprintf(b2, sizeof b2, "%s  tap rms %d%s", b, s_levelRms, s_levelRms < 8 ? " (NO AUDIO)" : "");
+  return String(b2);
 }
 
 void digiSetMode(int m) {

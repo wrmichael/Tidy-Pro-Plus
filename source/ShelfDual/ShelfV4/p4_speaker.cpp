@@ -181,9 +181,18 @@ struct KiwiSrc : Src {
   }
   String tuneCmd() {
     static const char* M[4] = {"am","lsb","usb","cw"};
-    static const float LO[4] = {-0.5f,-1.0f,0.125f,0.125f}, HI[4] = {0.5f,-0.125f,1.0f,0.3f};
+    // Passband edges are audio Hz relative to dial. CW must straddle the
+    // ~600 Hz pitch (Kiwi default 300..800): the old 0.125/0.3*bw gave
+    // 62..150 Hz at bw=500, filtering the signal out - CW went silent.
+    int bw = s_kiwiBw, lo, hi;
+    switch (s_kiwiMode & 3) {
+      case 0: lo = -bw/2; hi = bw/2; break;                       // AM
+      case 1: lo = -bw; hi = -100; break;                         // LSB
+      case 3: { int w = bw > 1200 ? 1200 : bw; lo = 600 - w/2; hi = 600 + w/2; break; }  // CW pitch 600
+      default: lo = 100; hi = bw; break;                          // USB
+    }
     char b[128]; snprintf(b, sizeof b, "SET mod=%s low_cut=%d high_cut=%d freq=%.3f",
-      M[s_kiwiMode & 3], (int)(s_kiwiBw * LO[s_kiwiMode & 3]), (int)(s_kiwiBw * HI[s_kiwiMode & 3]), (double)s_kiwiFreq);
+      M[s_kiwiMode & 3], lo, hi, (double)s_kiwiFreq);
     return b;
   }
   bool open(const String& url, String& err) {  // kiwi://host:port

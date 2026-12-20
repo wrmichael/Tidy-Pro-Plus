@@ -24,4 +24,7 @@ String digiText();                      // decoded text (tail)
 String digiStatus();                    // peak Hz, SNR-ish, slot countdown...
 void digiClear();
 void digiSpectrum(uint8_t out[64]);     // 0..255 bars, ~100..3100 Hz
+#define DIGI_WF_ROWS 40
+uint32_t digiWaterfall(uint8_t out[64 * DIGI_WF_ROWS]);  // newest row first; returns generation
+int digiLevelRms();                     // raw audio tap RMS (0 = no audio reaching decoder)
 #endif
