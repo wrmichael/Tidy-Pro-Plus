@@ -1441,10 +1441,17 @@ static void frameStart(bool eqslOnly = false, bool photosOnly = false) {
   if (frameFiles.empty()) { if (setOpen) drawSettings(); else if (appsOpen) drawLauncher();
     else { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn=true; drawMain(); }
     std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock());
-    p4lcd::fill(24,548,976,40,WARN);
-    String msg = unsup ? String(unsup) + " AVIF/WebP/HEIC photo(s) cannot display here - re-upload as JPG (web shrink fixed)."
+    String msg = unsup ? String(unsup) + " AVIF/WebP/HEIC photo(s) cannot display here - convert in web page: Pictures, Shrink."
                        : photosOnly ? "No JPG/PNG photos in Pictures yet." : "No JPEG/MJPEG in Pictures or Videos yet.";
-    p4lcd::text(36,556,msg.c_str(),F_INFO,BLACK,WARN,1,952); return; }
+    // Banner sits in a strip reserved on each screen, never over its buttons:
+    // Apps: between the tile grid (ends 466) and Close (534); Settings: right
+    // of Back/Close; main: over the music title, clear of the music buttons.
+    int bx = setOpen ? 240 : appsOpen ? 24 : 30;
+    int by = appsOpen ? 478 : setOpen ? 524 : PY + 10;
+    int bw = setOpen ? 760 : appsOpen ? 976 : 964;
+    int bh = appsOpen ? 48 : setOpen ? 56 : 40;
+    p4lcd::fill(bx,by,bw,bh,WARN);
+    p4lcd::text(bx+12,by+(bh-24)/2,msg.c_str(),F_INFO,BLACK,WARN,1,bw-24); return; }
   frameOpen=true; { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn=false; }
   frameNext();
 }
@@ -1538,7 +1545,8 @@ static const AppTile APPS[] = {
   {"Weather", "NOAA + radar", 0x2D7F}, {"News", "AP headlines", 0xFFE0}, {"History", "On this day", 0xFD20}, {"Comic", "xkcd daily", 0xC618},
 };
 static const int NAPPS = sizeof(APPS) / sizeof(APPS[0]);
-static Btn appTileBtn(int i) { return { 24 + (i % 4) * 246, 62 + (i / 4) * 114, 228, 108 }; }
+static Btn appTileBtn(int i) { return { 24 + (i % 4) * 246, 56 + (i / 4) * 104, 228, 98 }; }  // grid ends 466: banner strip 478, Close 534
+static const Btn appClose = {860, 534, 140, 56};
 static void drawAppIcon(int i, int cx, int cy, uint16_t c) {
   using namespace p4lcd;
   switch (i) {
@@ -1564,12 +1572,12 @@ static void drawAppTile(int i, bool pressed = false) {
   uint16_t face = pressed ? INK : FACE;
   p4lcd::roundRect(b.x, b.y, b.w, b.h, 18, EDGE);
   p4lcd::roundRect(b.x + 2, b.y + 2, b.w - 4, b.h - 4, 16, face);
-  drawAppIcon(i, b.x + b.w / 2, b.y + 32, pressed ? BLACK : APPS[i].color);
-  p4lcd::flush(b.x, b.y, b.w, 62);
+  drawAppIcon(i, b.x + b.w / 2, b.y + 30, pressed ? BLACK : APPS[i].color);
+  p4lcd::flush(b.x, b.y, b.w, 56);
   int tw = p4lcd::textW(APPS[i].label, F_INFO);
-  p4lcd::text(b.x + (b.w - tw) / 2, b.y + 60, APPS[i].label, F_INFO, pressed ? BLACK : INK, face, 1, b.w - 12);
+  p4lcd::text(b.x + (b.w - tw) / 2, b.y + 54, APPS[i].label, F_INFO, pressed ? BLACK : INK, face, 1, b.w - 12);
   tw = p4lcd::textW(APPS[i].sub, u8g2_font_6x10_tf);
-  p4lcd::text(b.x + (b.w - tw) / 2, b.y + 86, APPS[i].sub, u8g2_font_6x10_tf, pressed ? BLACK : DIM, face, 1, b.w - 12);
+  p4lcd::text(b.x + (b.w - tw) / 2, b.y + 78, APPS[i].sub, u8g2_font_6x10_tf, pressed ? BLACK : DIM, face, 1, b.w - 12);
 }
 static void drawLauncher() {
   p4lcd::Batch batch;   // compose in shadow, present once (no flicker)
@@ -1578,7 +1586,7 @@ static void drawLauncher() {
   p4lcd::text(24, 14, "Apps", F_TITLE, INK, BLACK);
   p4lcd::text(160, 22, "tap an icon - Close returns here from each app", F_INFO, DIM, BLACK);
   for (int i = 0; i < NAPPS; i++) drawAppTile(i);
-  p4lcd::button({860, 526, 140, 56}, "Close", F_BTN, FACE, INK, EDGE);
+  p4lcd::button(appClose, "Close", F_BTN, FACE, INK, EDGE);
 }
 
 // ---- media library: Photos / Videos / Movies (Movies = the Videos library)
@@ -1603,7 +1611,7 @@ static void drawMedia() {
   if ((int)mediaFiles.size() > 7) h += "  (" + String(mediaTop + 1) + "-" + String(std::min<int>(mediaTop + 7, mediaFiles.size())) + ")";
   p4lcd::text(24, 14, h.c_str(), F_TITLE, INK, BLACK);
   if (mediaFiles.empty())
-    p4lcd::text(24, 90, mediaKind == 0 && mediaUnsup ? (String(mediaUnsup) + " AVIF/WebP/HEIC photo(s) in Pictures cannot display on this screen. Re-upload them: the web page now shrinks photos to JPG (or use its Shrink button to convert).").c_str()
+    p4lcd::text(24, 90, mediaKind == 0 && mediaUnsup ? (String(mediaUnsup) + " AVIF/WebP/HEIC photo(s) in Pictures cannot display on this screen. Convert them in place in the web page: Pictures, then Shrink.").c_str()
               : mediaKind == 0 ? "No JPG/PNG in Pictures yet (upload via web page)." : "No MJPEG/AVI in Videos or Movies yet (upload via web page).", F_INFO, WARN, BLACK, 1, 980);
   for (int r = 0; r < 7; r++) {
     int i = mediaTop + r; if (i >= (int)mediaFiles.size()) break;
@@ -2026,7 +2034,7 @@ static int hit(int x, int y) {
     return -1;
   }
   if (appsOpen) {
-    if (p4lcd::inBtn({860, 526, 140, 56}, x, y)) return ID_CLOSE;
+    if (p4lcd::inBtn(appClose, x, y)) return ID_CLOSE;
     for (int i = 0; i < NAPPS; i++) if (p4lcd::inBtn(appTileBtn(i), x, y)) return ID_APP + i;
     return -1;
   }

@@ -21,6 +21,20 @@ static const char* PLAYS_FILE = DATA_ROOT "/play-counts.json";
 static const char* META_FILE  = DATA_ROOT "/music-meta.json";
 
 static String catDir(const String& cat) { return "/" + cat; }
+// Relative path under a shelf with each segment sanitized ("Album/pic.avif"):
+// listFiles returns subfolder names, so delete/rename must not flatten them
+// to the shelf root (in-place photo conversion deletes the original).
+static String safeRelPath(String rel) {
+  rel.replace("\\", "/");
+  String clean; int depth = 0;
+  while (rel.length() && depth < 8) {
+    int i = rel.indexOf('/');
+    String seg = sanitizeFilename(i < 0 ? rel : rel.substring(0, i));
+    rel = i < 0 ? "" : rel.substring(i + 1);
+    if (seg.length() && seg != "file") { clean += (clean.length() ? "/" : "") + seg; depth++; }
+  }
+  return clean;
+}
 
 static uint32_t gen = 0;
 uint32_t artGen() { if (!gen) gen = esp_random() | 1; return gen; }   // fresh after a restart
@@ -886,12 +900,16 @@ bool handleFilesApi(AsyncWebServerRequest* r, const String& url, WebRequestMetho
   String path = catDir(cat) + "/" + safe;
 
   if (!action.length() && m == HTTP_DELETE) {
-    if (!store->exists(path) || !store->remove(path)) { sendErr(r, 404, "File not found"); return true; }
-    migrateExtras(cat, safe, "", "");
-    sendJson(r, 200, "{\"deleted\":\"" + jsonEsc(safe) + "\"}");
+    String rel = safeRelPath(name);
+    String delPath = catDir(cat) + "/" + rel;
+    if (!rel.length() || !store->exists(delPath) || !store->remove(delPath)) { sendErr(r, 404, "File not found"); return true; }
+    migrateExtras(cat, rel, "", "");
+    sendJson(r, 200, "{\"deleted\":\"" + jsonEsc(rel) + "\"}");
     return true;
   }
   if (!action.length() && m == HTTP_PUT) {
+    String rel = safeRelPath(name);
+    path = catDir(cat) + "/" + rel;
     if (!store->exists(path)) { sendErr(r, 404, "File not found"); return true; }
     JsonDocument b(&psAlloc);
     String nn = parseBody(r, b) ? String(b["newName"] | "") : String("");
@@ -901,7 +919,8 @@ bool handleFilesApi(AsyncWebServerRequest* r, const String& url, WebRequestMetho
     String oe = extOf(safe);
     if (!extOf(clean).length() && oe.length()) clean += "." + oe;
     if (clean == safe) { sendJson(r, 200, "{\"renamed\":\"" + jsonEsc(safe) + "\"}"); return true; }
-    String np = catDir(cat) + "/" + clean;
+    int rsl = rel.lastIndexOf('/');
+    String np = catDir(cat) + "/" + (rsl > 0 ? rel.substring(0, rsl + 1) : "") + clean;
     String a = clean, bb = safe; a.toLowerCase(); bb.toLowerCase();
     if (store->exists(np) && a != bb) { sendErr(r, 409, "\"" + clean + "\" already exists in this shelf."); return true; }
     if (!moveFile(path, np)) { sendErr(r, 500, "Could not rename the file."); return true; }

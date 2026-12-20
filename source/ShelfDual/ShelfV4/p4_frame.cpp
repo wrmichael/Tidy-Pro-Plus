@@ -37,7 +37,11 @@ static bool drawJpeg(const uint8_t* data, size_t len) {
   size_t alloc = 0;
   uint8_t* out = (uint8_t*)jpeg_alloc_decoder_mem(pw * ph * 2, &mc, &alloc);
   if (!out) return false;
-  jpeg_decode_cfg_t cfg = {JPEG_DECODE_OUT_FORMAT_RGB565, JPEG_DEC_RGB_ELEMENT_ORDER_RGB, JPEG_YUV_RGB_CONV_STD_BT601};
+  // BGR element order = little-endian RGB565 in memory, matching the
+  // framebuffer (and TJpgDec's output). RGB order is big-endian: every
+  // pixel byte-swapped, colours garbled even with the pitch right
+  // (854x480 sample YUV444 outSize 829440 pitch 864 was already exact).
+  jpeg_decode_cfg_t cfg = {JPEG_DECODE_OUT_FORMAT_RGB565, JPEG_DEC_RGB_ELEMENT_ORDER_BGR, JPEG_YUV_RGB_CONV_STD_BT601};
   uint32_t outSize = 0;
   esp_err_t e = jpeg_decoder_process(s_dec, &cfg, data, len, out, alloc, &outSize);
   if (e != ESP_OK) { free(out); Serial.printf("[frame] jpeg decode err %d %ux%u\n", (int)e, info.width, info.height); return false; }

@@ -219,16 +219,22 @@ static bool httpsGetFile(const String& url, const String& dest) {
   if (https) tls.setInsecure();
   c->setTimeout(EQSL_IDLE_MS);
   if (!c->connect(host.c_str(), https ? 443 : 80, EQSL_IDLE_MS)) return false;
+  // Ask for JPEG explicitly: the board cannot decode AVIF/WebP, and a
+  // content-negotiating server/CDN must not hand us a modern format
+  // under a .jpg name (magic is verified below either way).
   c->printf("GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: TheShelf/1.22 (AC9HP)\r\n"
+            "Accept: image/jpeg, image/png\r\n"
             "Accept-Encoding: identity\r\nConnection: close\r\n\r\n",
             path.c_str(), host.c_str());
   HttpHead h;
   if (!readHttpHead(*c, h) || h.code != 200) return false;
   File f = store->open(dest, "w");
   if (!f) return false;
-  size_t total = 0; bool jpeg = false, tooLarge = false;
+  size_t total = 0; bool jpeg = false, png = false, tooLarge = false; uint8_t magic[12] = {0};
   int rc = readHttpBody(*c, h, [&](const uint8_t* p, size_t n) {
-    if (total == 0) jpeg = n > 2 && p[0] == 0xFF && p[1] == 0xD8;
+    if (total == 0) { jpeg = n > 2 && p[0] == 0xFF && p[1] == 0xD8;
+      png = n > 4 && p[0] == 0x89 && p[1] == 'P' && p[2] == 'N' && p[3] == 'G';
+      memcpy(magic, p, n < 12 ? n : 12); }
     if (total + n > 8 * 1024 * 1024) { tooLarge = true; return false; }
     if (f.write(p, n) != n) return false;
     total += n;
@@ -238,7 +244,13 @@ static bool httpsGetFile(const String& url, const String& dest) {
   Serial.printf("[eqsl] file http %d cl=%ld chunked=%d bytes=%u rc=%d\n",
                 h.code, h.contentLength, h.chunked ? 1 : 0,
                 (unsigned)total, rc);
-  if (rc != 200 || tooLarge || !jpeg || total < 1000) {
+  bool wantPng = dest.endsWith(".png");
+  if (rc != 200 || tooLarge || (wantPng ? !png : !jpeg) || total < 1000) {
+    // Name what actually arrived (e.g. ftyp....avif) so a format change
+    // at eQSL is diagnosable from the log instead of a silent failure.
+    Serial.printf("[eqsl] card rejected: not %s, magic %02x%02x%02x%02x %.4s%.4s\n",
+                  wantPng ? "PNG" : "JPEG", magic[0], magic[1], magic[2], magic[3],
+                  (const char*)magic + 4, (const char*)magic + 8);
     store->remove(dest);
     return false;
   }
@@ -699,7 +711,7 @@ static bool processAdifCards(const String& adif, const String& user,
     total++;
     String safe = call; safe.replace("/", "-");
     String dest = "/Pictures/eQSL/" + safe + "_" + date + "_" + time.substring(0, 4) + "_" + band + "_" + mode + ".jpg";
-    if (store->exists(dest)) { skipped++; continue; }
+    if (store->exists(dest) || store->exists(dest.substring(0, dest.length() - 4) + ".png")) { skipped++; continue; }
     s_status = "eQSL: " + String(got + skipped + failed + 1) + " " + call + " (paced 11s/card)";
     String gp = "/qslcard/GeteQSL.cfm?Username=" + urlEnc(user) + "&Password=" + urlEnc(pass) +
                 "&CallsignFrom=" + urlEnc(call) +
@@ -711,6 +723,13 @@ static bool processAdifCards(const String& adif, const String& user,
     int gc = httpsGet(gp, page, 256 * 1024);
     String img = gc == 200 ? findLink(page, ".jpg") : String("");
     if (img.isEmpty() && gc == 200) img = findLink(page, ".jpeg");
+    if (img.isEmpty() && gc == 200) {           // PNG cards display too
+      img = findLink(page, ".png");
+      if (img.length()) dest = dest.substring(0, dest.length() - 4) + ".png";
+    }
+    if (img.isEmpty() && gc == 200 &&
+        (findLink(page, ".avif").length() || findLink(page, ".webp").length()))
+      Serial.printf("[eqsl] card %s: only AVIF/WebP graphic offered, board cannot decode it\n", call.c_str());
     bool ok = false;
     if (gc == 200 && img.length()) ok = httpsGetFile(resolveEqslUrl(img), dest);
     if (ok) got++;
