@@ -169,6 +169,257 @@ static String findLink(const String& html, const char* ext) {
   }
   return best;
 }
+// ---- Broad DownloadInBox ADIF extraction + failure diagnostics ----
+// 2026-12-20: Wayne's device got HTTP 200, 5791 bytes, titled
+// "Download InBox - eQSL.cc", but findLink(body, ".adi") found nothing and
+// the old log snippet was only the JS head, so we could not tell a
+// not-logged-in/error page from a success page whose link shape findLink
+// misses (onclick / javascript:popupPrintPage('...') / entities / .TXT
+// twin only). Per DownloadInBox.txt (rev 2025-10-12) success says "Your
+// ADIF log file has been built" with .ADI and .TXT twins (identical
+// contents) in ../DownloadedFiles/. The scan below therefore looks at the
+// WHOLE body, not just href/src attributes.
+static int indexOfCI(const String& hay, const char* needle, int from = 0) {
+  if (from < 0) from = 0;
+  if (from >= (int)hay.length()) return -1;
+  int at = lowerOf(hay.substring(from)).indexOf(lowerOf(String(needle)));
+  return at < 0 ? -1 : from + at;
+}
+static int countCI(const String& hay, const char* needle) {
+  int n = 0, from = 0;
+  while (true) {
+    int at = indexOfCI(hay, needle, from);
+    if (at < 0) return n;
+    n++; from = at + (int)String(needle).length();
+  }
+}
+static bool eqslNotLoggedIn(const String& body) {
+  return containsCI(body, "not yet logged in") ||
+         containsCI(body, "Please go to the Login Page");
+}
+// Scrub the password (raw + URL-encoded) and any Password=/pass= value
+// out of anything headed for the log. Request URLs are never logged.
+static String scrubForLog(String s, const String& secret) {
+  if (secret.length()) { s.replace(secret, "***"); s.replace(urlEnc(secret), "***"); }
+  const char* keys[2] = {"password=", "pass="};
+  for (int k = 0; k < 2; k++) {
+    int from = 0;
+    while (true) {
+      int at = indexOfCI(s, keys[k], from);
+      if (at < 0) break;
+      int v = at + (int)String(keys[k]).length(), e = v;
+      while (e < (int)s.length() && s[e] != '&' && s[e] != '"' && s[e] != '\'' &&
+             s[e] != ' ' && s[e] != '<' && s[e] != '>' && s[e] != '\r' && s[e] != '\n') e++;
+      s = s.substring(0, v) + "***" + s.substring(e);
+      from = v + 3;
+    }
+  }
+  return s;
+}
+// Decode &amp; &quot; &#39; &#x27; etc. in one pass (so &amp;quot; stays
+// the literal text &quot;, not a quote).
+static String unescapeEntities(const String& s) {
+  String o;
+  for (size_t i = 0; i < s.length(); i++) {
+    if (s[i] != '&') { o += s[i]; continue; }
+    int semi = s.indexOf(';', i + 1);
+    if (semi < 0 || semi - (int)i > 10) { o += s[i]; continue; }
+    String ent = lowerOf(s.substring(i + 1, semi));
+    char dec = 0;
+    if (ent == "amp") dec = '&';
+    else if (ent == "quot") dec = '"';
+    else if (ent == "apos" || ent == "#39" || ent == "#x27") dec = '\'';
+    else if (ent == "lt") dec = '<';
+    else if (ent == "gt") dec = '>';
+    else if (ent == "#38" || ent == "#x26") dec = '&';
+    else if (ent == "#34" || ent == "#x22") dec = '"';
+    if (!dec) { o += s[i]; continue; }
+    o += dec; i = semi;
+  }
+  return o;
+}
+static bool urlTokenStop(char c) {
+  return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '"' ||
+         c == '\'' || c == '`' || c == '<' || c == '>' || c == '(' ||
+         c == ')' || c == '[' || c == ']' || c == '{' || c == '}' || c == '|';
+}
+// Extract the URL-ish token surrounding an anchor match (a
+// "downloadedfiles" / ".adi" / ".txt" hit anywhere in the body:
+// attributes, onclick, JS strings, plain text) and clean it up.
+static String tokenAround(const String& body, int anchor) {
+  int l = anchor, r = anchor;
+  while (l > 0 && !urlTokenStop(body[l - 1])) l--;
+  while (r < (int)body.length() && !urlTokenStop(body[r])) r++;
+  String tok = unescapeEntities(body.substring(l, r));
+  tok.replace("\\/", "/");
+  // Strip an attribute/assignment prefix glued to an unquoted value
+  // (href=../DownloadedFiles/x.ADI, location=...): only an '=' before
+  // the anchor part of the token, with no '/' before it, so a query
+  // string after the extension is preserved.
+  int rel = anchor - l;
+  String low = lowerOf(tok);
+  int dl = low.indexOf("downloadedfiles");
+  int extAt = low.indexOf(".adi");
+  int txtAt = low.indexOf(".txt");
+  if (extAt < 0 || (txtAt >= 0 && txtAt < extAt)) extAt = txtAt;
+  int anchorRel = dl >= 0 ? dl : extAt;
+  if (anchorRel < 0) anchorRel = rel;
+  int eq = -1;
+  for (int i = 0; i < anchorRel && i < (int)tok.length(); i++)
+    if (tok[i] == '=') eq = i;
+  if (eq >= 0 && tok.substring(0, eq).indexOf('/') < 0) tok = tok.substring(eq + 1);
+  // Strip a javascript:/function: style prefix glued on without quotes
+  // or parentheses (a real http(s):// URL is kept whole).
+  low = lowerOf(tok);
+  if (!low.startsWith("http://") && !low.startsWith("https://")) {
+    int colon = tok.indexOf(':');
+    int slash = tok.indexOf('/');
+    if (colon > 0 && (slash < 0 || colon < slash) &&
+        (dl > colon || extAt > colon))
+      tok = tok.substring(colon + 1);
+  }
+  // Trim wrapping punctuation and sentence punctuation.
+  while (tok.length() && (tok[0] == '<' || tok[0] == '"' || tok[0] == '\'' ||
+         tok[0] == '(' || tok[0] == '[' || tok[0] == '{' || tok[0] == ','))
+    tok = tok.substring(1);
+  while (tok.length()) {
+    char c = tok[tok.length() - 1];
+    if (c == '>' || c == '"' || c == '\'' || c == ')' || c == ']' ||
+        c == '}' || c == '.' || c == ',' || c == ';' || c == ':' ||
+        c == '!' || c == '?')
+      tok = tok.substring(0, tok.length() - 1);
+    else break;
+  }
+  // Comma/semicolon-delimited tail after the extension: cut there.
+  low = lowerOf(tok);
+  extAt = low.indexOf(".adi");
+  txtAt = low.indexOf(".txt");
+  if (extAt < 0 || (txtAt >= 0 && txtAt < extAt)) extAt = txtAt;
+  if (extAt >= 0) {
+    size_t after = extAt + 4;
+    if (after < tok.length() && (tok[after] == ',' || tok[after] == ';'))
+      tok = tok.substring(0, after);
+  }
+  tok.trim();
+  return tok;
+}
+// A candidate must name a real file: a basename before .adi/.txt (so a
+// script's endsWith('.txt') or accept=".adi" mention is rejected). A
+// bare .txt is only trusted as the ADIF twin when it sits in
+// DownloadedFiles or the page says the log was built; otherwise an
+// error page's unrelated .txt link would mask a credentials failure.
+static int adifCandidateScore(const String& tok, bool built) {
+  String low = lowerOf(tok);
+  int adiAt = low.indexOf(".adi"), txtAt = low.indexOf(".txt");
+  int extAt = adiAt >= 0 ? adiAt : txtAt;
+  if (extAt <= 0) return -1;
+  if (tok.indexOf(' ') >= 0 || tok.length() > 512) return -1;
+  // basename: characters between the last '/' before the extension
+  int slash = -1;
+  for (int i = 0; i < extAt; i++) if (tok[i] == '/') slash = i;
+  if (extAt - slash < 2) return -1;          // "/.adi" or ".adi": no name
+  bool inDl = low.indexOf("downloadedfiles") >= 0;
+  if (adiAt < 0 && !inDl && !built) return -1;
+  int score = 0;
+  if (inDl) score += 100;
+  if (adiAt >= 0) score += 50; else score += 10;
+  String pathPart = low;
+  int cut = pathPart.indexOf('?'); if (cut >= 0) pathPart = pathPart.substring(0, cut);
+  cut = pathPart.indexOf('#'); if (cut >= 0) pathPart = pathPart.substring(0, cut);
+  if (pathPart.endsWith(".adi") || pathPart.endsWith(".txt")) score += 20;
+  if (low.startsWith("http://") || low.startsWith("https://") ||
+      tok.startsWith("/") || tok.startsWith("../") || tok.startsWith("./") ||
+      tok.indexOf('/') >= 0)
+    score += 5;
+  return score;
+}
+// Whole-body fallback when findLink(".adi") misses: scan for
+// DownloadedFiles and .adi/.txt tokens anywhere, prefer
+// DownloadedFiles + .adi, accept the .txt twin as fallback.
+static String findAdifLinkBroad(const String& body) {
+  bool built = containsCI(body, "Your ADIF log file has been built");
+  const char* anchors[3] = {"downloadedfiles", ".adi", ".txt"};
+  String best; int bestScore = -1;
+  for (int a = 0; a < 3; a++) {
+    int from = 0;
+    while (true) {
+      int at = indexOfCI(body, anchors[a], from);
+      if (at < 0) break;
+      from = at + 1;
+      String tok = tokenAround(body, at);
+      int score = adifCandidateScore(tok, built);
+      if (score > bestScore) { bestScore = score; best = tok; }
+    }
+  }
+  return bestScore >= 0 ? best : String("");
+}
+// Tag-stripped snippet around the first occurrence of a marker.
+static String snippetAround(const String& body, const char* marker,
+                            const String& secret) {
+  int at = indexOfCI(body, marker);
+  if (at < 0) return String("(absent)");
+  int start = at > 60 ? at - 60 : 0;
+  return textSnippet(scrubForLog(body.substring(start, start + 320), secret),
+                     secret, 160);
+}
+// Failure diagnostics: which page did eQSL actually return? Markers,
+// counts, marker snippets and the first few href/src values tell a
+// not-logged-in page from a built page with an odd link shape from an
+// error page, without ever logging the password or a request URL.
+static void logInboxDiag(const String& body, const String& secret) {
+  Serial.printf("[eqsl] inbox diag: len=%u built=%d notLoggedIn=%d noSuchUserPass=%d "
+                "error=%d downloadedFiles=%d adi=%d txt=%d href=%d\n",
+                (unsigned)body.length(),
+                containsCI(body, "Your ADIF log file has been built") ? 1 : 0,
+                eqslNotLoggedIn(body) ? 1 : 0,
+                containsCI(body, "No such Username/Password") ? 1 : 0,
+                containsCI(body, "Error:") ? 1 : 0,
+                containsCI(body, "DownloadedFiles") ? 1 : 0,
+                countCI(body, ".adi"), countCI(body, ".txt"),
+                countCI(body, "href"));
+  Serial.printf("[eqsl] inbox diag ADIF: %s\n",
+                snippetAround(body, "ADIF", secret).c_str());
+  Serial.printf("[eqsl] inbox diag logged-in: %s\n",
+                snippetAround(body, "logged in", secret).c_str());
+  Serial.printf("[eqsl] inbox diag Error: %s\n",
+                snippetAround(body, "Error", secret).c_str());
+  // Up to 6 href/src values, truncated and scrubbed.
+  String low = lowerOf(body);
+  int shown = 0;
+  for (size_t i = 0; i + 3 <= low.length() && shown < 6; i++) {
+    size_t attrLen = 0;
+    if (low.startsWith("href", i)) attrLen = 4;
+    else if (low.startsWith("src", i)) attrLen = 3;
+    else continue;
+    if (i > 0 && (isalnum((uint8_t)low[i - 1]) || low[i - 1] == '-' || low[i - 1] == '_'))
+      continue;
+    size_t j = i + attrLen;
+    while (j < low.length() && (low[j] == ' ' || low[j] == '\t')) j++;
+    if (j >= low.length() || low[j] != '=') continue;
+    j++;
+    while (j < low.length() && (low[j] == ' ' || low[j] == '\t')) j++;
+    if (j >= low.length()) break;
+    String val;
+    if (low[j] == '"' || low[j] == '\'') {
+      char q = low[j];
+      size_t e = low.indexOf(q, j + 1);
+      if (e == (size_t)-1) break;
+      val = body.substring(j + 1, e);
+      i = e;
+    } else {
+      size_t e = j;
+      while (e < low.length() && !urlTokenStop(low[e])) e++;
+      val = body.substring(j, e);
+      i = e > j ? e - 1 : j;
+    }
+    val = scrubForLog(val, secret);
+    val.replace("\r", " "); val.replace("\n", " ");
+    if (val.length() > 120) val = val.substring(0, 120) + "...";
+    Serial.printf("[eqsl] inbox diag link[%d]: %s\n", shown, val.c_str());
+    shown++;
+  }
+  if (!shown) Serial.println("[eqsl] inbox diag link: (no href/src values)");
+}
 // Resolve a link from a /qslcard/ page to an absolute https URL, folding
 // "." and ".." segments (DownloadedFiles moved above QSLCard in 2019, so
 // "../DownloadedFiles/x.ADI" must become "/DownloadedFiles/x.ADI").
@@ -219,7 +470,21 @@ static void eqslTask(void*) {
     delay(3000);
     code = httpsGet(path, body, 512 * 1024);
   }
-  String adiUrl = code == 200 ? findLink(body, ".adi") : String("");
+  String adiUrl = code == 200 ? unescapeEntities(findLink(body, ".adi")) : String("");
+  bool broadScan = false;
+  // findLink can also "succeed" with a non-URL: an href of
+  // javascript:popupPrintPage('../DownloadedFiles/x.ADI') contains
+  // ".adi" but is not fetchable. Validate, and fall through to the
+  // whole-body scan (onclick, JS strings, plain text, .TXT twin).
+  bool linkOk = adiUrl.length() &&
+                adifCandidateScore(adiUrl, containsCI(body, "Your ADIF log file has been built")) >= 0 &&
+                adiUrl.indexOf('(') < 0 && adiUrl.indexOf('\'') < 0 &&
+                adiUrl.indexOf('"') < 0 && adiUrl.indexOf(' ') < 0;
+  if (code == 200 && !linkOk) {
+    String broad = findAdifLinkBroad(body);
+    if (broad.length()) { adiUrl = broad; broadScan = true; }
+    else if (!linkOk) adiUrl = "";
+  }
   if (code != 200 || adiUrl.isEmpty()) {
     // Wrong credentials still return HTTP 200, with an error page and no
     // ADIF link; say which failure it was instead of one generic message.
@@ -228,18 +493,22 @@ static void eqslTask(void*) {
     else if (code != 200) s_status = "eQSL: inbox HTTP " + String(code);
     else if (containsCI(body, "No such Username/Password"))
       s_status = "eQSL: wrong callsign/password (or QTH nickname)";
+    else if (eqslNotLoggedIn(body))
+      s_status = "eQSL: not logged in (credentials not accepted)";
     else if (containsCI(body, "Your ADIF log file has been built"))
       s_status = "eQSL: inbox built but ADIF link not found (parse)";
     else if (containsCI(body, "Error:"))
       s_status = "eQSL: inbox error (see log)";
     else s_status = "eQSL: no ADIF link in inbox page (see log)";
     logFail("inbox", code, body, pass);
+    if (body.length()) logInboxDiag(body, pass);
     s_run = false; vTaskDelete(nullptr); return;
   }
   adiUrl = resolveEqslUrl(adiUrl);
-  Serial.printf("[eqsl] inbox HTTP 200 body %u bytes, ADIF %s\n",
+  Serial.printf("[eqsl] inbox HTTP 200 body %u bytes, ADIF %s%s\n",
                 (unsigned)body.length(),
-                adiUrl.substring(adiUrl.indexOf('/', 8)).c_str());
+                scrubForLog(adiUrl.substring(adiUrl.indexOf('/', 8)), pass).c_str(),
+                broadScan ? " (broad scan)" : "");
   String adif;
   {
     String p = adiUrl.substring(adiUrl.indexOf('/', 8));
