@@ -491,20 +491,59 @@ void sendFileRanged(AsyncWebServerRequest* r, const String& p, bool download, bo
     }
     guard = std::make_shared<StreamGuard>(r->client());
   }
-  File fh = f; size_t base = start;
+  // Read-ahead for big streams (videos/songs) on PSRAM boards: the response
+  // callback is paced by TCP ACKs, so space() is often only a few KB, and a
+  // FatFS/SD read per ACK-sized piece lets per-read card latency pace the
+  // whole stream (web video playback crawling, 2026-12-20: 31/76 MB MOVs).
+  // Refill a 64 KB PSRAM buffer with one large card read instead; ACK
+  // callbacks then just memcpy. The end-of-stream log line reports the
+  // served rate so slow playback can be told apart from a fat file.
+  struct StreamState {
+    File fh; size_t base = 0, len = 0; bool small = false;
+    std::shared_ptr<StreamGuard> guard;
+    uint8_t* ra = nullptr; size_t raStart = 0, raLen = 0;   // read-ahead window [raStart, raStart+raLen)
+    size_t served = 0; uint32_t t0 = 0;
+    ~StreamState() {
+      if (ra) free(ra);
+      if (len > 256 * 1024 && served) {
+        uint32_t ms = millis() - t0;
+        Serial.printf("[shelf] play/stream done: served %u of %u bytes in %u ms (%u KB/s)\n",
+                      (unsigned)served, (unsigned)len, (unsigned)ms,
+                      ms ? (unsigned)(served / ms) : 0);
+      }
+    }
+  };
+  auto st = std::make_shared<StreamState>();
+  st->fh = f; st->base = start; st->len = len; st->small = small; st->guard = guard; st->t0 = millis();
+  if (len > 256 * 1024 && !small)
+    st->ra = (uint8_t*)heap_caps_malloc(64 * 1024, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   AsyncWebServerResponse* res = r->beginResponse(mimeFor(p), len,
-    [fh, base, len, guard, small](uint8_t* buf, size_t maxLen, size_t index) mutable -> size_t {
-      if (index >= len) return 0;
-      size_t want = std::min(maxLen, len - index);
-      if (small) {                                        // keep what's in flight modest
+    [st](uint8_t* buf, size_t maxLen, size_t index) mutable -> size_t {
+      if (index >= st->len) return 0;
+      size_t want = std::min(maxLen, st->len - index);
+      if (st->small) {                                    // keep what's in flight modest
         size_t cap = ESP.getMaxAllocHeap() < 20 * 1024 ? 1436 : 2872;
         if (want > cap) want = cap;
       }
-      int got;
-      { FsGuard g;   // SD/FatFS is not safe against the background scans/uploads without this
-        if (fh.position() != base + index) fh.seek(base + index);
-        got = fh.read(buf, want); }
-      if (got <= 0) Serial.printf("[shelf] play/stream short read at %u of %u\n", (unsigned)index, (unsigned)len);
+      int got = 0;
+      if (st->ra) {
+        if (index < st->raStart || index >= st->raStart + st->raLen) {
+          size_t fill = std::min((size_t)64 * 1024, st->len - index);
+          { FsGuard g;   // SD/FatFS is not safe against the background scans/uploads without this
+            if (st->fh.position() != st->base + index) st->fh.seek(st->base + index);
+            got = st->fh.read(st->ra, fill); }
+          st->raStart = index; st->raLen = got > 0 ? (size_t)got : 0;
+          if (got <= 0) { Serial.printf("[shelf] play/stream short read at %u of %u\n", (unsigned)index, (unsigned)st->len); return 0; }
+        }
+        got = (int)std::min(want, st->raStart + st->raLen - index);
+        memcpy(buf, st->ra + (index - st->raStart), got);
+      } else {
+        { FsGuard g;
+          if (st->fh.position() != st->base + index) st->fh.seek(st->base + index);
+          got = st->fh.read(buf, want); }
+        if (got <= 0) Serial.printf("[shelf] play/stream short read at %u of %u\n", (unsigned)index, (unsigned)st->len);
+      }
+      if (got > 0) st->served = index + (size_t)got;
       return got > 0 ? (size_t)got : 0;
     });
   res->addHeader("Accept-Ranges", "bytes");
