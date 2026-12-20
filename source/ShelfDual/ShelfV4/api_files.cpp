@@ -331,6 +331,166 @@ void filesUploadDone(AsyncWebServerRequest* r) {
   sendJson(r, 200, String("{\"uploaded\":[\"") + jsonEsc(u->saved) + "\"]}");
 }
 
+
+// ------------------------------------------------------------ chunked resumable uploads
+// POST /api/upload-chunk?category=&name=&relpath=&offset=&total=  (raw body, <=512 KB)
+// GET  /api/upload-status?category=&name=&relpath=&total=
+// A dropped connection used to lose the whole file (one multipart POST).
+// Now the browser sends 256 KB chunks with retry; bytes land in
+// "<final>.part" at their offset (rewriting a chunk is idempotent, so a
+// lost response is safe), and the last chunk renames .part into place.
+// Re-sending the same file resumes from the .part size. A final file that
+// already exists at full size answers skipped (folder-upload resume).
+#define CHUNK_MAGIC 0x5348434Bu
+struct ChunkCtx {
+  uint32_t magic;
+  int code;                    // 0 ok, else HTTP error to answer
+  uint64_t offset, total, have;
+  size_t fill;
+  uint32_t synced;
+  bool done, skipped;
+  char cat[16];
+  char saved[160];
+  char part[240];
+  char finalPath[240];
+  uint8_t buf[1];              // UPLOAD_BUF bytes
+};
+static ChunkCtx* chunkOf(AsyncWebServerRequest* r) {
+  ChunkCtx* c = (ChunkCtx*)r->_tempObject;
+  return (c && c->magic == CHUNK_MAGIC) ? c : nullptr;
+}
+bool isChunkUpload(const String& url) { return url == "/api/upload-chunk"; }
+// Resolve category/name/relpath to a final path, mirroring handleUploadPart.
+static bool chunkTarget(AsyncWebServerRequest* r, String& cat, String& finalPath, String& saved) {
+  cat = r->hasParam("category") ? r->getParam("category")->value() : "";
+  if (!isCategory(cat)) return false;
+  String name = r->hasParam("name") ? r->getParam("name")->value() : "";
+  String rel = r->hasParam("relpath") ? r->getParam("relpath")->value() : "";
+  { String e = extOf(name.length() ? name : rel); e.toLowerCase();
+    if (cat == "Music" && e == "opus") cat = "Opus";
+    else if (cat == "Opus" && e != "opus" && fileKind(name) == "audio") cat = "Music"; }
+  String dir = catDir(cat);
+  if (rel.length()) {
+    rel.replace("\\", "/");
+    String clean; int depth = 0;
+    for (int i = 0; i <= (int)rel.length(); i++) {
+      if (i == (int)rel.length() || rel[i] == '/') {
+        String seg = sanitizeFilename(rel.substring(0, i));
+        rel = rel.substring(i + 1); i = -1;
+        if (seg.length() && seg != "file" && depth < 8) { clean += (clean.length() ? "/" : "") + seg; depth++; }
+        if (!rel.length()) break;
+      }
+    }
+    int sl = clean.lastIndexOf('/');
+    String nm = sl >= 0 ? clean.substring(sl + 1) : clean;
+    if (!nm.length()) return false;
+    if (sl > 0) dir += "/" + clean.substring(0, sl);
+    saved = clean;
+    finalPath = dir + "/" + nm;
+  } else {
+    if (!name.length()) return false;
+    String nm = sanitizeFilename(name);
+    saved = nm;
+    finalPath = dir + "/" + nm;
+  }
+  return finalPath.length() < 230;
+}
+static uint64_t fileSizeOf(const String& p) {
+  if (!store->exists(p)) return 0;
+  File f = store->open(p, FILE_READ);
+  uint64_t n = f ? f.size() : 0;
+  if (f) f.close();
+  return n;
+}
+static bool chunkStatus(AsyncWebServerRequest* r) {
+  String cat, finalPath, saved;
+  if (!chunkTarget(r, cat, finalPath, saved)) { sendErr(r, 400, "Invalid category or name"); return true; }
+  uint64_t total = r->hasParam("total") ? strtoull(r->getParam("total")->value().c_str(), nullptr, 10) : 0;
+  uint64_t fin = fileSizeOf(finalPath);
+  bool done = total && fin == total;
+  uint64_t have = done ? total : fileSizeOf(finalPath + ".part");
+  if (have > total && total) have = 0;                 // stale .part from a different file
+  sendJson(r, 200, String("{\"have\":") + (unsigned long long)have + ",\"done\":" + (done ? "true" : "false") +
+                   ",\"skipped\":" + (done ? "true" : "false") + "}");
+  return true;
+}
+void chunkBody(AsyncWebServerRequest* r, uint8_t* data, size_t len, size_t index, size_t total) {
+  if (index == 0) {
+    if (r->_tempObject) return;
+    ChunkCtx* c = (ChunkCtx*)cardBufAlloc(sizeof(ChunkCtx) + UPLOAD_BUF);
+    if (!c) return;
+    memset(c, 0, sizeof(ChunkCtx));
+    c->magic = CHUNK_MAGIC;
+    r->_tempObject = c;
+    if (r->client()) r->client()->setRxTimeout(30);
+    if (!canWrite(r)) { c->code = 403; return; }
+    String cat, finalPath, saved;
+    if (!chunkTarget(r, cat, finalPath, saved)) { c->code = 400; return; }
+    c->offset = r->hasParam("offset") ? strtoull(r->getParam("offset")->value().c_str(), nullptr, 10) : UINT64_MAX;
+    c->total = r->hasParam("total") ? strtoull(r->getParam("total")->value().c_str(), nullptr, 10) : 0;
+    if (!c->total || c->offset >= c->total || total > 512 * 1024 || c->offset + total > c->total) { c->code = 400; return; }
+    strlcpy(c->cat, cat.c_str(), sizeof c->cat);
+    strlcpy(c->saved, saved.c_str(), sizeof c->saved);
+    strlcpy(c->finalPath, finalPath.c_str(), sizeof c->finalPath);
+    strlcpy(c->part, (finalPath + ".part").c_str(), sizeof c->part);
+    uint64_t fin = fileSizeOf(finalPath);
+    if (fin == c->total) { c->skipped = true; c->done = true; c->have = c->total; return; }
+    uint64_t have = fileSizeOf(c->part);
+    if (have > c->total) { store->remove(c->part); have = 0; }
+    if (c->offset > have) { c->code = 409; c->have = have; return; }   // client resyncs to have
+    // offset <= have: fresh chunk, or a retry rewriting bytes already saved
+    String dir = finalPath.substring(0, finalPath.lastIndexOf('/'));
+    mkdirs(dir);
+    r->_tempFile = store->open(c->part, store->exists(c->part) ? "r+" : "w+");
+    if (!r->_tempFile || !r->_tempFile.seek((uint32_t)c->offset)) {
+      c->code = 500;
+      Serial.printf("[shelf] chunk FAIL open %s\n", c->part);
+      return;
+    }
+    c->synced = (uint32_t)c->offset;
+    if (c->offset == 0) Serial.printf("[shelf] chunk upload start %s/%s (%llu bytes)\n", c->cat, c->saved, (unsigned long long)c->total);
+  }
+  ChunkCtx* c = chunkOf(r);
+  if (!c || c->code || c->skipped || !r->_tempFile) return;
+  size_t n0 = len;
+  while (len) {
+    size_t n = std::min(len, (size_t)UPLOAD_BUF - c->fill);
+    memcpy(c->buf + c->fill, data, n); c->fill += n; data += n; len -= n;
+    if (c->fill == UPLOAD_BUF) {
+      if (!writeBlockRetry(r->_tempFile, c->part, c->buf, c->fill, c->synced)) { c->code = 500; return; }
+      c->fill = 0;
+    }
+  }
+  if (index + n0 >= total) {
+    if (c->fill && !writeBlockRetry(r->_tempFile, c->part, c->buf, c->fill, c->synced)) { c->code = 500; return; }
+    c->fill = 0;
+    r->_tempFile.flush(); r->_tempFile.close();
+    c->have = fileSizeOf(c->part);
+    if (c->offset + total >= c->total && c->have >= c->total) {
+      if (store->exists(c->finalPath)) store->remove(c->finalPath);
+      if (!store->rename(c->part, c->finalPath)) { c->code = 500; return; }
+      c->done = true; c->have = c->total;
+      invalidateCounts();
+      if (isSongShelf(String(c->cat))) markMusicDirty();
+      Serial.printf("[shelf] chunk upload saved %s/%s (%llu bytes)\n", c->cat, c->saved, (unsigned long long)c->total);
+    }
+  }
+}
+static bool chunkDone(AsyncWebServerRequest* r) {
+  ChunkCtx* c = chunkOf(r);
+  if (!c) { sendErr(r, 400, "No chunk was received."); return true; }
+  if (r->_tempFile) r->_tempFile.close();
+  if (c->code == 409) {
+    sendJson(r, 409, String("{\"have\":") + (unsigned long long)c->have + ",\"error\":\"resync\"}");
+    return true;
+  }
+  if (c->code) { sendErr(r, c->code, c->code == 403 ? "Read-only mode is on." : "Chunk upload failed; retrying is safe."); return true; }
+  sendJson(r, 200, String("{\"have\":") + (unsigned long long)c->have + ",\"done\":" + (c->done ? "true" : "false") +
+                   ",\"skipped\":" + (c->skipped ? "true" : "false") +
+                   ",\"uploaded\":[\"" + jsonEsc(c->saved) + "\"]}");
+  return true;
+}
+
 // ------------------------------------------------------------ zipped HTML games
 // A tiny unzip (stored + deflate) using the inflate that's built into the ESP32-S3 ROM.
 static uint32_t rd16(const uint8_t* p) { return p[0] | (p[1] << 8); }
@@ -497,14 +657,35 @@ $('pick').onchange=e=>{files=[...e.target.files].filter(f=>!f.name.startsWith('.
  $('stat').textContent=files.length+' files, '+mb+' MB. Ready.';$('go').disabled=!files.length;};
 function rel(f){let p=f.webkitRelativePath||f.name;
  if($('drop').checked&&p.includes('/'))p=p.slice(p.indexOf('/')+1);return p;}
-function send(f){return new Promise(res=>{const fd=new FormData();
- fd.append('category',$('cat').value);fd.append('relpath',rel(f));fd.append('file',f,f.name);
- const x=new XMLHttpRequest();x.open('POST','/api/upload');x.timeout=180000;let lastP=Date.now();const stall=setInterval(()=>{if(Date.now()-lastP>45000){clearInterval(stall);x.abort();}},5000);
- x.upload.onprogress=e=>{lastP=Date.now();if(e.lengthComputable)
-   $('stat').textContent=cur+' / '+files.length+'  '+rel(f)+'  '+Math.round(100*e.loaded/e.total)+'%';};
- x.onload=()=>{try{const j=JSON.parse(x.responseText);
-   res(x.status==200?(j.skipped?'skipped':'saved'):'failed');}catch(e){res('failed');}};
- x.onerror=()=>{clearInterval(stall);res('failed');};x.ontimeout=x.onabort=()=>{clearInterval(stall);$('log').textContent='timeout/stall, retrying '+rel(f)+'\n'+$('log').textContent;res('failed');};const _l=x.onload;x.onload=()=>{clearInterval(stall);_l();};x.send(fd);});}
+async function uploadChunked(f){
+ const CH=256*1024,qs='category='+encodeURIComponent($('cat').value)+'&name='+encodeURIComponent(f.name)
+  +'&relpath='+encodeURIComponent(rel(f))+'&total='+f.size;
+ let offset=0;
+ const status=async()=>{const st=await(await fetch('/api/upload-status?'+qs)).json();
+  if(st.done)return st;offset=Math.min(st.have||0,f.size);return null;};
+ try{const d=await status();if(d)return'skipped';}catch(e){}
+ let fails=0;
+ while(offset<f.size){
+  const end=Math.min(f.size,offset+CH);
+  try{
+   const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),60000);
+   const res=await fetch('/api/upload-chunk?'+qs+'&offset='+offset,{method:'POST',body:f.slice(offset,end),signal:ctl.signal});
+   clearTimeout(to);
+   const j=await res.json().catch(()=>({}));
+   if(res.status===409){offset=Math.min(j.have||0,f.size);continue;}
+   if(!res.ok)throw new Error(j.error||('HTTP '+res.status));
+   if(j.done)return j.skipped?'skipped':'saved';
+   offset=Math.max(end,Math.min(j.have||end,f.size));fails=0;
+   $('stat').textContent=cur+' / '+files.length+'  '+rel(f)+'  '+Math.round(100*offset/f.size)+'%';
+  }catch(e){
+   if(++fails>8)return'failed';
+   $('log').textContent='connection dropped, retrying '+rel(f)+' ('+fails+')\n'+$('log').textContent.slice(0,4000);
+   await new Promise(r=>setTimeout(r,Math.min(15000,1000*Math.pow(2,fails))));
+   try{const d=await status();if(d)return'skipped';}catch(_){}
+  }
+ }
+ return'saved';}
+function send(f){return f.size?uploadChunked(f).catch(()=>'failed'):Promise.resolve('skipped');}
 let cur=0;
 $('stop').onclick=()=>{stopped=true;};
 $('go').onclick=async()=>{stopped=false;$('go').disabled=true;$('stop').disabled=false;
@@ -542,6 +723,8 @@ bool handleFilesApi(AsyncWebServerRequest* r, const String& url, WebRequestMetho
     listFiles(r, cat); return true;
   }
   if (url == "/api/upload" && m == HTTP_POST) { filesUploadDone(r); return true; }
+  if (url == "/api/upload-chunk" && m == HTTP_POST) { chunkDone(r); return true; }
+  if (url == "/api/upload-status" && m == HTTP_GET) { chunkStatus(r); return true; }
   if (url == "/upload-folder" && m == HTTP_GET) { r->send_P(200, "text/html; charset=utf-8", FOLDER_PAGE); return true; }
 #if defined(SHELF_P4)
   if (url == "/api/speaker" && m == HTTP_GET) {

@@ -812,6 +812,7 @@ class ShelfHandler : public AsyncWebHandler {
 
   void handleBody(AsyncWebServerRequest* r, uint8_t* data, size_t len, size_t index, size_t total) override {
     if (isOtaUpload(r->url())) { otaBody(r, data, len, index, total); return; }   // firmware updates go straight to flash
+    if (isChunkUpload(r->url())) { chunkBody(r, data, len, index, total); return; }   // resumable upload chunks straight to the card
     if (isBigChunk(r->url())) { bigBody(r, data, len, index, total); return; }        // Big Transfer chunks go straight to the card
     if (isSpeedUpload(r->url())) { speedBody(r, data, len, index, total); return; }   // speed test: counted, not kept
     if (index == 0) {
@@ -1202,8 +1203,8 @@ void loop() {
     }
   } else otaShown = -1;                                     // (the pages are drawn by screenTask)
 #if defined(SHELF_P4)
-  { static uint32_t lastRedraw = 0;                 // black-screen recovery: repaint every 10 s
-    if (oledOK && screenOn && now - lastRedraw > 10000) { lastRedraw = now; p4UiRedraw(); } }
+  { static uint32_t lastRedraw = 0;                 // black-screen recovery: repaint every 30 s
+    if (oledOK && screenOn && now - lastRedraw > 30000) { lastRedraw = now; p4UiRedraw(); } }   // shadow-presented: identical pixels, no flicker
 #endif
   delay(5);
 }

@@ -178,6 +178,8 @@ bool pipeTrim();                // gives the card writer's internal RAM back if 
 void pipeStatsReset();          // speed test: what the card writer did (empty JSON off the V4 MMC)
 String pipeStatsJson();
 // bigfiles.cpp: Big Transfer (Heltec V4 MMC only; elsewhere these do nothing)
+bool isChunkUpload(const String& url);
+void chunkBody(AsyncWebServerRequest* r, uint8_t* data, size_t len, size_t index, size_t total);
 bool isBigChunk(const String& url);
 void bigBody(AsyncWebServerRequest* r, uint8_t* data, size_t len, size_t index, size_t total);
 bool handleBigfilesApi(AsyncWebServerRequest* r, const String& url, WebRequestMethod m);

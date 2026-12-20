@@ -20,6 +20,26 @@ import gzip, os, shutil, subprocess, sys, tempfile
 
 PATCHES = {
     'app.js.gz': [
+        ("async function uploadFiles(fileList, category) {", "// Resumable chunked upload: 256 KB chunks, each retried with backoff, resyncing\n// from the board's .part size after a drop (a lost response is safe: rewriting\n// a chunk at its offset is idempotent). Re-sending a file resumes it.\nasync function uploadChunked(file, category, relpath, onPct) {\n  const CH = 256 * 1024;\n  const qs = 'category=' + encodeURIComponent(category) + '&name=' + encodeURIComponent(file.name) +\n             '&relpath=' + encodeURIComponent(relpath || '') + '&total=' + file.size;\n  let offset = 0;\n  const status = async () => {\n    const st = await (await fetch('/api/upload-status?' + qs)).json();\n    if (st.done) return st;\n    offset = Math.min(st.have || 0, file.size);\n    return null;\n  };\n  try { const d = await status(); if (d) return d; } catch (e) { /* board may be busy: chunk retry handles it */ }\n  let fails = 0;\n  while (offset < file.size) {\n    const end = Math.min(file.size, offset + CH);\n    try {\n      const ctl = new AbortController();\n      const to = setTimeout(() => ctl.abort(), 60000);\n      const res = await fetch('/api/upload-chunk?' + qs + '&offset=' + offset,\n                              { method: 'POST', body: file.slice(offset, end), signal: ctl.signal });\n      clearTimeout(to);\n      const j = await res.json().catch(() => ({}));\n      if (res.status === 409) { offset = Math.min(j.have || 0, file.size); continue; }\n      if (!res.ok) throw new Error(j.error || ('HTTP ' + res.status));\n      if (j.done) return j;\n      offset = Math.max(end, Math.min(j.have || end, file.size));\n      fails = 0;\n      if (onPct) onPct(Math.round(100 * offset / file.size));\n    } catch (e) {\n      if (++fails > 8) throw e;\n      if (onPct) onPct(Math.round(100 * offset / file.size), true);\n      await new Promise(r => setTimeout(r, Math.min(15000, 1000 * Math.pow(2, fails))));\n      try { const d = await status(); if (d) return d; } catch (_) { /* keep retrying the chunk */ }\n    }\n  }\n  return { done: true };\n}\n\nasync function uploadFiles(fileList, category) {"),
+        ("""    const form = new FormData();
+    form.append('category', category);
+    form.append('files', send);
+
+    try {
+      const res = await fetch('/api/upload', { method: 'POST', body: form });
+      const data = await res.json();
+      if (res.ok) {""",
+         """    try {
+      const data = send.size
+        ? await uploadChunked(send, category, '', (p, retry) => { st.textContent = (retry ? 'connection dropped, retrying ' : 'uploading ') + p + '%\u2026'; })
+        : await (async () => { const form = new FormData(); form.append('category', category); form.append('files', send);
+            const res = await fetch('/api/upload', { method: 'POST', body: form }); return res.json(); })();
+      if (data) {"""),
+        ("""      const form = new FormData(); form.append('category', cat); form.append('files', out);
+      const res = await fetch('/api/upload', { method: 'POST', body: form });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'could not save');""",
+         """      await uploadChunked(out, cat, '', p => { st.textContent = 'saving ' + p + '%\u2026'; });"""),
         ("shrinkPhoto(file, 'avif', 2048)", "shrinkPhoto(file, 'jpeg', 1600)"),
         (r"!/\.(gif|svg|avif)$/i.test(file.name)", r"!/\.(gif|svg)$/i.test(file.name)"),
         (r"/\.(jpe?g|png|webp|heic|heif|bmp)$/i", r"/\.(jpe?g|png|webp|heic|heif|bmp|avif)$/i"),
