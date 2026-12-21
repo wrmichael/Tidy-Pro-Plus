@@ -30,6 +30,7 @@ void spkStop();
 void spkSetVol(int pct);
 int spkVol();
 bool spkActive();                                   // a song is loaded (playing or paused)
+bool spkOpening();                                  // start queued, first audio not out yet
 bool spkPaused();
 bool spkShuffle();
 void spkSetShuffle(bool on);

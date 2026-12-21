@@ -139,8 +139,10 @@ static void drawInfo() {
   if (!spkOk()) s = spkStatus();
   else if (spkActive()) {
     uint32_t pos, len; spkTime(pos, len);
+    String e = spkError();
     s = mmss(pos) + (len ? " / " + mmss(len) : String("")) + (spkPaused() ? "   (paused)" : "") + "     Song " + (spkIndex() + 1) + " of " + spkCount() +
-        "     Volume " + spkVol() + "%";
+        "     Volume " + spkVol() + "%" +
+        (e.length() ? "     " + e : spkOpening() ? String("     Opening...") : String(""));
   } else s = "Tap Songs to pick music from the Music and MIDI shelves.     Volume " + String(spkVol()) + "%";
   p4lcd::text(36, PY + 60, s.c_str(), F_INFO, spkOk() ? INK : WARN, PLATE, 1, 950);
   if (spkActive()) { uint32_t pos, len; spkTime(pos, len);
@@ -761,8 +763,8 @@ static void drawDigi() {
 static bool saverOpen = false;
 static int saverPick() { Preferences pr; int v = -1; if (pr.begin("shelfui", true)) { v = pr.getInt("saver", -1); pr.end(); } return v; }
 static uint32_t saverOpenedAt = 0;
-static const char* SAVER_NAMES[] = {"Music Bars","3D Tunnel","Flowers","Vortex","Geometry","Plasma","Starfield","Lissajous","Radial Bars","Wave Ribbon","Kaleidoscope","Matrix Rain","AC9HP Cube","Lava Flow","Voice Scope","Voice Spectrum","Voice Pulse","Voice Particles","Aurora Ribbons","Spectrum Wave","Particle Flow","Radial Spectrum","Voice Wave"};
-static const int NSAVER = 23;
+static const char* SAVER_NAMES[] = {"Music Bars","3D Tunnel","Flowers","Vortex","Geometry","Plasma","Starfield","Lissajous","Radial Bars","Wave Ribbon","Kaleidoscope","Matrix Rain","AC9HP Cube","Lava Flow","Voice Scope","Voice Spectrum","Voice Pulse","Voice Particles","Aurora Ribbons","Spectrum Wave","Particle Flow","Radial Spectrum","Voice Wave","Time Vortex","Roller Coaster"};
+static const int NSAVER = 25;
 static const int SAVER_VOICE0 = 14;   // modes 14-17 + 22 react to the room mic, not playback
 static bool vizVoiceMode(int mode) { return (mode >= 14 && mode <= 17) || mode == 22; }
 // Downloadable visualizer presets: /Visualizers/*.viz on SD, key=value lines:
@@ -793,7 +795,7 @@ static void vizScan() {
       else if (k == "palette") pr.pal = val.toInt() & 7;
       else if (k == "speed") { pr.speed = val.toFloat(); if (pr.speed < 0.2f) pr.speed = 0.2f; if (pr.speed > 3) pr.speed = 3; }
       else if (k == "mode") { val.toLowerCase();
-        const char* keys[NSAVER] = {"bars","tunnel","flowers","vortex","geometry","plasma","stars","lissajous","radial","ribbon","kaleido","matrix","cube","lava","vscope","vspectrum","vpulse","vparticles","aurora","wave","flow","radialspec","vwave"};
+        const char* keys[NSAVER] = {"bars","tunnel","flowers","vortex","geometry","plasma","stars","lissajous","radial","ribbon","kaleido","matrix","cube","lava","vscope","vspectrum","vpulse","vparticles","aurora","wave","flow","radialspec","vwave","vortex2","coaster"};
         for (int i = 0; i < NSAVER; i++) if (val == keys[i]) pr.mode = i; }
     }
     f.close();
@@ -1747,6 +1749,109 @@ static void drawSaver() {
       p4lcd::fill(32, 548, (int)(960 * vizMicLvl), 10, saverPal(5, lvl), false);
       p4lcd::flush(0, 40, p4lcd::W, 520);
       break; }
+    case 23: { // Time Vortex: swirling blue/purple tunnel, streaking stars (inspired-by, no logos)
+      const uint16_t* grad = vizGradient(palOff);
+      float sway = sinf(t * 0.55f) * 90, bob = cosf(t * 0.42f) * 46;
+      int ox = CX + (int)sway, oy = CY + (int)bob;
+      // deep-space backdrop glow
+      p4lcd::discAA(ox, oy, 300 + lvl * 90, p4lcd::blend565(grad[(int)(t * 20) & 255], BLACK, 26));
+      p4lcd::discAA(ox, oy, 190 + lvl * 60, p4lcd::blend565(grad[(int)(t * 20 + 70) & 255], BLACK, 40));
+      // rotating tunnel rings, rushing outward, hue cycling blue->purple->pink
+      for (int i = 16; i >= 1; i--) {
+        float z = fmodf(i / 16.0f + t * (0.16f + lvl * 0.14f), 1.0f);
+        float r = 10 + z * z * 560;
+        int cx = ox + (int)((CX - ox) * z), cy = oy + (int)((CY - oy) * z);
+        uint16_t c = grad[(int)(z * 200 + t * 36) & 255];
+        int a = 40 + (int)(z * 200 * (0.55f + lvl * 0.45f)); if (a > 255) a = 255;
+        p4lcd::ringAA(cx, cy, r, p4lcd::blend565(c, BLACK, a), 2 + z * (5 + lvl * 9));
+        // spiral arm ticks on the ring: the swirl
+        for (int k = 0; k < 6; k++) {
+          float ang = k * 1.047f + t * (1.4f - z) + z * 5.2f;
+          float ca = cosf(ang), sa = sinf(ang);
+          p4lcd::lineAA(cx + ca * r * 0.94f, cy + sa * r * 0.94f,
+                        cx + ca * r * 1.10f, cy + sa * r * 1.10f,
+                        p4lcd::blend565(0xFFFF, BLACK, (int)(z * 190)), 2 + z * 5);
+        }
+      }
+      // streaking stars spiralling past the camera
+      struct VS { float ang, z, spin; };
+      static VS stars[150]; static bool vseed = false;
+      if (!vseed) { vseed = true; for (auto& s : stars) { s.ang = (esp_random() % 628) / 100.0f; s.z = (esp_random() % 100) / 100.0f; s.spin = 0.6f + (esp_random() % 80) / 100.0f; } }
+      for (auto& s : stars) {
+        s.z += dt * (0.22f + lvl * 0.55f) * spd;
+        s.ang += dt * s.spin * (0.5f + s.z * 1.6f);
+        if (s.z >= 1.0f) { s.z -= 1.0f; s.ang = (esp_random() % 628) / 100.0f; }
+        float r0 = 14 + s.z * s.z * 600;
+        float r1 = 14 + (s.z + 0.045f + lvl * 0.05f) * (s.z + 0.045f + lvl * 0.05f) * 600;
+        float ca = cosf(s.ang), sa = sinf(s.ang);
+        int cx = ox + (int)((CX - ox) * s.z), cy = oy + (int)((CY - oy) * s.z);
+        int a = 50 + (int)(s.z * 205);
+        p4lcd::lineAA(cx + ca * r0, cy + sa * r0 * 0.82f, cx + ca * r1, cy + sa * r1 * 0.82f,
+                      p4lcd::blend565(0xFFFF, BLACK, a), 1.2f + s.z * 3.2f);
+      }
+      p4lcd::discAA(ox, oy, 16 + lvl * 30, p4lcd::blend565(grad[(int)(t * 30 + 120) & 255], BLACK, 150));
+      p4lcd::discAA(ox, oy, 7 + lvl * 13, 0xFFFF);
+      break; }
+    case 24: { // Roller Coaster: first-person track through colour tunnels, banking turns
+      const uint16_t* grad = vizGradient(palOff);
+      float bank = sinf(t * 0.5f);                       // -1..1 turn direction
+      float dip = sinf(t * 0.83f + 1.2f);                // hills
+      int vx = CX + (int)(bank * 300);                   // vanishing point swings with the turn
+      int vy = CY - 40 + (int)(dip * 70);
+      // sky/horizon gradient bands
+      for (int y = 0; y < 548; y += 8) {
+        float f = y / 548.0f;
+        uint16_t c = grad[(int)(f * 120 + t * 10) & 255];
+        p4lcd::fill(0, y, 1024, 8, p4lcd::blend565(c, BLACK, y < vy ? 46 : 22), false);
+      }
+      // colour tunnel rings the track dives through
+      for (int i = 9; i >= 1; i--) {
+        float z = fmodf(i / 9.0f + t * (0.13f + lvl * 0.12f), 1.0f);
+        float r = 26 + z * z * 620;
+        int cx = vx + (int)((CX - vx) * z * z), cy = vy + (int)((CY + 60 - vy) * z * z);
+        uint16_t c = grad[(int)(i * 28 + t * 44) & 255];
+        int a = 60 + (int)(z * 180); if (a > 255) a = 255;
+        p4lcd::ringAA(cx, cy, r, p4lcd::blend565(c, BLACK, a), 3 + z * (7 + lvl * 8));
+      }
+      // sleepers rushing under the car + twin rails converging to the vanishing point
+      const int railBot = 548, railHalf = 300;
+      for (int i = 0; i < 22; i++) {
+        float z = fmodf(i / 22.0f + t * (0.30f + lvl * 0.35f), 1.0f);
+        float zz = z * z;
+        int y = vy + (int)((railBot - vy) * zz);
+        int half = 8 + (int)(railHalf * zz);
+        int cx = vx + (int)((CX - vx) * zz);
+        if (y > vy + 4) p4lcd::lineAA(cx - half - 26 * zz, y, cx + half + 26 * zz, y,
+                                      p4lcd::blend565(grad[(i * 12 + (int)(t * 40)) & 255], BLACK, 90 + (int)(zz * 150)),
+                                      2 + zz * 9);
+      }
+      for (int side = -1; side <= 1; side += 2) {
+        float px = vx, py = vy;
+        for (int i = 1; i <= 24; i++) {
+          float z = i / 24.0f, zz = z * z;
+          float x = vx + (CX - vx) * zz + side * (8 + railHalf * zz);
+          float y = vy + (railBot - vy) * zz;
+          p4lcd::lineAA(px, py, x, y, p4lcd::blend565(0xFFFF, BLACK, 150), 2 + zz * 7);   // glow
+          p4lcd::lineAA(px, py, x, y, 0xFFFF, 1 + zz * 2.6f);                              // steel rail
+          px = x; py = y;
+        }
+      }
+      // side light posts whipping past
+      for (int i = 0; i < 10; i++) {
+        float z = fmodf(i / 10.0f + t * (0.30f + lvl * 0.35f), 1.0f);
+        float zz = z * z;
+        int y = vy + (int)((railBot - vy) * zz);
+        int cx = vx + (int)((CX - vx) * zz);
+        int off = 60 + (int)(430 * zz);
+        int h = 6 + (int)(120 * zz);
+        uint16_t c = grad[(i * 25 + (int)(t * 60)) & 255];
+        p4lcd::lineAA(cx - off, y, cx - off, y - h, p4lcd::blend565(c, BLACK, 200), 2 + zz * 5);
+        p4lcd::lineAA(cx + off, y, cx + off, y - h, p4lcd::blend565(c, BLACK, 200), 2 + zz * 5);
+        p4lcd::discAA(cx - off, y - h, 2 + zz * 6, 0xFFFF);
+        p4lcd::discAA(cx + off, y - h, 2 + zz * 6, 0xFFFF);
+      }
+      p4lcd::flush(0, 0, p4lcd::W, 548);
+      break; }
     default: { // lissajous ribbons
       for (int rib = 0; rib < 3; rib++) {
         float px = 0, py = 0;
@@ -1847,6 +1952,7 @@ static const Btn sbSsid={24,64,976,56}, sbPass={24,136,976,56},
 static const Btn sbTheme={24,64,476,64}, sbSaverPick={524,64,476,64},
                  sbFrame={24,144,476,64}, sbBooks={524,144,476,64};
 static const Btn sbVizStyle={24,224,976,64};
+static const Btn sbTempDn={24,384,476,64}, sbTempUp={524,384,476,64};
 static const Btn sbVizRow[6] = {{24,64,476,64},{524,64,476,64},{24,144,476,64},
                                 {524,144,476,64},{24,224,476,64},{524,224,476,64}};
 // Audio
@@ -1903,7 +2009,11 @@ static void drawSettings() {
       p4lcd::button(sbBooks,"Books (LibriVox/Gutenberg)",F_BTN,FACE,INK,EDGE);
       p4lcd::button(sbVizStyle,"Visualizer / Meter style  >",F_BTN,ACCENT,BLACK,EDGE);
       p4lcd::text(24,308,"Theme and screen saver apply at once and are remembered.",F_INFO,DIM,BLACK,1,976);
-      p4lcd::text(24,344,"Photo Frame shows Pictures/Videos; tap the picture to come back here.",F_INFO,DIM,BLACK,1,976);
+      p4lcd::text(24,344,"CPU die temp calibration offset (outside temp comes from the weather service):",F_INFO,DIM,BLACK,1,976);
+      { char tb[64]; snprintf(tb, sizeof tb, "Offset %+.1f C   -", shelfTempOffsetC());
+        p4lcd::button(sbTempDn,tb,F_BTN,FACE,INK,EDGE);
+        snprintf(tb, sizeof tb, "Offset %+.1f C   +", shelfTempOffsetC());
+        p4lcd::button(sbTempUp,tb,F_BTN,FACE,INK,EDGE); }
       break; }
     case 7: {                                           // Visualizer / Meter style
       static const char* METERS[3] = {"Cream dial", "Black dial", "Green glow"};
@@ -3203,7 +3313,7 @@ static bool fingerOnPage = false, swallow = false;
 //   New singletons: use 28-99. (ID_RADIO/ID_BOOKS keep their values even
 //   though Radio/Books left the front page: Books is still a Settings
 //   control, and renumbering the 100s would churn every ID after them.)
-enum { ID_SETCAT = 20, ID_SETBACK = 26, ID_PHOTOSLIDE = 27, ID_EQQTH = 28, ID_UPDCHECK = 29, ID_UPDINSTALL = 30, ID_EQREDL = 31, ID_WXZIP = 32, ID_HAMREF = 33, ID_LOGBAND = 34, ID_LOGMODE = 35, ID_LOGADD = 36, ID_MORSEMODE = 40, ID_MORSEPLAY = 41, ID_MORSENEXT = 42, ID_MORSEREVEAL = 43, ID_MORSEWPM = 44, ID_DXHOST = 45, ID_DXPORT = 46, ID_DXCALL = 47, ID_APRSMODE = 48, ID_RADIOSEARCH = 49, ID_RADIOCAT = 50, ID_RADIOUPDATE = 51, ID_VIZSTYLE = 52, ID_VIZROW = 53, ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_RADIO, ID_MUTE, ID_SAVER, ID_SET, ID_SSID, ID_PASS, ID_SAVE, ID_FORGET, ID_THEME, ID_FRAME, ID_HOT, ID_EQCALL, ID_EQPASS, ID_EQFRAME, ID_EQDL, ID_KIWI, ID_KSTATION, ID_KMODE, ID_KBW, ID_KPLAY, ID_BOOKS, ID_RPREV, ID_RNEXT, ID_RREAD, ID_APPS, ID_WXNOAA, ID_WXRADAR, ID_WXSTOP, ID_WXALERT, ID_NEWSCATS, ID_KCALL, ID_SAVERPICK, ID_RESET, ID_DIGI, ID_DIGIBAND, ID_DIGICLEAR, ID_KBAND, ID_MASTER, ID_MASTERYES, ID_MASTERNO, ID_REBOOT = 149, ID_DIGIMODE = 160, ID_KF = 150, ID_ROW = 200, ID_BROW = 300, ID_APP = 400, ID_MROW = 500, ID_SONGCHIP = 600, ID_AZ = 610, ID_GAME = 700 };
+enum { ID_SETCAT = 20, ID_SETBACK = 26, ID_PHOTOSLIDE = 27, ID_EQQTH = 28, ID_UPDCHECK = 29, ID_UPDINSTALL = 30, ID_EQREDL = 31, ID_WXZIP = 32, ID_HAMREF = 33, ID_LOGBAND = 34, ID_LOGMODE = 35, ID_LOGADD = 36, ID_MORSEMODE = 40, ID_MORSEPLAY = 41, ID_MORSENEXT = 42, ID_MORSEREVEAL = 43, ID_MORSEWPM = 44, ID_DXHOST = 45, ID_DXPORT = 46, ID_DXCALL = 47, ID_APRSMODE = 48, ID_RADIOSEARCH = 49, ID_RADIOCAT = 50, ID_RADIOUPDATE = 51, ID_VIZSTYLE = 52, ID_VIZROW = 53, ID_TEMPDN = 59, ID_TEMPUP = 60, ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_RADIO, ID_MUTE, ID_SAVER, ID_SET, ID_SSID, ID_PASS, ID_SAVE, ID_FORGET, ID_THEME, ID_FRAME, ID_HOT, ID_EQCALL, ID_EQPASS, ID_EQFRAME, ID_EQDL, ID_KIWI, ID_KSTATION, ID_KMODE, ID_KBW, ID_KPLAY, ID_BOOKS, ID_RPREV, ID_RNEXT, ID_RREAD, ID_APPS, ID_WXNOAA, ID_WXRADAR, ID_WXSTOP, ID_WXALERT, ID_NEWSCATS, ID_KCALL, ID_SAVERPICK, ID_RESET, ID_DIGI, ID_DIGIBAND, ID_DIGICLEAR, ID_KBAND, ID_MASTER, ID_MASTERYES, ID_MASTERNO, ID_REBOOT = 149, ID_DIGIMODE = 160, ID_KF = 150, ID_ROW = 200, ID_BROW = 300, ID_APP = 400, ID_MROW = 500, ID_SONGCHIP = 600, ID_AZ = 610, ID_GAME = 700 };
 // ID audit guards: every range must stay disjoint from its neighbours, so a
 // future ID inserted in the 100s (shifting the rest) fails the build instead
 // of silently aliasing another control (Download eQSL vs Master Reset).
@@ -3380,6 +3490,8 @@ static int hit(int x, int y) {
         if (p4lcd::inBtn(sbFrame,x,y)) return ID_FRAME;
         if (p4lcd::inBtn(sbBooks,x,y)) return ID_BOOKS;
         if (p4lcd::inBtn(sbVizStyle,x,y)) return ID_VIZSTYLE;
+        if (p4lcd::inBtn(sbTempDn,x,y)) return ID_TEMPDN;
+        if (p4lcd::inBtn(sbTempUp,x,y)) return ID_TEMPUP;
         break;
       case 7:
         for (int i = 0; i < 6; i++) if (p4lcd::inBtn(sbVizRow[i],x,y)) return ID_VIZROW + i;
@@ -3501,6 +3613,8 @@ static void act(int id) {
   switch (id) {
     case ID_SETBACK: setPage = setPage == 7 ? 2 : 0; rebootArmAt = resetArmAt = updArmAt = 0; drawSettings(); return;
     case ID_VIZSTYLE: vizLoadSettings(); setPage = 7; drawSettings(); return;
+    case ID_TEMPDN: shelfSetTempOffsetC(shelfTempOffsetC() - 0.5f); drawSettings(); return;
+    case ID_TEMPUP: shelfSetTempOffsetC(shelfTempOffsetC() + 0.5f); drawSettings(); return;
     case ID_VIZROW: case ID_VIZROW+1: case ID_VIZROW+2: case ID_VIZROW+3: case ID_VIZROW+4: case ID_VIZROW+5: {
       int r = id - ID_VIZROW;
       if (r == 0) vizPalUser = (vizPalUser + 1) & 7;

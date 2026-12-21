@@ -13,3 +13,5 @@ spectrum-wave.viz
 particle-flow.viz
 radial-spectrum.viz
 voice-wave.viz
+time-vortex.viz
+roller-coaster.viz

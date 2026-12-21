@@ -397,6 +397,11 @@ int wxHistoryCopy(float* out, int max, uint32_t* startUtc) {
   portEXIT_CRITICAL(&histMux);
   return n;
 }
+bool wxOutside(float& tempF, uint32_t& ageMin) {   // current outside temp for the screen
+  if (!curAt || isnan(curF)) return false;
+  tempF = curF; ageMin = (millis() - curAt) / 60000;
+  return true;
+}
 // No location yet (browsers only share theirs over https, and the board is plain http): guess it
 // from the home internet connection's address. Good to a city or so; set it by hand to be exact.
 static bool getJson(const String& url, JsonDocument& doc, JsonDocument& filter);
@@ -496,7 +501,7 @@ static void wxTask(void*) {
 void wxHistoryTick() {
   if (!mem.wx || !staOK || histBusy || newsBusy || time(nullptr) < 1700000000) return;   // one secure fetch at a time
   wxOpen();
-  if (histAt && millis() - histAt < 3600000) return;
+  if (histAt && millis() - histAt < 1800000) return;   // refresh outside temp every 30 min
   if (!tlsRoom("weather")) { histAt = millis() - 3300000; return; }           // try again in 5 minutes
   histBusy = true;
   if (xTaskCreatePinnedToCore(wxTask, "wxhist", 20480, nullptr, 1, nullptr, 1) != pdPASS) { histBusy = false; histAt = millis() - 3300000; }

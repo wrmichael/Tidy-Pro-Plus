@@ -209,27 +209,22 @@ static void drawColorPage(uint32_t el) {
 }
 
 static void drawTempPage() {
-  header("CPU TEMPERATURE");
-  float c = temperatureRead();
-  // a thermometer, kept in the top (blue) part
-  oled.drawRFrame(8, 13, 9, 26, 4); oled.drawCircle(12, 41, 6); oled.drawDisc(12, 41, 4);
-  oled.setDrawColor(0); oled.drawBox(9, 35, 7, 4); oled.setDrawColor(1);
-  int lvl = constrain((int)((c - 20) * 20 / 70), 2, 20);   // 20..90 C fills the tube
-  oled.drawBox(10, 37 - lvl, 5, lvl + 3);
-  char b[24];
-  snprintf(b, sizeof b, "%.0f\xC2\xB0" "C", c);
-  oled.setFont(u8g2_font_helvB18_tf);
-  oled.drawUTF8(30, 36, b);
-  snprintf(b, sizeof b, "%.0f\xC2\xB0" "F", c * 9 / 5 + 32);
-  oled.setFont(u8g2_font_helvB10_tf);
-  oled.drawUTF8(128 - oled.getUTF8Width(b), 36, b);
-  uint32_t up = millis() / 60000;
-  if (up >= 1440) snprintf(b, sizeof b, "Up %ud %uh", (unsigned)(up / 1440), (unsigned)(up % 1440 / 60));
-  else snprintf(b, sizeof b, "Up %uh %um", (unsigned)(up / 60), (unsigned)(up % 60));
+  header("TEMPERATURE");
+  char b[40];
+  float outF; uint32_t ageMin = 0;
+  if (wxOutside(outF, ageMin)) {
+    snprintf(b, sizeof b, "%.0f\xC2\xB0" "F outside", outF);
+    oled.setFont(u8g2_font_helvB18_tf);
+    oled.drawUTF8((128 - oled.getUTF8Width(b)) / 2, 32, b);
+    snprintf(b, sizeof b, "weather, %u min ago", (unsigned)ageMin);
+  } else snprintf(b, sizeof b, "no outside reading yet");
   oled.setFont(u8g2_font_5x7_tf);
-  oled.drawStr((128 - oled.getStrWidth(b)) / 2, 55, b);   // both lines in the bottom (yellow) strip
-  snprintf(b, sizeof b, "%u KB free \xC2\xB7 %u MHz", (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)getCpuFrequencyMhz());   // 80 MHz: saving power
-  oled.drawUTF8((128 - oled.getUTF8Width(b)) / 2, 63, b);
+  oled.drawStr((128 - oled.getStrWidth(b)) / 2, 44, b);
+  float c = shelfCpuTempC();
+  if (!isnan(c)) snprintf(b, sizeof b, "CPU die %.0f\xC2\xB0" "C / %.0f\xC2\xB0" "F", c, c * 9 / 5 + 32);
+  else snprintf(b, sizeof b, "CPU die --");
+  oled.setFont(u8g2_font_6x10_tf);
+  oled.drawUTF8((128 - oled.getUTF8Width(b)) / 2, 58, b);
 }
 
 // The sunlit earth: the world map (80°N to 60°S: the far north and Antarctica are left off) with day and night as they are right now. Land in daylight is
@@ -549,22 +544,54 @@ static bool wx(){
   return true;
 }
 static bool temp(){
-  bg(); title("CPU TEMPERATURE"); float c=temperatureRead(); char b[64];
-  // thermometer
-  int tx=AX+90; roundRect(tx,AY+84,34,150,17,rgb(30,55,78));
-  float frac=constrain((c-20)/70.0f,0.03f,1.0f); int fh=(int)(140*frac);
-  uint16_t tc=c<55?ACC():c<70?GOLD():RED();
-  gradV(tx+5,AY+84+145-fh,24,fh,tc,blend565(tc,rgb(0,0,0),140));
-  discAA(tx+17,AY+252,30,rgb(30,55,78)); discAA(tx+17,AY+252,22,tc);
-  snprintf(b,sizeof b,"%.0f\xC2\xB0""C",c); text(AX+190,AY+96,b,u8g2_font_helvB24_tf,INKc(),rgb(12,26,42),3);
-  snprintf(b,sizeof b,"%.0f\xC2\xB0""F",c*9/5+32); text(AX+430,AY+140,b,u8g2_font_helvB24_tf,DIMc(),rgb(10,22,36),2);
-  // gauge bar 20..90
-  int gx=AX+190,gw=400; roundRect(gx,AY+216,gw,18,9,rgb(30,55,78));
-  gradV(gx+3,AY+219,(int)((gw-6)*frac),12,ACC(),BLUE());
-  uint32_t up=millis()/60000;
-  if(up>=1440)snprintf(b,sizeof b,"Up %ud %uh   %u KB free   %u MHz",(unsigned)(up/1440),(unsigned)(up%1440/60),(unsigned)(ESP.getFreeHeap()/1024),(unsigned)getCpuFrequencyMhz());
-  else snprintf(b,sizeof b,"Up %uh %um   %u KB free   %u MHz",(unsigned)(up/60),(unsigned)(up%60),(unsigned)(ESP.getFreeHeap()/1024),(unsigned)getCpuFrequencyMhz());
-  center(AY+268,b,u8g2_font_helvR18_tf,DIMc());
+  bg(); title("TEMPERATURE"); char b[96];
+  // Degree mark drawn as a ring: the Audiowide atlas has no degree glyph, so
+  // "37\xC2\xB0" "C" used to render a blank gap and the C/F strings overlapped.
+  auto degVal = [&](int x, int y, const char* num, const char* unit, int scale, uint16_t col, uint16_t bgc) {
+    int w = text(x, y, num, u8g2_font_helvB24_tf, col, bgc, scale);
+    int r = 7 * scale;
+    ringAA(x + w + r + 2, y + r + 4, (float)r, col, 3.0f * scale);
+    int uw = text(x + w + 2 * r + 8, y, unit, u8g2_font_helvB24_tf, col, bgc, scale);
+    return w + 2 * r + 8 + uw;
+  };
+  // ---- outside, from the weather service (Open-Meteo by ZIP/location)
+  float outF; uint32_t ageMin = 0;
+  text(AX+22, AY+72, "OUTSIDE", u8g2_font_helvB18_tf, ACC(), rgb(12,26,42));
+  String place = wxPlaceName();
+  if (place.length()) {
+    int pw = textW(place.c_str(), u8g2_font_helvR18_tf);
+    if (pw > 380) { place = place.substring(0, 34); pw = textW(place.c_str(), u8g2_font_helvR18_tf); }
+    text(AX+AW-22-pw, AY+72, place.c_str(), u8g2_font_helvR18_tf, DIMc(), rgb(12,26,42));
+  }
+  if (wxOutside(outF, ageMin)) {
+    snprintf(b, sizeof b, "%.0f", outF);
+    int w = degVal(AX+22, AY+104, b, "F", 3, INKc(), rgb(11,24,40));
+    snprintf(b, sizeof b, "%.0f", (outF - 32) * 5 / 9);
+    degVal(AX+40+w, AY+140, b, "C", 2, DIMc(), rgb(10,22,36));
+    if (ageMin < 2) snprintf(b, sizeof b, "Weather service, just updated");
+    else if (ageMin < 90) snprintf(b, sizeof b, "Weather service, updated %u min ago", (unsigned)ageMin);
+    else snprintf(b, sizeof b, "Weather service, updated %u h ago (offline?)", (unsigned)(ageMin / 60));
+    text(AX+22, AY+216, b, u8g2_font_helvR18_tf, DIMc(), rgb(8,18,30));
+  } else {
+    text(AX+22, AY+120, "No outside reading yet", u8g2_font_helvB24_tf, DIMc(), rgb(11,24,40));
+    snprintf(b, sizeof b, "%s - set Weather ZIP in Settings", wxStatusText());
+    text(AX+22, AY+176, b, u8g2_font_helvR18_tf, DIMc(), rgb(10,22,36), 1, AW-44);
+  }
+  gradV(AX+22, AY+248, AW-44, 2, rgb(40,80,105), rgb(20,45,65));
+  // ---- CPU die, small and labelled as silicon, not room temperature
+  float c = shelfCpuTempC();
+  if (!isnan(c)) {
+    snprintf(b, sizeof b, "CPU die %.0f\xC2\xB0" "C / %.0f\xC2\xB0" "F (approx)", c, c * 9 / 5 + 32);
+    text(AX+22, AY+262, b, u8g2_font_helvB18_tf, c < 60 ? ACC() : c < 75 ? GOLD() : RED(), rgb(8,18,30));
+    float frac = constrain((c - 20) / 70.0f, 0.03f, 1.0f);
+    int gx = AX+330, gw = 288;
+    roundRect(gx, AY+266, gw, 14, 7, rgb(30,55,78));
+    gradV(gx+3, AY+269, (int)((gw-6)*frac), 8, ACC(), BLUE());
+  }
+  uint32_t up = millis()/60000;
+  if (up >= 1440) snprintf(b, sizeof b, "Up %ud %uh   %u KB free   %u MHz", (unsigned)(up/1440), (unsigned)(up%1440/60), (unsigned)(ESP.getFreeHeap()/1024), (unsigned)getCpuFrequencyMhz());
+  else snprintf(b, sizeof b, "Up %uh %um   %u KB free   %u MHz", (unsigned)(up/60), (unsigned)(up%60), (unsigned)(ESP.getFreeHeap()/1024), (unsigned)getCpuFrequencyMhz());
+  center(AY+290, b, u8g2_font_helvR18_tf, DIMc());
   scrolling=true; return true;
 }
 static bool status(){
@@ -724,7 +751,7 @@ static uint32_t sig(int p){
       mix(storeTotal? (uint32_t)(storeUsed>>20) : 0); mix(hostName.length());
       break;
     case P_TEMP:
-      mix((uint32_t)lroundf(temperatureRead())); mix(millis()/60000); mix(ESP.getFreeHeap()>>16);
+      mix((uint32_t)lroundf(shelfCpuTempC())); mix(millis()/60000); mix(ESP.getFreeHeap()>>16);
       break;
     case P_WXGRAPH: { static float v[WX_HOURS]; uint32_t st=0; int n=wxHistoryCopy(v,WX_HOURS,&st);
       mix(n); mix(st); if(n) mix((uint32_t)lroundf(v[n-1]*2)); break; }

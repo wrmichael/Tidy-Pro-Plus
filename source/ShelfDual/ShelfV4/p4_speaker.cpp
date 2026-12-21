@@ -35,7 +35,9 @@ static String s_titleOverride;
 static Preferences s_pref;
 static String s_lvDir; static int s_lvIdx = 0; static uint32_t s_lvPos = 0;
 static volatile bool s_lvPending = false;
+static void spkWatchdog();                  // defined with the player state below
 void spkTick() {   // loop task (internal stack): deferred LibriVox resume NVS write
+  spkWatchdog();
   if (!s_lvPending) return;
   s_lvPending = false;
   Preferences pr;
@@ -58,11 +60,18 @@ struct Src {
 
 struct LocalReader : SpkReader {
   File f;
-  bool open(const String& path) { f = store->open(path, "r"); return (bool)f; }
-  int read(uint8_t* buf, int n) override { return f.read(buf, n); }
-  bool seek(uint64_t pos) override { return f.seek((uint32_t)pos); }
-  uint64_t size() override { return f.size(); }
-  uint64_t pos() override { return f.position(); }
+  // FatFS is built without thread safety (no CONFIG_FATFS_THREADSAFE), so every
+  // card operation must hold fsLock, exactly as the web stream does. The player
+  // used to read unguarded: racing the Songs scan / web streaming / uploads
+  // could wedge it inside FatFS before the title was even set (Music bar stuck
+  // at "0:00 Song 1 of N", no audio, 2026-12-21). Guard per operation only,
+  // never across decode/I2S, so other card users aren't starved.
+  ~LocalReader() override { FsGuard g; if (f) f.close(); }
+  bool open(const String& path) { FsGuard g; f = store->open(path, "r"); return (bool)f; }
+  int read(uint8_t* buf, int n) override { FsGuard g; return f.read(buf, n); }
+  bool seek(uint64_t pos) override { FsGuard g; return f.seek((uint32_t)pos); }
+  uint64_t size() override { FsGuard g; return f.size(); }
+  uint64_t pos() override { FsGuard g; return f.position(); }
 };
 
 // ---- internet radio: plain HTTP/HTTPS MP3 stream as a reader (no seek)
@@ -385,8 +394,9 @@ struct Mp3Src : Src {
     f = reader;
     if (!f) { err = "can't open it"; return false; }
     in = (uint8_t*)heap_caps_malloc(IN, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!in) in = (uint8_t*)heap_caps_malloc(IN, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);   // low internal heap must not silence playback
     dec = MP3InitDecoder();
-    if (!in || !dec) { err = "out of memory"; return false; }
+    if (!in || !dec) { err = "out of memory opening MP3"; return false; }
     // Stream-safe (3.6.31): never consume bytes we can't seek back over.
     // Old code read 10 bytes then seek()ed; HttpReader seek fails, so radio
     // lost its first bytes and decoded garbled/static frames.
@@ -657,6 +667,38 @@ static volatile uint32_t s_changed = 1;
 static volatile bool s_toneActive = false;          // Morse sidetone task owns amp/I2S (player idle must not amp-off)
 static String s_title, s_lastErr;
 static volatile uint32_t s_posMs = 0, s_lenMs = 0;
+static volatile uint32_t s_heartbeatMs = 0;         // player task loop stamp (watchdog in spkTick)
+static volatile uint32_t s_cmdAtMs = 0;             // when the current start command was queued
+static volatile bool s_opening = false;             // start queued, first audio not out yet
+static volatile bool s_stuckReported = false;
+static String titleOf(const String& p);   // defined below
+// Queue a (re)start and show the song name at once: the bar used to sit on
+// "Music / 0:00" until the player finished opening, so a wedged open looked
+// like nothing had been tapped. Caller holds s_mx (or accepts the race on
+// s_title, which only the player also writes under s_mx).
+static void queueStartLocked() {
+  s_cmdAtMs = millis(); s_opening = true; s_stuckReported = false;
+  s_posMs = 0; s_lenMs = 0; s_lastErr = "";
+  if (s_at >= 0 && s_at < (int)s_order.size() && s_order[s_at] < (int)s_list.size())
+    s_title = s_titleOverride.length() ? s_titleOverride : titleOf(s_list[s_order[s_at]]);
+  s_cmd = 1; s_changed++;
+}
+static void spkWatchdog() {   // loop task: never leave a silent 0:00
+  if (s_at < 0 || s_paused || s_stuckReported) return;
+  uint32_t now = millis();
+  bool openingStuck = s_opening && s_cmdAtMs && now - s_cmdAtMs > 6000;
+  bool taskStuck = s_heartbeatMs && now - s_heartbeatMs > 6000 && s_cmdAtMs && now - s_cmdAtMs > 6000;
+  if (!openingStuck && !taskStuck) return;
+  s_stuckReported = true;
+  Serial.printf("[speaker] STUCK opening=%d heartbeat %lu ms ago heap %u internal %u\n",
+                (int)s_opening, (unsigned long)(now - s_heartbeatMs),
+                (unsigned)ESP.getFreeHeap(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+  esp_rom_printf("[speaker] STUCK opening=%d heartbeat %lu ms ago\n",
+                 (int)s_opening, (unsigned long)(now - s_heartbeatMs));
+  { std::lock_guard<std::mutex> lk(s_mx);
+    s_lastErr = "player stuck opening it - tap Stop, then Play"; }
+  s_changed++;
+}
 static volatile uint32_t s_pendingSeekMs = 0;
 static volatile uint8_t s_viz[16] = {0};
 void spkVizLevels(uint8_t out[16]) { for (int i = 0; i < 16; i++) out[i] = s_viz[i]; }
@@ -706,6 +748,7 @@ static void playerTask(void*) {
   bool ampOn = false;
   int failures = 0;
   for (;;) {
+    s_heartbeatMs = millis();
     int cmd = s_cmd;
     if (cmd) {
       s_cmd = 0;
@@ -715,6 +758,10 @@ static void playerTask(void*) {
       { std::lock_guard<std::mutex> lk(s_mx); if (cmd == 1 && s_at >= 0 && s_at < (int)s_order.size()) path = s_list[s_order[s_at]]; }
       if (cmd == 1 && path.length()) {
         String e = ext(path), err;
+        Serial.printf("[speaker] opening %s (heap %u, internal %u)\n", path.c_str(),
+                      (unsigned)ESP.getFreeHeap(),
+                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+        esp_rom_printf("[speaker] opening %s\n", path.c_str());
         Src* s = nullptr;
         SpkReader* reader = nullptr;
         if (path.startsWith("kiwi://")) { auto* k = new KiwiSrc(); if (k->open(path, err)) s = k; else delete k; }
@@ -731,7 +778,8 @@ static void playerTask(void*) {
           else err = "speaker plays MP3/Opus/WAV/MIDI; ." + e + " plays in the web page";
         }
         { std::lock_guard<std::mutex> lk(s_mx); s_title = s_titleOverride.length() ? s_titleOverride : titleOf(path); s_lastErr = s ? "" : err; }
-        if (s) { failures = 0; src = s; codecRate(src->rate); s_lenMs = src->lenMs; s_posMs = 0;
+        if (s) { failures = 0; src = s; codecRate(src->rate); s_lenMs = src->lenMs; s_posMs = 0; s_opening = false;
+          Serial.printf("[speaker] playing %s rate %d len %lu ms\n", path.c_str(), src->rate, (unsigned long)s_lenMs);
           if (s_pendingSeekMs) { if (src->seekMs(s_pendingSeekMs)) s_posMs = s_pendingSeekMs; s_pendingSeekMs = 0; } }
         else {
           Serial.printf("[speaker] can't play %s: %s\n", path.c_str(), err.c_str());
@@ -739,14 +787,14 @@ static void playerTask(void*) {
             s_kiwiRetries++;
             Serial.printf("[kiwi] retry %d/5 in 1.5 s\n", s_kiwiRetries);
             for (int i = 0; i < 30 && !s_cmd; i++) vTaskDelay(pdMS_TO_TICKS(50));
-            if (!s_cmd) s_cmd = 1;
+            if (!s_cmd) { std::lock_guard<std::mutex> lk(s_mx); queueStartLocked(); }
           } else {
             std::lock_guard<std::mutex> lk(s_mx);
-            if (++failures < (int)s_order.size() && s_at + 1 < (int)s_order.size()) { s_at++; s_cmd = 1; }   // try the next one
-            else { s_at = -1; }
+            if (++failures < (int)s_order.size() && s_at + 1 < (int)s_order.size()) { s_at++; queueStartLocked(); }   // try the next one
+            else { s_at = -1; s_opening = false; }
           }
         }
-      } else { std::lock_guard<std::mutex> lk(s_mx); s_at = -1; }
+      } else { std::lock_guard<std::mutex> lk(s_mx); s_at = -1; s_opening = false; }
       s_changed++;
     }
     if (!src || s_paused) { for (int i = 0; i < 16; i++) s_viz[i] = s_viz[i] * 3 / 4;
@@ -774,11 +822,11 @@ static void playerTask(void*) {
         s_kiwiRetries++;
         Serial.printf("[kiwi] stream ended, retry %d/5 in 1.5 s\n", s_kiwiRetries);
         for (int i = 0; i < 30 && !s_cmd; i++) vTaskDelay(pdMS_TO_TICKS(50));
-        if (!s_cmd) { s_cmd = 1; continue; }
+        if (!s_cmd) { std::lock_guard<std::mutex> lk(s_mx); queueStartLocked(); continue; }
         continue;
       }
       std::lock_guard<std::mutex> lk(s_mx);
-      if (s_at + 1 < (int)s_order.size()) { s_at++; s_cmd = 1; } else { s_at = -1; s_changed++; }
+      if (s_at + 1 < (int)s_order.size()) { s_at++; queueStartLocked(); } else { s_at = -1; s_opening = false; s_changed++; }
       continue;
     }
     vizUpdate(buf, n);
@@ -837,7 +885,15 @@ bool spkBegin() {
   // scratch on this task's stack (celt X ~3.8 KB + quant_all_bands norm ~2.5 KB
   // + its 1.8 KB frame + nested quant_band/silk/MP3). The old 8 KB overflowed
   // in quant_all_bands (bands.c ALLOC) and crashed the song task.
-  shelfTaskPsram(playerTask, "speaker", 32768, 5, 1);   // 32 KB stack in PSRAM, not internal (no flash writes here: see spkTick)
+  if (shelfTaskPsram(playerTask, "speaker", 32768, 5, 1) != pdPASS) {   // 32 KB stack in PSRAM, not internal (no flash writes here: see spkTick)
+    // Unchecked, this failure left s_ok true with no player task: Play all set
+    // Song 1 of N and sat at 0:00 forever. Say so, and try an internal stack.
+    Serial.println("[speaker] player task create FAILED (PSRAM stack), retrying internal");
+    esp_rom_printf("[speaker] player task create FAILED, retrying internal\n");
+    if (xTaskCreatePinnedToCore(playerTask, "speaker", 32768, nullptr, 5, nullptr, 1) != pdPASS) {
+      s_err = "player task didn't start (out of memory)"; s_changed++; return false;
+    }
+  }
   s_ok = true; s_err = ""; s_changed++;
   Serial.println("[speaker] ES8311 ready, amplifier on GPIO 53");
   return true;
@@ -1049,50 +1105,49 @@ void spkPlayList(const std::vector<String>& paths, int index, bool shuffle) {
     s_list = paths; s_titleOverride = "";
     if (shuffle != s_shuffle) { s_shuffle = shuffle; s_pref.putBool("shuf", s_shuffle); }
     makeOrder(index < 0 || index >= (int)paths.size() ? (shuffle ? -1 : 0) : index);
+    s_paused = false; queueStartLocked();
   }
-  s_paused = false; s_cmd = 1; s_changed++;
 }
 void spkPlayListAt(const std::vector<String>& paths, int index, uint32_t startMs) {
   s_pendingSeekMs = startMs;
   spkPlayList(paths, index, false);
 }
 void spkToggle() {
-  if (s_at < 0) { std::lock_guard<std::mutex> lk(s_mx); if (s_list.empty()) return; if (s_order.size() != s_list.size()) makeOrder(-1); s_at = 0; s_paused = false; s_cmd = 1; s_changed++; return; }
+  if (s_at < 0) { std::lock_guard<std::mutex> lk(s_mx); if (s_list.empty()) return; if (s_order.size() != s_list.size()) makeOrder(-1); s_at = 0; s_paused = false; queueStartLocked(); return; }
   s_paused = !s_paused; s_changed++;
 }
 void spkNext() {
   std::lock_guard<std::mutex> lk(s_mx);
   if (s_order.empty()) return;
   s_at = s_at + 1 < (int)s_order.size() ? s_at + 1 : 0;
-  s_paused = false; s_cmd = 1; s_changed++;
+  s_paused = false; queueStartLocked();
 }
 void spkPrev() {
   std::lock_guard<std::mutex> lk(s_mx);
   if (s_order.empty()) return;
-  if (s_at >= 0 && s_posMs > 3000) { s_cmd = 1; s_paused = false; s_changed++; return; }   // part way in: back to its start
+  if (s_at >= 0 && s_posMs > 3000) { s_paused = false; queueStartLocked(); return; }   // part way in: back to its start
   s_at = s_at > 0 ? s_at - 1 : (int)s_order.size() - 1;
-  s_paused = false; s_cmd = 1; s_changed++;
+  s_paused = false; queueStartLocked();
 }
-void spkStop() { spkToneStop(); spkAbort(); s_paused = false; s_cmd = 2; s_changed++; }
+void spkStop() { spkToneStop(); spkAbort(); s_paused = false; s_opening = false; s_cmd = 2; s_changed++; }
 bool spkMuted() { return s_muted; }
 void spkSetMuted(bool m) { if (m) spkToneStop(); s_muted = m; s_pref.putBool("mute", m); codecVolume(); s_changed++;
   Serial.printf("[speaker] %s\n", m ? "muted (amp off)" : "on"); }
 void spkPlayUrls(const std::vector<String>& urls, const String& title) {
   if (!s_ok || urls.empty()) return;
   spkToneStop(); spkAbort();
-  { std::lock_guard<std::mutex> lk(s_mx); s_list = urls; s_titleOverride = title; makeOrder(0); }
-  s_paused = false; s_cmd = 1; s_changed++;
+  { std::lock_guard<std::mutex> lk(s_mx); s_list = urls; s_titleOverride = title; makeOrder(0); s_paused = false; queueStartLocked(); }
 }
 void spkPlayUrl(const String& url, const String& title) {
   if (!s_ok) return;
   s_kiwiRetries = 0; s_kiwiGoodSince = 0;
   spkAbort();
-  { std::lock_guard<std::mutex> lk(s_mx); s_list = {url}; s_titleOverride = title; makeOrder(0); }
-  s_paused = false; s_cmd = 1; s_changed++;
+  { std::lock_guard<std::mutex> lk(s_mx); s_list = {url}; s_titleOverride = title; makeOrder(0); s_paused = false; queueStartLocked(); }
 }
 void spkSetVol(int pct) { s_vol = pct < 0 ? 0 : pct > 100 ? 100 : pct; codecVolume(); s_pref.putInt("vol", s_vol); s_changed++; }
 int spkVol() { return s_vol; }
 bool spkActive() { return s_at >= 0; }
+bool spkOpening() { return s_opening; }
 bool spkPaused() { return s_paused; }
 bool spkShuffle() { return s_shuffle; }
 void spkSetShuffle(bool on) {

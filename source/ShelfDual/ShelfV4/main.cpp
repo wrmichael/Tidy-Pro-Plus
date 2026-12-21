@@ -697,7 +697,7 @@ bool handleBoardApi(AsyncWebServerRequest* r, const String& url, WebRequestMetho
       "\",\"ip\":\"" + currentIP() + "\",\"ssid\":\"" + jsonEsc(staOK ? WiFi.SSID() : String("")) + "\",\"rssi\":" + (staOK ? WiFi.RSSI() : 0) +
       ",\"ap\":" + (apActive ? "true" : "false") + ",\"apName\":\"" + jsonEsc(ownSSID) + "\",\"hotspot\":" + (hotspotMode ? "true" : "false") +
       ",\"setup\":" + (firstSetup ? "true" : "false") + ",\"homeSsid\":\"" + jsonEsc(wifiSSID) + "\",\"homeIp\":\"" + prefs.getString("homeip", "") + "\",\"wifiWhy\":\"" + (staOK ? "" : wifiWhyText(wifiWhyCode)) + "\",\"wifiWhyCode\":" + (staOK ? 0 : wifiWhyCode) + ",\"piHotspot\":" + (onPiHotspot() ? "true" : "false") + ",\"apOpen\":" + (ownPass.length() >= 8 ? "false" : "true") + ",\"apPass\":\"" + jsonEsc(ownPass) + "\"" +
-      ",\"clients\":" + (apActive ? WiFi.softAPgetStationNum() : 0) + ",\"timeSet\":" + (time(nullptr) > 1700000000 ? "true" : "false") + ",\"tz\":" + shelfTzMin() + ",\"scrSleep\":" + (scrAutoSleep ? "true" : "false") + ",\"pwrSave\":" + (pwrSave ? "true" : "false") + ",\"cpuMhz\":" + getCpuFrequencyMhz() + ",\"temp\":" + String(temperatureRead(), 1) +
+      ",\"clients\":" + (apActive ? WiFi.softAPgetStationNum() : 0) + ",\"timeSet\":" + (time(nullptr) > 1700000000 ? "true" : "false") + ",\"tz\":" + shelfTzMin() + ",\"scrSleep\":" + (scrAutoSleep ? "true" : "false") + ",\"pwrSave\":" + (pwrSave ? "true" : "false") + ",\"cpuMhz\":" + getCpuFrequencyMhz() + ",\"temp\":" + String(shelfCpuTempC(), 1) +
       ",\"uptime\":" + (millis() / 1000) +
       ",\"sdPins\":\"" + String(sdOnAlt ? "CS 4, MISO 6, CLK 47, MOSI 48" : SD_PINS) + "\",\"sdMode\":\"" + String(sdMode) + "\",\"tcpWnd\":" + String((unsigned)CONFIG_LWIP_TCP_WND_DEFAULT) + ",\"gps\":" + (gpsAvailable() ? "true" : "false") + ",\"sdRetries\":" + String(sdRetries) + ",\"sdFailures\":" + String(sdFailures) + ",\"heap\":" + ESP.getFreeHeap() + ",\"maxBlock\":" + ESP.getMaxAllocHeap() + ",\"minHeap\":" + ESP.getMinFreeHeap() + ",\"psram\":" + ESP.getPsramSize() +
       ",\"mem\":{\"coms\":" + (mem.coms ? "true" : "false") + ",\"find\":" + (mem.find ? "true" : "false") + ",\"screen\":" + (mem.screen ? "true" : "false") +
@@ -872,6 +872,12 @@ class ShelfHandler : public AsyncWebHandler {
   void handleRequest(AsyncWebServerRequest* r) override {
     // (web requests no longer keep the screen awake: an open page polls all night)
     lastWebAt = millis();                   // someone's using it: full speed (see powerTick)
+    uint32_t reqT0 = millis();
+    if (r->client()) { r->client()->setRxTimeout(30); r->client()->setAckTimeout(10000); }   // stalled sockets die, not wedge
+    struct SlowLog { uint32_t t0; const String* url; ~SlowLog() {
+      uint32_t ms = millis() - t0;
+      if (ms > 2000) Serial.printf("[shelf] slow web handler %s took %lu ms (heap %u)\n", url->c_str(), (unsigned long)ms, (unsigned)ESP.getFreeHeap());
+    } } slowLog{reqT0, &r->url()};
     const String& url = r->url();
     WebRequestMethod m = (WebRequestMethod)r->method();
     if (m == HTTP_OPTIONS) { r->send(204); return; }
@@ -1246,12 +1252,13 @@ void loop() {
       Serial.printf("[shelf] low internal heap: released reserve (%u free, largest %u, lowest %u)\n",
                     freeHeap, ESP.getMaxAllocHeap(), ESP.getMinFreeHeap());
     }
+    shelfWebTick();
     if (now - lastHeapLog > 30000) { lastHeapLog = now;
-      Serial.printf("[shelf] heap free %u, largest block %u, lowest %u, dma free %u largest %u, psram free %u, reserve %s\n",
+      Serial.printf("[shelf] heap free %u, largest block %u, lowest %u, dma free %u largest %u, psram free %u, reserve %s, web streams %d\n",
                     freeHeap, ESP.getMaxAllocHeap(), ESP.getMinFreeHeap(),
                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
-                    (unsigned)ESP.getFreePsram(), shelfHeapReserve ? "held" : "released"); }
+                    (unsigned)ESP.getFreePsram(), shelfHeapReserve ? "held" : "released", streamsActive); }
   }
 
 #if !defined(SHELF_P4)

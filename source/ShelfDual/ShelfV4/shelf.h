@@ -179,6 +179,7 @@ bool isCardFileUpload(const String& url);
 void btBegin();
 extern volatile int musicReaders;   // music_meta.cpp
 extern volatile int streamsActive;  // util.cpp: big files (videos, songs) being sent right now
+void shelfWebTick();                // util.cpp: reap idle web streams (loop task)
 void btTick();
 bool btActive();
 bool handleBtApi(AsyncWebServerRequest* r, const String& url, WebRequestMethod m);
@@ -286,6 +287,7 @@ String wxZipCode();                       // saved weather ZIP ("" = none)
 String wxPlaceName();
 bool wxSetZip(const String& zip);         // validate + geocode in a task, save as manual location
 int wxHistoryCopy(float* out, int max, uint32_t* startUtc);   // hourly °F, oldest first
+bool wxOutside(float& tempF, uint32_t& ageMin);   // current outside °F (Open-Meteo, cached); false = none yet
 void wxHistoryTick();
 void wxFromGps(double lat, double lon);
 // the top news headlines, for the screen
@@ -294,6 +296,7 @@ void wxFromGps(double lat, double lon);
 void newsTick();
 int newsCopy(char out[][NEWS_LEN], int max, char* src, size_t srcMax);
 int shelfTzMin();
+void shelfSetTz();   // America/Indiana/Indianapolis (EST5EDT) for localtime
 // daily slides: Today in History (Wikipedia onthisday) + xkcd comic of the day (CC BY-NC, PG-filtered)
 #define HIST_MAX 4
 #define HIST_LEN 220
@@ -318,6 +321,9 @@ bool gpsAvailable(); bool gpsFix(); bool gpsRunning(); bool gpsTalking();
 bool gpsScreen(double& lat, double& lon, float& altM, float& kmh, int& sats, int& view);
 bool handleGpsApi(AsyncWebServerRequest* r, const String& url, WebRequestMethod m);
 const char* wxStatusText();   // something opened from a shelf: show its name on the screen
+float shelfCpuTempC();        // CPU die temperature °C (approx, offset applied); NAN if unavailable
+float shelfTempOffsetC();     // user calibration offset, °C
+void shelfSetTempOffsetC(float off);
 void screenSleep();
 bool screenIsOn();
 

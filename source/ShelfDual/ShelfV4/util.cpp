@@ -441,13 +441,36 @@ struct StreamGuard;
 static std::vector<StreamGuard*> streams;
 struct StreamGuard {
   AsyncClient* client;
-  explicit StreamGuard(AsyncClient* c) : client(c) { streams.push_back(this); streamsActive = streams.size(); }
+  volatile uint32_t lastServeMs;
+  explicit StreamGuard(AsyncClient* c) : client(c), lastServeMs(millis()) { streams.push_back(this); streamsActive = streams.size(); }
   ~StreamGuard() {
     auto it = std::find(streams.begin(), streams.end(), this);
     if (it != streams.end()) streams.erase(it);
     streamsActive = streams.size();
   }
 };
+// Web health (2026-12-21: "web interface is not responding" after mass upload
+// + streaming + visualizers): a paused/abandoned browser stream held its
+// socket, open File and 256 KB read-ahead forever, and enough of those starve
+// internal RAM until the whole web side wedges. Reap streams idle >90 s
+// (a resumed browser just re-requests the range), and at the heap floor reap
+// anything idle >10 s. Called from loop().
+void shelfWebTick() {
+  static uint32_t lastCheck = 0;
+  uint32_t now = millis();
+  if (now - lastCheck < 5000) return;
+  lastCheck = now;
+  bool heapFloor = ESP.getFreeHeap() < 24 * 1024;
+  for (size_t i = 0; i < streams.size(); i++) {
+    StreamGuard* g = streams[i];
+    uint32_t idle = now - g->lastServeMs;
+    if (idle > (heapFloor ? 10000u : 90000u) && g->client) {
+      Serial.printf("[shelf] closing idle web stream (%lu s idle, heap %u)\n",
+                    (unsigned long)(idle / 1000), (unsigned)ESP.getFreeHeap());
+      g->client->close(true);
+    }
+  }
+}
 static bool lowMem() { return ESP.getPsramSize() == 0; }
 
 void sendFileRanged(AsyncWebServerRequest* r, const String& p, bool download, bool immutable) {
@@ -548,7 +571,7 @@ void sendFileRanged(AsyncWebServerRequest* r, const String& p, bool download, bo
           got = st->fh.read(buf, want); }
         if (got <= 0) Serial.printf("[shelf] play/stream short read at %u of %u\n", (unsigned)index, (unsigned)st->len);
       }
-      if (got > 0) st->served = index + (size_t)got;
+      if (got > 0) { st->served = index + (size_t)got; if (st->guard) st->guard->lastServeMs = millis(); }
       return got > 0 ? (size_t)got : 0;
     });
   res->addHeader("Accept-Ranges", "bytes");
@@ -738,4 +761,62 @@ bool writeBlockRetry(File& f, const char* path, const uint8_t* buf, size_t n, ui
   }
   sdFailures++;
   return false;
+}
+
+// ------------------------------------------------------------ CPU die temperature
+// Arduino's temperatureRead() installs the on-chip sensor for 10..50 C only;
+// a P4 die under display/Wi-Fi load runs past that, so readings there are
+// squeezed toward the top of the wrong range (Wayne: "its also not 99
+// degrees"). Install our own handle for -10..80 C (the predefined range with
+// the smallest error, <1 C per ESP-IDF docs), average a few samples, and let
+// Wayne trim it with a calibration offset. This is silicon die temperature,
+// NOT room/outside temperature; the screen labels it that way.
+#include <Preferences.h>
+#if defined(SHELF_P4)
+#include <driver/temperature_sensor.h>
+#endif
+static float s_tempOff = NAN;
+float shelfTempOffsetC() {
+  if (isnan(s_tempOff)) {
+    Preferences pr;
+    if (pr.begin("shelfui", true)) { s_tempOff = pr.getFloat("tempoff", 0.0f); pr.end(); }
+    else s_tempOff = 0.0f;
+  }
+  return s_tempOff;
+}
+void shelfSetTempOffsetC(float off) {
+  if (off < -15.0f) off = -15.0f;
+  if (off > 15.0f) off = 15.0f;
+  s_tempOff = off;
+  Preferences pr;
+  if (pr.begin("shelfui", false)) { pr.putFloat("tempoff", off); pr.end(); }
+}
+float shelfCpuTempC() {
+  static float smooth = NAN;
+  float c = NAN;
+#if defined(SHELF_P4)
+  static temperature_sensor_handle_t tsens = nullptr;
+  static bool tsensTried = false;
+  if (!tsensTried) {
+    tsensTried = true;
+    temperature_sensor_config_t cfg = TEMPERATURE_SENSOR_CONFIG_DEFAULT(-10, 80);
+    if (temperature_sensor_install(&cfg, &tsens) != ESP_OK ||
+        temperature_sensor_enable(tsens) != ESP_OK) {
+      Serial.println("[shelf] temp sensor install failed, falling back to temperatureRead()");
+      tsens = nullptr;
+    }
+  }
+  if (tsens) {
+    float sum = 0; int n = 0;
+    for (int i = 0; i < 4; i++) {
+      float v;
+      if (temperature_sensor_get_celsius(tsens, &v) == ESP_OK && v > -20 && v < 130) { sum += v; n++; }
+    }
+    if (n) c = sum / n;
+  }
+#endif
+  if (isnan(c)) c = temperatureRead();
+  if (isnan(c)) return NAN;
+  smooth = isnan(smooth) ? c : smooth * 0.7f + c * 0.3f;   // the raw sensor jitters a degree or two
+  return smooth + shelfTempOffsetC();
 }
