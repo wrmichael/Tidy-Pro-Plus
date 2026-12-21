@@ -1,6 +1,6 @@
 {
   "name": "TidyOS Pro for Waveshare ESP32-P4-WIFI6-Touch-LCD-7B",
-  "version": "3.6.57",
+  "version": "3.6.58",
   "new_install_prompt_erase": true,
   "builds": [
     {

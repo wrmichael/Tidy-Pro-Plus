@@ -13,6 +13,7 @@
 #include "p4_eqsl.h"
 #include "p4_digi.h"
 #include "p4_ham.h"
+#include "p4_games.h"
 #include "p4_cwtrain.h"
 #include <random>
 #include <algorithm>
@@ -676,8 +677,9 @@ static void drawDigi() {
 static bool saverOpen = false;
 static int saverPick() { Preferences pr; int v = -1; if (pr.begin("shelfui", true)) { v = pr.getInt("saver", -1); pr.end(); } return v; }
 static uint32_t saverOpenedAt = 0;
-static const char* SAVER_NAMES[] = {"Music Bars","3D Tunnel","Flowers","Vortex","Geometry","Plasma","Starfield","Lissajous","Radial Bars","Wave Ribbon","Kaleidoscope","Matrix Rain","AC9HP Cube","Lava Flow"};
-static const int NSAVER = 14;
+static const char* SAVER_NAMES[] = {"Music Bars","3D Tunnel","Flowers","Vortex","Geometry","Plasma","Starfield","Lissajous","Radial Bars","Wave Ribbon","Kaleidoscope","Matrix Rain","AC9HP Cube","Lava Flow","Voice Scope","Voice Spectrum","Voice Pulse","Voice Particles"};
+static const int NSAVER = 18;
+static const int SAVER_VOICE0 = 14;   // modes >= this react to the room mic, not playback
 // Downloadable visualizer presets: /Visualizers/*.viz on SD, key=value lines:
 //   name=Neon Tunnel / mode=tunnel|bars|flowers|vortex|geometry|plasma|stars|lissajous|radial|ribbon|kaleido|matrix|cube|lava
 //   palette=0..7  speed=0.2..3.0
@@ -706,7 +708,7 @@ static void vizScan() {
       else if (k == "palette") pr.pal = val.toInt() & 7;
       else if (k == "speed") { pr.speed = val.toFloat(); if (pr.speed < 0.2f) pr.speed = 0.2f; if (pr.speed > 3) pr.speed = 3; }
       else if (k == "mode") { val.toLowerCase();
-        const char* keys[NSAVER] = {"bars","tunnel","flowers","vortex","geometry","plasma","stars","lissajous","radial","ribbon","kaleido","matrix","cube","lava"};
+        const char* keys[NSAVER] = {"bars","tunnel","flowers","vortex","geometry","plasma","stars","lissajous","radial","ribbon","kaleido","matrix","cube","lava","vscope","vspectrum","vpulse","vparticles"};
         for (int i = 0; i < NSAVER; i++) if (val == keys[i]) pr.mode = i; }
     }
     f.close();
@@ -833,8 +835,11 @@ static void vizPhotoToggle();                     // below drawSaver (it redraws
 // reuse a <5 min photo scan and throttle preset downloads to 10 min, so a
 // track change doesn't hit SD/network every song.
 static void drawSaver();
+static float vizMicLvl = 0; static int vizMicPeak = 0;   // voice visualizers, defined with drawSaver below
 static void openSaver(bool manual = false) {
   saverOpen = true; saverOpenedAt = 0; vizIndex = -1;
+  spkMicBegin();   // voice visualizers (modes 14-17) react to the room
+  vizMicLvl = 0; vizMicPeak = 0;
   vizScan();
   static uint32_t lastDlTry = 0;
   if (manual || !lastDlTry || millis() - lastDlTry > 600000) { lastDlTry = millis(); vizMaybeDownload(); }
@@ -844,6 +849,41 @@ static void openSaver(bool manual = false) {
   drawSaver();
 }
 static int saverPalOff = 0;
+// Voice visualizers (modes 14-17): live room mic via ES7210. Samples are
+// polled in drawSaver (30 fps); level is smoothed, onsets (clap / voice
+// attack) trigger pulse/particle bursts. Mic is begun in openSaver and
+// drained on close/switch-away so no stale audio or clap state leaks into
+// the Voice screen's clap commands.
+static int16_t vizMicBuf[512];
+// vizMicPeak 0..100 (-1 = mic not answering), vizMicLvl smoothed 0..1 (declared above openSaver)
+static float vizMicBand[20] = {0};  // Goertzel band levels 0..1 (Voice Spectrum)
+static bool vizMicOnset = false;
+static void vizMicPoll() {
+  int peak = 0;
+  int n = spkMicSamples(vizMicBuf, 512, &peak);
+  if (n < 0) { vizMicPeak = -1; vizMicLvl *= 0.9f; vizMicOnset = false; return; }
+  vizMicPeak = peak;
+  float target = peak / 100.0f;
+  vizMicOnset = target > vizMicLvl + 0.28f && target > 0.35f;
+  vizMicLvl += (target - vizMicLvl) * (target > vizMicLvl ? 0.65f : 0.12f);
+  if (n >= 256) {   // 20 log bands 90 Hz..6 kHz, Goertzel on the newest 512
+    for (int b = 0; b < 20; b++) {
+      float freq = 90.0f * powf(6000.0f / 90.0f, b / 19.0f);
+      float w = 2.0f * (float)M_PI * freq / 44100.0f;
+      float cw = cosf(w), coeff = 2.0f * cw, s0 = 0, s1 = 0, s2 = 0;
+      int start = n > 512 ? n - 512 : 0, cnt = n - start;
+      for (int i = start; i < n; i++) {
+        float win = 0.5f - 0.5f * cosf(2.0f * (float)M_PI * (i - start) / cnt);
+        s0 = vizMicBuf[i] * win + coeff * s1 - s2;
+        s2 = s1; s1 = s0;
+      }
+      float power = s1 * s1 + s2 * s2 - coeff * s1 * s2;
+      float mag = sqrtf(power > 0 ? power : 0) / (cnt * 90.0f);
+      if (mag > 1) mag = 1;
+      vizMicBand[b] += (mag - vizMicBand[b]) * (mag > vizMicBand[b] ? 0.7f : 0.18f);
+    }
+  }
+}
 static uint16_t saverPal(int i, float lvl) { i += saverPalOff;
   static const uint16_t P[] = {0x07E8,0x2D7F,0xF81F,0xFD20,0x2FE8,0xFFE0,0xA2FF,0xF800};
   return P[((i % 8) + 8) % 8];
@@ -863,6 +903,12 @@ static void drawSaver() {
   int sel = vizIndex >= 0 ? vizIndex % total
         : pick >= 0 && pick < NSAVER ? pick : (int)((now - saverOpenedAt) / 18000) % total;
   int mode = sel < NSAVER ? sel : vizPresets[sel - NSAVER].mode;
+  if (mode >= SAVER_VOICE0) {          // voice modes: room mic drives levels
+    vizMicPoll();
+    lvl = 0.15f + 0.85f * vizMicLvl;
+    for (int i = 0; i < 16; i++)
+      lv[i] = (uint8_t)(vizMicBand[i * 20 / 16] * 255);
+  }
   int palOff = sel < NSAVER ? 0 : vizPresets[sel - NSAVER].pal;
   float spd = sel < NSAVER ? 1.0f : vizPresets[sel - NSAVER].speed;
   float t = now / 1000.0f * (0.7f + lvl) * spd;
@@ -1178,6 +1224,93 @@ static void drawSaver() {
         }
       }
       break; }
+    case 14: { // Voice Scope: live mic waveform, glowing trace + level meter.
+      for (int gy = 0; gy < 5; gy++)
+        p4lcd::lineAA(32, 78 + gy * 100, 992, 78 + gy * 100, p4lcd::blend565(EDGE, BLACK, 90), 1.5f);
+      float px = 32, py = CY;
+      for (int i = 0; i < 512; i++) {
+        float x = 32 + i * 960.0f / 511;
+        float y = CY - vizMicBuf[i] / 32768.0f * 230 * (1.0f + vizMicLvl);
+        if (y < 60) y = 60; if (y > 540) y = 540;
+        if (i) {
+          p4lcd::lineAA(px, py, x, y, p4lcd::blend565(saverPal(i / 64, lvl), BLACK, 110), 7);
+          p4lcd::lineAA(px, py, x, y, saverPal(i / 64, lvl), 3);
+        }
+        px = x; py = y;
+      }
+      p4lcd::fill(32, 548, 960, 10, PLATE, false);
+      p4lcd::fill(32, 548, (int)(960 * vizMicLvl), 10,
+                  vizMicLvl > 0.85f ? (uint16_t)0xF800 : saverPal(2, lvl), false);
+      break; }
+    case 15: { // Voice Spectrum: 20 Goertzel bands from the mic, mirrored.
+      for (int b = 0; b < 20; b++) {
+        float v = vizMicBand[b];
+        int h = 8 + (int)(v * 430);
+        int x = 42 + b * 47;
+        for (int s = 0; s < h; s += 14)
+          p4lcd::roundRect(x, 540 - s - 11, 38, 11, 4,
+                           saverPal(b / 3, 0.25f + 0.75f * s / 440.0f));
+        p4lcd::discAA(x + 19, 540 - h - 16, 5, saverPal(b / 3 + 3, lvl));
+      }
+      break; }
+    case 16: { // Voice Pulse: rings expand with voice level, burst on onset.
+      static float ringR[6] = {0}, ringV[6] = {0};
+      static int ringNext = 0;
+      if (vizMicOnset || (vizMicLvl > 0.18f && (int)(t * 4) != (int)((t - 0.033f) * 4))) {
+        ringR[ringNext] = 30 + vizMicLvl * 60;
+        ringV[ringNext] = 90 + vizMicLvl * 320;
+        ringNext = (ringNext + 1) % 6;
+      }
+      for (int i = 0; i < 6; i++) {
+        if (ringV[i] <= 0) continue;
+        ringR[i] += ringV[i] * 0.033f;
+        ringV[i] *= 0.985f;
+        int fade = 255 - (int)(ringR[i] * 0.42f);
+        if (fade < 24 || ringR[i] > 560) { ringV[i] = 0; continue; }
+        p4lcd::ringAA(CX, CY, ringR[i], p4lcd::blend565(saverPal(i, lvl), BLACK, fade), 5);
+        p4lcd::ringAA(CX, CY, ringR[i] * 0.72f, p4lcd::blend565(saverPal(i + 3, lvl), BLACK, fade * 3 / 4), 3);
+      }
+      float core = 34 + vizMicLvl * 130 + 6 * sinf(t * 3);
+      p4lcd::discAA(CX, CY, core, p4lcd::blend565(saverPal(1, lvl), BLACK, 150));
+      p4lcd::discAA(CX, CY, core * 0.62f, saverPal(3, lvl));
+      p4lcd::discAA(CX, CY, core * 0.3f, 0xFFFF);
+      for (int i = 0; i < 48; i++) {   // radial ticks breathe with the voice
+        float a = i / 48.0f * 6.283f + t * 0.25f;
+        float r0 = core + 26, r1 = r0 + 14 + vizMicBand[i * 20 / 48] * 90;
+        p4lcd::lineAA(CX + cosf(a) * r0, CY + sinf(a) * r0,
+                      CX + cosf(a) * r1, CY + sinf(a) * r1, saverPal(i / 8, lvl), 3.5f);
+      }
+      break; }
+    case 17: { // Voice Particles: embers rise faster/brighter as you speak.
+      struct VP { float x, y, vx, vy, life; uint8_t hue; };
+      static VP parts[160];
+      static bool seeded = false;
+      if (!seeded) { seeded = true; for (auto& p : parts) p.life = 0; }
+      int emit = vizMicOnset ? 26 : (int)(vizMicLvl * 9);
+      for (auto& p : parts) {
+        if (p.life <= 0) {
+          if (emit-- <= 0) continue;
+          p.x = 80 + (esp_random() % 864);
+          p.y = 545;
+          p.vx = ((int)(esp_random() % 41) - 20) * 1.6f;
+          p.vy = -(60 + vizMicLvl * 260 + (esp_random() % 70));
+          p.life = 1.6f + (esp_random() % 100) / 60.0f;
+          p.hue = esp_random() % 8;
+        }
+        p.life -= 0.033f;
+        p.x += (p.vx + 26 * sinf(t * 2.2f + p.y * 0.02f)) * 0.033f;
+        p.y += p.vy * 0.033f;
+        p.vy *= 0.995f;
+        if (p.y < 40) p.life = 0;
+        if (p.life > 0) {
+          float fade = p.life > 1 ? 1 : p.life;
+          p4lcd::discAA(p.x, p.y, 3 + vizMicLvl * 6 * fade,
+                        p4lcd::blend565(saverPal(p.hue, lvl), BLACK, (int)(60 + 195 * fade)));
+        }
+      }
+      p4lcd::fill(32, 548, 960, 10, PLATE, false);
+      p4lcd::fill(32, 548, (int)(960 * vizMicLvl), 10, saverPal(5, lvl), false);
+      break; }
     default: { // lissajous ribbons
       for (int rib = 0; rib < 3; rib++) {
         float px = 0, py = 0;
@@ -1195,7 +1328,10 @@ static void drawSaver() {
   bool pon = vizPhotoEnabled();
   String foot = String(sel < NSAVER ? SAVER_NAMES[mode] : vizPresets[sel - NSAVER].name.c_str()) +
                 "  (" + String(sel + 1) + "/" + String(total) + ")" +
-                (title.length() ? "  -  " + title : "  -  tap centre to exit") +
+                (mode >= SAVER_VOICE0
+                   ? (vizMicPeak < 0 ? String("  -  mic not answering")
+                                     : String("  -  talk or clap - tap centre to exit"))
+                   : (title.length() ? "  -  " + title : "  -  tap centre to exit")) +
                 (pon && vizPhotoScanned && vizPhotoFiles.empty() ? "  -  no photos in Pictures" : "");
   p4lcd::fill(0, 556, p4lcd::W, 44, BLACK, false); p4lcd::flush(0, 556, p4lcd::W, 44);
   p4lcd::text((p4lcd::W - p4lcd::textW(foot.c_str(), F_INFO)) / 2, 564, foot.c_str(), F_INFO, DIM, BLACK, 1, 760);
@@ -1688,8 +1824,13 @@ struct AppTile { const char* label; const char* sub; uint16_t color; int icon; i
 // act: 0-16 existing apps, 100-104 HamKind, 105 Morse trainer, 106 Logbook, 200+menu submenu
 static const AppTile MENU_TOP[] = {
   {"Media", "Music/books/photos", 0xF81F, 0, 201}, {"Ham Tools", "Radio apps", 0x07E8, 5, 202},
-  {"Daily", "Weather/news/comic", 0xFD20, 14, 203}, {"Settings", "Wi-Fi/theme", 0x8C71, 10, 10},
-  {"Voice", "Mic / clap", 0x07FF, 11, 11},
+  {"Daily", "Weather/news/comic", 0xFD20, 14, 203}, {"Games", "Snake/2048/mines", 0xFD20, 20, 204},
+  {"Settings", "Wi-Fi/theme", 0x8C71, 10, 10}, {"Voice", "Mic / clap", 0x07FF, 11, 11},
+};
+static const AppTile MENU_GAMES[] = {
+  {"Snake", "Eat and grow", 0x07E8, 20, 300}, {"Breakout", "Brick wall", 0xF800, 21, 301},
+  {"2048", "Slide and merge", 0xFFE0, 22, 302}, {"Minesweeper", "Dig / flag", 0xC618, 23, 303},
+  {"Memory Pairs", "Match 12 pairs", 0xF81F, 24, 304}, {"Callsign Copy", "Morse copy", 0x07FF, 25, 305},
 };
 static const AppTile MENU_MEDIA[] = {
   {"Music", "Songs", 0xF81F, 0, 0}, {"Books", "Audiobooks", 0xFD20, 1, 1},
@@ -1714,11 +1855,12 @@ static const AppTile* menuTiles(int menu, int* n) {
     case 1: *n = sizeof(MENU_MEDIA) / sizeof(AppTile); return MENU_MEDIA;
     case 2: *n = sizeof(MENU_HAM) / sizeof(AppTile); return MENU_HAM;
     case 3: *n = sizeof(MENU_DAILY) / sizeof(AppTile); return MENU_DAILY;
+    case 4: *n = sizeof(MENU_GAMES) / sizeof(AppTile); return MENU_GAMES;
     default: *n = sizeof(MENU_TOP) / sizeof(AppTile); return MENU_TOP;
   }
 }
 static const char* menuName(int menu) {
-  return menu == 1 ? "Media" : menu == 2 ? "Ham Tools" : menu == 3 ? "Daily" : "Apps";
+  return menu == 1 ? "Media" : menu == 2 ? "Ham Tools" : menu == 3 ? "Daily" : menu == 4 ? "Games" : "Apps";
 }
 static const int NAPPS = 12;   // most tiles in any menu (touch ID range)
 static Btn appTileBtn(int i) { return { 24 + (i % 5) * 196, 56 + (i / 5) * 104, 184, 98 }; }  // 5 cols, grid ends 466: banner strip 478, Close 534
@@ -1741,6 +1883,12 @@ static void drawAppIcon(int i, int cx, int cy, uint16_t c) {
     case 14: ringAA(cx, cy, 21, c, 5); lineAA(cx, cy, cx, cy - 14, c, 5); lineAA(cx, cy, cx + 10, cy + 5, c, 5); break; // history clock
     case 15: roundRect(cx - 26, cy - 20, 52, 34, 12, c); fill(cx - 8, cy + 12, 14, 12, c, false); discAA(cx - 13, cy - 3, 4, BLACK); discAA(cx, cy - 3, 4, BLACK); discAA(cx + 13, cy - 3, 4, BLACK); break; // joke speech bubble
     case 16: fill(cx - 28, cy - 20, 56, 40, c, false); lineAA(cx, cy - 20, cx, cy + 20, BLACK, 4); lineAA(cx - 28, cy, cx + 28, cy, BLACK, 4); discAA(cx - 14, cy - 10, 5, BLACK); break; // comic panels
+    case 20: fill(cx - 26, cy + 8, 34, 11, c, false); fill(cx + 8, cy - 12, 11, 20, c, false); discAA(cx + 24, cy - 14, 7, 0xF800); break; // snake
+    case 21: fill(cx - 26, cy - 24, 24, 11, c, false); fill(cx + 2, cy - 24, 24, 11, c, false); fill(cx - 13, cy - 9, 24, 11, c, false); discAA(cx + 6, cy + 12, 7, c); fill(cx - 22, cy + 22, 44, 8, c, false); break; // breakout
+    case 22: roundRect(cx - 26, cy - 26, 24, 24, 5, c); roundRect(cx + 2, cy - 26, 24, 24, 5, c); roundRect(cx - 26, cy + 2, 24, 24, 5, c); roundRect(cx + 2, cy + 2, 24, 24, 5, 0xFFE0); break; // 2048
+    case 23: discAA(cx, cy, 15, c); for (int i = 0; i < 8; i++) { float a = i * 0.785f; lineAA(cx + cosf(a) * 15, cy + sinf(a) * 15, cx + cosf(a) * 26, cy + sinf(a) * 26, c, 5); } break; // mine
+    case 24: roundRect(cx - 28, cy - 24, 24, 34, 5, c); roundRect(cx + 4, cy - 24, 24, 34, 5, c); text(cx - 22, cy - 14, "A", u8g2_font_helvB18_tf, BLACK, c); text(cx + 10, cy - 14, "A", u8g2_font_helvB18_tf, BLACK, c); break; // pairs
+    case 25: fill(cx - 26, cy - 5, 10, 10, c, false); fill(cx - 10, cy - 5, 22, 10, c, false); fill(cx + 18, cy - 5, 10, 10, c, false); fill(cx - 18, cy + 10, 22, 10, c, false); break; // morse
     default: roundRect(cx - 8, cy - 24, 20, 38, 10, c); ringAA(cx, cy - 2, 17, c, 4); lineAA(cx, cy + 15, cx, cy + 26, c, 5); lineAA(cx - 12, cy + 26, cx + 12, cy + 26, c, 5); break; // mic
   }
 }
@@ -2540,7 +2688,7 @@ static bool fingerOnPage = false, swallow = false;
 //   New singletons: use 28-99. (ID_RADIO/ID_BOOKS keep their values even
 //   though Radio/Books left the front page: Books is still a Settings
 //   control, and renumbering the 100s would churn every ID after them.)
-enum { ID_SETCAT = 20, ID_SETBACK = 26, ID_PHOTOSLIDE = 27, ID_EQQTH = 28, ID_UPDCHECK = 29, ID_UPDINSTALL = 30, ID_EQREDL = 31, ID_WXZIP = 32, ID_HAMREF = 33, ID_LOGBAND = 34, ID_LOGMODE = 35, ID_LOGADD = 36, ID_MORSEMODE = 40, ID_MORSEPLAY = 41, ID_MORSENEXT = 42, ID_MORSEREVEAL = 43, ID_MORSEWPM = 44, ID_DXHOST = 45, ID_DXPORT = 46, ID_DXCALL = 47, ID_APRSMODE = 48, ID_RADIOSEARCH = 49, ID_RADIOCAT = 50, ID_RADIOUPDATE = 51, ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_RADIO, ID_MUTE, ID_SAVER, ID_SET, ID_SSID, ID_PASS, ID_SAVE, ID_FORGET, ID_THEME, ID_FRAME, ID_HOT, ID_EQCALL, ID_EQPASS, ID_EQFRAME, ID_EQDL, ID_KIWI, ID_KSTATION, ID_KMODE, ID_KBW, ID_KPLAY, ID_BOOKS, ID_RPREV, ID_RNEXT, ID_RREAD, ID_APPS, ID_WXNOAA, ID_WXRADAR, ID_WXSTOP, ID_WXALERT, ID_NEWSCATS, ID_KCALL, ID_SAVERPICK, ID_RESET, ID_DIGI, ID_DIGIBAND, ID_DIGICLEAR, ID_KBAND, ID_MASTER, ID_MASTERYES, ID_MASTERNO, ID_REBOOT = 149, ID_DIGIMODE = 160, ID_KF = 150, ID_ROW = 200, ID_BROW = 300, ID_APP = 400, ID_MROW = 500, ID_SONGCHIP = 600, ID_AZ = 610 };
+enum { ID_SETCAT = 20, ID_SETBACK = 26, ID_PHOTOSLIDE = 27, ID_EQQTH = 28, ID_UPDCHECK = 29, ID_UPDINSTALL = 30, ID_EQREDL = 31, ID_WXZIP = 32, ID_HAMREF = 33, ID_LOGBAND = 34, ID_LOGMODE = 35, ID_LOGADD = 36, ID_MORSEMODE = 40, ID_MORSEPLAY = 41, ID_MORSENEXT = 42, ID_MORSEREVEAL = 43, ID_MORSEWPM = 44, ID_DXHOST = 45, ID_DXPORT = 46, ID_DXCALL = 47, ID_APRSMODE = 48, ID_RADIOSEARCH = 49, ID_RADIOCAT = 50, ID_RADIOUPDATE = 51, ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_RADIO, ID_MUTE, ID_SAVER, ID_SET, ID_SSID, ID_PASS, ID_SAVE, ID_FORGET, ID_THEME, ID_FRAME, ID_HOT, ID_EQCALL, ID_EQPASS, ID_EQFRAME, ID_EQDL, ID_KIWI, ID_KSTATION, ID_KMODE, ID_KBW, ID_KPLAY, ID_BOOKS, ID_RPREV, ID_RNEXT, ID_RREAD, ID_APPS, ID_WXNOAA, ID_WXRADAR, ID_WXSTOP, ID_WXALERT, ID_NEWSCATS, ID_KCALL, ID_SAVERPICK, ID_RESET, ID_DIGI, ID_DIGIBAND, ID_DIGICLEAR, ID_KBAND, ID_MASTER, ID_MASTERYES, ID_MASTERNO, ID_REBOOT = 149, ID_DIGIMODE = 160, ID_KF = 150, ID_ROW = 200, ID_BROW = 300, ID_APP = 400, ID_MROW = 500, ID_SONGCHIP = 600, ID_AZ = 610, ID_GAME = 700 };
 // ID audit guards: every range must stay disjoint from its neighbours, so a
 // future ID inserted in the 100s (shifting the rest) fails the build instead
 // of silently aliasing another control (Download eQSL vs Master Reset).
@@ -2548,8 +2696,9 @@ static_assert(M_SHUF < ID_SETCAT && ID_SETCAT + 6 <= ID_SETBACK && ID_PHOTOSLIDE
 static_assert(ID_NEXT <= ID_EQDL && ID_EQDL < ID_MASTER && ID_MASTER < ID_REBOOT && ID_REBOOT < ID_KF, "touch ID ranges overlap");
 static_assert(ID_KF + 6 <= ID_DIGIMODE && ID_DIGIMODE + DIGI_NMODES <= ID_ROW, "touch ID ranges overlap");
 static_assert(ID_ROW + ROWS <= ID_BROW && ID_BROW + 23 <= ID_APP && ID_APP + NAPPS <= ID_MROW, "touch ID ranges overlap");
-static_assert(ID_MROW + 21 <= ID_SONGCHIP && ID_SONGCHIP + 4 <= ID_AZ && ID_AZ + 9 < 700, "touch ID ranges overlap");
+static_assert(ID_MROW + 21 <= ID_SONGCHIP && ID_SONGCHIP + 4 <= ID_AZ && ID_AZ + 9 < ID_GAME && ID_GAME + 256 < 1000, "touch ID ranges overlap");
 static int hit(int x, int y) {
+  if (gameIsOpen() && !masterStep) { int gc = gameHit(x, y); return gc < 0 ? -1 : ID_GAME + gc; }
   if (masterStep) {
     if (p4lcd::inBtn(mbCancel, x, y)) return ID_MASTERNO;
     if (p4lcd::inBtn(mbYes, x, y)) return ID_MASTERYES;
@@ -2772,7 +2921,7 @@ static void drawId(int id, bool pressed) {
   // keep appsOpen set underneath them).
   bool childOpen = setOpen || kbOpen || booksOpen || readerOpen || kiwiOpen || radioOpen || listOpen ||
                    mediaOpen || digiOpen || newsCatsOpen || newsOpen || wxOpen || voiceOpen || dailyOpen || saverOpen || masterStep ||
-                   hamOpen >= 0 || logOpen || morseOpen;
+                   hamOpen >= 0 || logOpen || morseOpen || gameIsOpen();
   if (id >= ID_APP && id < ID_APP + NAPPS && appsOpen && !childOpen) { drawAppTile(id - ID_APP, pressed); return; }
   if (listOpen && id >= ID_ROW && id < ID_ROW + ROWS) { drawRow(id - ID_ROW, pressed); return; }
   if (childOpen || appsOpen) return;   // overlays redraw whole after act; no main-screen paint-over
@@ -2812,10 +2961,16 @@ static const char* idName(int id) {
     case ID_SETBACK: return "Settings back"; case ID_UPDCHECK: return "Check for update"; case ID_UPDINSTALL: return "Install update"; case ID_WXALERT: return "Wx alert alarm"; case ID_NEWSCATS: return "News categories"; case ID_WXZIP: return "Weather ZIP code"; case ID_DXHOST: return "DX cluster host"; case ID_DXPORT: return "DX cluster port"; case ID_DXCALL: return "DX cluster callsign"; case ID_APRSMODE: return "Map/List"; case ID_RADIOSEARCH: return "Radio search"; case ID_RADIOCAT: return "Radio category"; case ID_RADIOUPDATE: return "Update Channels";
     case ID_UP: return "List Up"; case ID_DOWN: return "List Down";
     case ID_ALL: return "Play all"; case ID_SHUFALL: return "Shuffle all"; case ID_CLOSE: return "Close";
-    default: return id >= ID_SONGCHIP && id < ID_SONGCHIP + 4 ? "Songs view" : id >= ID_AZ && id < ID_AZ + 9 ? "A-Z jump" : id >= ID_MROW && id <= ID_MROW + 20 ? "Media row" : id >= ID_APP && id < ID_APP + NAPPS ? "App tile" : id >= ID_BROW && id <= ID_BROW + 22 ? "Book row" : id >= ID_ROW && id < ID_ROW + ROWS ? "Row" : id >= ID_KF && id < ID_KF + 6 ? "Kiwi freq" : "none";
+    default: return id >= ID_GAME && id < ID_GAME + 256 ? "Game" : id >= ID_SONGCHIP && id < ID_SONGCHIP + 4 ? "Songs view" : id >= ID_AZ && id < ID_AZ + 9 ? "A-Z jump" : id >= ID_MROW && id <= ID_MROW + 20 ? "Media row" : id >= ID_APP && id < ID_APP + NAPPS ? "App tile" : id >= ID_BROW && id <= ID_BROW + 22 ? "Book row" : id >= ID_ROW && id < ID_ROW + ROWS ? "Row" : id >= ID_KF && id < ID_KF + 6 ? "Kiwi freq" : "none";
   }
 }
 static void act(int id) {
+  if (id >= ID_GAME && id < ID_GAME + 256) {
+    int gc = id - ID_GAME;
+    if (gc == 1) { gameClose(); drawLauncher(); }   // Close: back to Games submenu
+    else gameAct(gc);
+    return;
+  }
   if (id >= ID_SETCAT && id < ID_SETCAT + 6) {
     setPage = id - ID_SETCAT + 1; rebootArmAt = resetArmAt = updArmAt = 0; drawSettings(); return;
   }
@@ -2996,7 +3151,8 @@ static void act(int id) {
     case ID_KPLAY: if (digiOpen) { digiTune(true); drawDigi(); } else { kiwiPlay(); drawKiwi(); } return;
     case ID_ALL: if (songView == 1 || songView == 2) { songView = 0; songFilter = ""; songSearch = ""; applySongView(); } playSongs(0, false); return;
     case ID_SHUFALL: if (songView == 1 || songView == 2) { songView = 0; songFilter = ""; songSearch = ""; applySongView(); } playSongs(-1, true); return;
-    case ID_CLOSE: if (digiOpen) { digiOpen=false; digiSetActive(false); drawKiwi(); return; }
+    case ID_CLOSE: if (gameIsOpen()) { gameClose(); drawLauncher(); return; }
+                   if (digiOpen) { digiOpen=false; digiSetActive(false); drawKiwi(); return; }
                    if (readerOpen) { readerOpen=false; readerMsg=""; spkStop(); readerSave(); drawBooks(); return; }
                    if (newsCatsOpen) { newsCatsOpen=false; drawSettings(); return; }
                    if (hamOpen >= 0) { hamOpen = -1; if (appsOpen) drawLauncher(); else drawMain(); return; }
@@ -3031,7 +3187,8 @@ static void act(int id) {
         int i = id - ID_APP;
         if (i >= n) return;
         int a = tiles[i].act;
-        if (a >= 200) { appMenu = a - 200; drawLauncher(); return; }        // submenu
+        if (a >= 300 && a < 300 + GAME_KINDS) { gameOpen(a - 300); return; }   // game tile
+        if (a >= 200 && a <= 204) { appMenu = a - 200; drawLauncher(); return; }        // submenu
         if (a >= 100 && a <= 104) { hamOpen = a - 100; hamStart(hamOpen); drawHam(); return; }
         if (a == 105) { morseLoad(); morseOpen = true; morseNext(); drawMorse(); return; }
         if (a == 106) { logOpen = true; logMsg = ""; drawLog(); return; }
@@ -3144,6 +3301,7 @@ static void drawTopScreen() {
   if (wxOpen) { drawWeather(); return; }
   if (voiceOpen) { drawVoice(); return; }
   if (dailyOpen) { drawDaily(); return; }
+  if (gameIsOpen()) { gameDraw(); return; }
   if (hamOpen >= 0) { drawHam(); return; }
   if (logOpen) { drawLog(); return; }
   if (morseOpen) { drawMorse(); return; }
@@ -3338,7 +3496,7 @@ static bool autoVizEligible() {
   if (masterStep || kbOpen || digiOpen) return false;          // never digi
   if (readerOpen || booksOpen || kiwiOpen || radioOpen || listOpen || wxOpen) return true;
   if (setOpen || newsCatsOpen || newsOpen || voiceOpen || mediaOpen || appsOpen) return false;
-  if (hamOpen >= 0 || logOpen || morseOpen || dailyOpen) return false;   // reading/training/entry screens, not audio apps
+  if (hamOpen >= 0 || logOpen || morseOpen || dailyOpen || gameIsOpen()) return false;   // reading/training/entry screens, not audio apps
   return true;                                                  // main screen
 }
 static void autoVizTick() {
@@ -3361,6 +3519,7 @@ static void autoVizTick() {
 // launcher), and don't auto-reopen for this track/station.
 static void closeSaverToApp() {
   saverOpen = false;
+  spkMicDrain();   // voice visualizers: no stale mic audio into clap commands
   autoVizSuppressCurrent();
   vizPhotoFree();
   screenWake(); p4lcd::backlight(100);
@@ -3373,6 +3532,7 @@ bool p4UiTick() {
   static uint32_t lastPoll = 0, lastInfo = 0, lastSaver = 0;
   if (saverOpen && millis() - lastSaver >= 33) { lastSaver = millis(); drawSaver(); }
   voiceTick();
+  gameTick();
   if (digiOpen) { static uint32_t digiRedraw=0; if (millis()-digiRedraw>200) { digiRedraw=millis(); drawDigi(); } }
   if (booksOpen && !readerOpen && !kbOpen) {
     static uint32_t bookRedrawAt = 0; static int lastCount = -99; static String lastStatus;
@@ -3519,7 +3679,7 @@ bool p4UiTick() {
       }
       else if (saverOpen) { swallow = true; closeSaverToApp(); }   // tap centre: back to the app
       else if (!screenIsOn()) { screenWake(); p4lcd::backlight(100); swallow = true; if (listOpen) drawList(); else if (digiOpen) drawDigi(); else if (kiwiOpen) drawKiwi(); else if (radioOpen) drawRadio(); }
-      else if (!masterStep && !listOpen && !radioOpen && !setOpen && !kbOpen && !booksOpen && !readerOpen && !kiwiOpen && !digiOpen && !saverOpen && !frameOpen && !appsOpen && !mediaOpen && !voiceOpen && !wxOpen && !newsOpen && !newsCatsOpen && !dailyOpen && hamOpen < 0 && !logOpen && !morseOpen && x >= p4lcd::X0 - 6 && x < p4lcd::X0 + 128 * p4lcd::SCALE + 6 && y >= p4lcd::Y0 - 6 && y < p4lcd::Y0 + 64 * p4lcd::SCALE + 6) { fingerOnPage = true; screenWake(); }
+      else if (!masterStep && !listOpen && !radioOpen && !setOpen && !kbOpen && !booksOpen && !readerOpen && !kiwiOpen && !digiOpen && !saverOpen && !frameOpen && !appsOpen && !mediaOpen && !voiceOpen && !wxOpen && !newsOpen && !newsCatsOpen && !dailyOpen && hamOpen < 0 && !logOpen && !morseOpen && !gameIsOpen() && x >= p4lcd::X0 - 6 && x < p4lcd::X0 + 128 * p4lcd::SCALE + 6 && y >= p4lcd::Y0 - 6 && y < p4lcd::Y0 + 64 * p4lcd::SCALE + 6) { fingerOnPage = true; screenWake(); }
       else { screenWake(); pressedId = hit(x, y);
              esp_rom_printf("[shelf touch %lu ms] pressed id %d (%s)\n", (unsigned long)millis(), pressedId, idName(pressedId));
              drawId(pressedId, true); }
@@ -3551,7 +3711,7 @@ bool p4UiTick() {
             // tap). Act handlers draw their own screen; only repaint when the
             // act presented nothing (e.g. Vol, Next page, Hold).
             if (p4lcd::presentGen == genBefore && !frameOpen && !mediaView) {
-              if (kbOpen) drawKeyboard(); else if (hamOpen >= 0) drawHam(); else if (logOpen) drawLog(); else if (morseOpen) drawMorse(); else if (readerOpen) drawReader(); else if (booksOpen) drawBooks(); else if (newsCatsOpen) drawNewsCats(); else if (newsOpen) drawNews(); else if (dailyOpen) drawDaily(); else if (wxOpen) drawWeather(); else if (voiceOpen) drawVoice(); else if (mediaOpen) drawMedia(); else if (digiOpen) drawDigi(); else if (kiwiOpen) drawKiwi(); else if (radioOpen) drawRadio(); else if (listOpen) drawList(); else if (saverOpen) drawSaver(); else if (setOpen) drawSettings(); else if (appsOpen) drawLauncher();
+              if (gameIsOpen()) gameDraw(); else if (kbOpen) drawKeyboard(); else if (hamOpen >= 0) drawHam(); else if (logOpen) drawLog(); else if (morseOpen) drawMorse(); else if (readerOpen) drawReader(); else if (booksOpen) drawBooks(); else if (newsCatsOpen) drawNewsCats(); else if (newsOpen) drawNews(); else if (dailyOpen) drawDaily(); else if (wxOpen) drawWeather(); else if (voiceOpen) drawVoice(); else if (mediaOpen) drawMedia(); else if (digiOpen) drawDigi(); else if (kiwiOpen) drawKiwi(); else if (radioOpen) drawRadio(); else if (listOpen) drawList(); else if (saverOpen) drawSaver(); else if (setOpen) drawSettings(); else if (appsOpen) drawLauncher();
               else { drawSide(bHold); drawTitle(); drawInfo(); drawM(M_PLAY); drawM(M_SHUF); }
             }
           }
@@ -3566,7 +3726,7 @@ bool p4UiTick() {
   }
   autoVizTick();   // after touch poll, so a finger down now counts as activity
   if ((listOpen || radioOpen) && now - lastInfo >= 1000) { lastInfo = now; screenWake(); }
-  if (!listOpen && !radioOpen && !setOpen && !kbOpen && !booksOpen && !readerOpen && !kiwiOpen && !digiOpen && !saverOpen && !frameOpen && !appsOpen && !mediaOpen && !voiceOpen && !wxOpen && !newsOpen && !newsCatsOpen && !dailyOpen && hamOpen < 0 && !logOpen && !morseOpen && now - lastInfo >= 200) {                      // keep the player and buttons up to date
+  if (!listOpen && !radioOpen && !setOpen && !kbOpen && !booksOpen && !readerOpen && !kiwiOpen && !digiOpen && !saverOpen && !frameOpen && !appsOpen && !mediaOpen && !voiceOpen && !wxOpen && !newsOpen && !newsCatsOpen && !dailyOpen && hamOpen < 0 && !logOpen && !morseOpen && !gameIsOpen() && now - lastInfo >= 200) {                      // keep the player and buttons up to date
     lastInfo = now;
     uint32_t pos, len; spkTime(pos, len);
     if (spkChanged() != shownChanged) {
@@ -3582,5 +3742,5 @@ bool p4UiTick() {
   }
   return fingerOnPage && !swallow;
 }
-bool p4UiListOpen() { return hamOpen >= 0 || logOpen || morseOpen || masterStep || listOpen || radioOpen || setOpen || kbOpen || booksOpen || readerOpen || kiwiOpen || digiOpen || saverOpen || frameOpen || appsOpen || mediaOpen || voiceOpen || wxOpen || newsOpen || newsCatsOpen || dailyOpen; }
+bool p4UiListOpen() { return gameIsOpen() || hamOpen >= 0 || logOpen || morseOpen || masterStep || listOpen || radioOpen || setOpen || kbOpen || booksOpen || readerOpen || kiwiOpen || digiOpen || saverOpen || frameOpen || appsOpen || mediaOpen || voiceOpen || wxOpen || newsOpen || newsCatsOpen || dailyOpen; }
 #endif

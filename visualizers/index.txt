@@ -6,3 +6,5 @@ gold-bars.viz
 matrix-classic.viz
 ac9hp-cube.viz
 lava-flow.viz
+voice-scope.viz
+voice-pulse.viz

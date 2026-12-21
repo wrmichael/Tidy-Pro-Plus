@@ -49,6 +49,8 @@ void spkPlayUrl(const String& url, const String& title);
 void spkPlayUrls(const std::vector<String>& urls, const String& title);  // e.g. TTS chunks, in order
 bool spkMicBegin();                                 // ES7210 dual-mic ADC (I2C 0x40, DIN GPIO11)
 int spkMicLevel();
+int spkMicSamples(int16_t* out, int maxFrames, int* peakPct);  // latest mono frames, drains RX; -1 mic down
+void spkMicDrain();                                 // discard buffered RX (leaving a voice screen)
 void spkAlarm();
 void spkToneSegments(const std::vector<int>& segs, int freqHz = 600);  // Morse sidetone: +ms tone, -ms silence (own task)
 void spkKeyTone(bool on, int freqHz = 600);                            // straight-key sidetone while held

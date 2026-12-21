@@ -881,6 +881,41 @@ int spkMicLevel() {
   }
   return constrain(peak * 100 / 16000, 0, 100);
 }
+// Latest mono mic frames for the voice visualizers: drains everything the
+// I2S RX has buffered, keeps the newest maxFrames (L+R mixed), reports the
+// peak level 0..100 like spkMicLevel. Returns frames copied, -1 if the mic
+// is not answering. Caller owns out[] (static/PSRAM, never a big stack buf).
+int spkMicSamples(int16_t* out, int maxFrames, int* peakPct) {
+  if (!s_micOk && !spkMicBegin()) return -1;
+  static int16_t buf[512];
+  int peak = 0, kept = 0, head = 0, guard = 0;   // out[] used as a ring, linearized below
+  while (s_i2s.available() >= (int)sizeof buf && guard++ < 16) {
+    size_t n = s_i2s.readBytes((char*)buf, sizeof buf);
+    int frames = (int)n / 4;
+    for (int i = 0; i < frames; i++) {
+      int v = ((int)buf[i * 2] + (int)buf[i * 2 + 1]) / 2;
+      if (abs(v) > peak) peak = abs(v);
+      out[head] = (int16_t)v;
+      head = (head + 1) % maxFrames;
+      if (kept < maxFrames) kept++;
+    }
+  }
+  if (kept == maxFrames && head) {   // rotate ring so out[0] is oldest
+    static int16_t tmp[1024];
+    int m = maxFrames < 1024 ? maxFrames : 1024;
+    memcpy(tmp, out, m * sizeof(int16_t));
+    for (int i = 0; i < m; i++) out[i] = tmp[(head + i) % m];
+  }
+  if (peakPct) *peakPct = constrain(peak * 100 / 16000, 0, 100);
+  return kept;
+}
+void spkMicDrain() {
+  if (!s_micOk) return;
+  static int16_t buf[512];
+  int guard = 0;
+  while (s_i2s.available() >= (int)sizeof buf && guard++ < 16)
+    s_i2s.readBytes((char*)buf, sizeof buf);
+}
 
 
 void spkAlarm() {   // three two-tone bursts, like a weather radio alert (respect mute)
