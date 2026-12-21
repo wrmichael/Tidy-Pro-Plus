@@ -125,11 +125,13 @@ static void screen(const char * a, const char * b = "", const char * c = "", con
   oled.sendBuffer();
 }
 
-static void startApp(const esp_partition_t * p, const char * name)
+static void startApp(const esp_partition_t * p, const char * name, bool shelfSafe = false)
 {
-  Serial.printf("[TidyBoot] starting %s\n", name);
+  Serial.printf("[TidyBoot] starting %s%s\n", name, shelfSafe ? " (safe mode, no settings)" : "");
   Preferences pr;
-  if (pr.begin("tidyboot", false)) { pr.putString("last", p == s_shelf ? "shelf" : p == s_tidy ? "tidyos" : (std::string("x:") + name).c_str()); pr.end(); }
+  // safeshelf is one-shot: The Shelf reads+clears it at boot. Normal starts
+  // clear it too, so a stale flag can never leak into an ordinary boot.
+  if (pr.begin("tidyboot", false)) { pr.putString("last", p == s_shelf ? "shelf" : p == s_tidy ? "tidyos" : (std::string("x:") + name).c_str()); pr.putInt("safeshelf", shelfSafe ? 1 : 0); pr.end(); }
   screen("Starting", name);
   // otadata cleared first: if what starts never marks itself as good, the next restart finds no other choice
   // there and comes back to this menu (the "extra" slot's programs run once that way)
@@ -291,7 +293,7 @@ static void drawMenu(int sel, int secsLeft)
 // The ESP32-P4's touch menu: TidyOS Pro, The Shelf, and the .bin files in the card's Boot folder.
 static const esp_partition_t * s_extra = nullptr;
 
-struct Entry { std::string label, sub, file; int kind; size_t fileSize; time_t when; };   // kind 0 TidyOS, 1 Shelf, 2 file, 3 Tidbit 2
+struct Entry { std::string label, sub, file; int kind; size_t fileSize; time_t when; };   // kind 0 TidyOS, 1 Shelf, 2 file, 3 Tidbit 2, 4 Shelf Safe Mode
 static std::vector<Entry> s_list;
 
 // how long the app image inside a .bin file really is (a merged file has a lot more after it), and where it starts
@@ -403,6 +405,7 @@ static void runEntry(const Entry & e)
 {
   if (e.kind == 0) startApp(s_tidy, "TidyOS Pro");
   else if (e.kind == 1) startApp(s_shelf, "The Shelf");
+  else if (e.kind == 4) startApp(s_shelf, "The Shelf Safe Mode", true);
   else if (e.kind == 3) startApp(s_extra, "Tidbit 2");
   else runFile(e);
 }
@@ -461,6 +464,7 @@ static void p4Menu(const String & last)
 {
   if (hasApp(s_tidy)) s_list.push_back({ "TidyOS Pro", "The desktop: apps, games, Builder, files and the web", "", 0, 0, 0 });
   if (hasApp(s_shelf)) s_list.push_back({ "The Shelf", "Files, music and messages for your home network", "", 1, 0, 0 });
+  if (hasApp(s_shelf)) s_list.push_back({ "Safe Mode (no settings)", "The Shelf bare: own Wi-Fi only, settings ignored, nothing erased", "", 4, 0, 0 });
   if (hasTidbit2()) s_list.push_back({ "Tidbit 2", "Tidbit's pages, games and music on the big screen", "", 3, 0, 0 });
   findBins();
   if (s_list.empty()) { screen("Nothing to start", "", "Install from the TidyOS Pro web page,", "or put ESP32-P4 .bin files in a Boot folder on the card"); for (;;) delay(1000); }
@@ -599,6 +603,7 @@ void setup()
   String last = "tidyos", once = "";
   if (pr.begin("tidyboot", false)) { last = pr.getString("last", "tidyos"); once = pr.getString("once", ""); if (once.length()) pr.remove("once"); pr.end(); }
   if (once == "shelf" && haveS) startApp(s_shelf, "The Shelf");     // asked for from the other system ("Switch to ...")
+  if (once == "shelf-safe" && haveS) startApp(s_shelf, "The Shelf Safe Mode", true);
   if (once == "tidyos" && haveT) startApp(s_tidy, "TidyOS Pro");
   int sel = last == "shelf" ? 1 : 0;
   if (esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_UNDEFINED && (sel ? haveS : haveT))   // woken from deep sleep: back to where it was

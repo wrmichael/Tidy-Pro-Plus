@@ -4135,7 +4135,7 @@ static void touchCalibrateStartup() {
   Serial.println("[shelf] touch calibration failed, keeping old");
 }
 void p4UiBegin() {
-  { Preferences pr; int t=0; if(pr.begin("shelfui",true)){ t=pr.getInt("theme",0); pr.end(); } applyTheme(t,false); }
+  { Preferences pr; int t=0; if(!shelfBareMode() && pr.begin("shelfui",true)){ t=pr.getInt("theme",0); pr.end(); } applyTheme(t,false); }
   for (int i = 0; i < 8; i++) bm[i] = { 30 + i * 122, PY + 108, 112, 98 };
   drawSplash();
   touchCalibrateStartup();

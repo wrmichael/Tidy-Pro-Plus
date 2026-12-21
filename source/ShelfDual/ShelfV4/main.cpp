@@ -498,7 +498,10 @@ static void startMDNS() {
 }
 static void startAP() {
   if (apActive) return;
-  WiFi.mode((wifiSSID.length() && !hotspotMode) ? WIFI_AP_STA : WIFI_AP);
+  // Safe mode (boot-loop guard): AP only, never AP_STA -- the STA side is
+  // what was rebooting (3.6.66: counts to 3s connecting, then resets), and
+  // AP_STA would quietly restart that same join in the background.
+  WiFi.mode((wifiSSID.length() && !hotspotMode && !shelfSafeMode()) ? WIFI_AP_STA : WIFI_AP);
   // channel 1, visible, up to 8 phones/laptops at once
   WiFi.softAP(ownSSID.c_str(), ownPass.length() >= 8 ? ownPass.c_str() : nullptr, 1, 0, 8);
 #ifdef AP_IP
@@ -596,6 +599,7 @@ static void goDeepSleep() {
 static bool staEverOK = false;
 static uint32_t staLostAt = 0, staRetryAt = 0;
 static void wifiWatch(uint32_t now) {
+  if (shelfSafeMode()) return;   // safe mode: no STA retries, no Wi-Fi-lost restart
   if (staOK) { staEverOK = true; staLostAt = 0; return; }
   if (!wifiSSID.length() || hotspotMode || firstSetup) return;
   if (!staLostAt) { staLostAt = now | 1; staRetryAt = now + 30000; return; }
@@ -664,10 +668,20 @@ static void lowBatteryTick(uint32_t now) {
   poweringOff = true; sleepMinutes = 60; goDeepSleep();
 }
 
+// mDNS/NTP/home-IP NVS write are deferred to loop() (joinedTick): doing them
+// inside setup()'s connect wait stacked flash writes + netif work onto the
+// exact moment the hosted C6 link came up (~3 s in, where 3.6.66 rebooted).
+static volatile bool joinedPending = false;
+static uint32_t joinedAt = 0;
 static void onJoined() {
   staOK = true; wifiWhyCode = 0;
   Serial.printf("[shelf] joined \"%s\" as %s\n", wifiSSID.c_str(), WiFi.localIP().toString().c_str());
   WiFi.setSleep(false); wifiNap = false;            // power saving looks again on the next loop
+  joinedPending = true; joinedAt = millis();
+}
+static void joinedTick(uint32_t now) {
+  if (!joinedPending || now - joinedAt < 2000) return;
+  joinedPending = false;
   startMDNS();
   {                                                 // remember its address at home: the settings page links to it
     String ip = WiFi.localIP().toString();          // after switching from its own Wi-Fi back to the home one
@@ -1053,17 +1067,26 @@ static void memoryWait() {
 
 // Boot-loop guard (3.6.66, after the 3.6.65 reboot cycle): count boots that
 // never reached 60 s uptime. After 3 rapid boots, safe mode: no
-// auto-visualizer (the likeliest state-dependent crash path), plain home,
-// web still up so it can be updated/fixed. Cleared after 60 s healthy.
-static bool s_safeMode = false;
+// auto-visualizer, plain home, and (3.6.67) NO home-Wi-Fi auto-connect --
+// 3.6.66 still rebooted at "Connecting 3s", and safe mode that retries the
+// crashing join is no safe mode at all. Own Wi-Fi (AP) + web stay up so it
+// can be updated/fixed. Cleared after 60 s healthy.
+// Bare mode (3.6.67): the boot menu's "Safe Mode (no settings)" tile sets
+// tidyboot/safeshelf for one boot: Shelf ignores saved settings/credentials
+// (hotspot only) without erasing anything.
+static bool s_safeMode = false, s_bareMode = false;
 bool shelfSafeMode() { return s_safeMode; }
+bool shelfBareMode() { return s_bareMode; }
 static void bootGuardBegin() {
+  { Preferences pr; if (pr.begin("tidyboot", false)) {
+      if (pr.getInt("safeshelf", 0)) { s_bareMode = true; s_safeMode = true; pr.putInt("safeshelf", 0); }
+      pr.end(); } }
   Preferences pr; if (!pr.begin("bootguard", false)) return;
   bool pending = pr.getBool("pending", false);
   int n = pending ? pr.getInt("rapid", 0) + 1 : 0;
   pr.putInt("rapid", n); pr.putBool("pending", true); pr.end();
-  s_safeMode = n >= 3;
-  esp_rom_printf("[shelf] boot guard: rapid boots=%d safeMode=%d\n", n, (int)s_safeMode);
+  if (n >= 3) s_safeMode = true;
+  esp_rom_printf("[shelf] boot guard: rapid boots=%d safeMode=%d bare=%d\n", n, (int)s_safeMode, (int)s_bareMode);
 }
 static void bootGuardTick(uint32_t now) {
   static bool cleared = false;
@@ -1165,24 +1188,26 @@ void setup() {
   char tag[5]; snprintf(tag, sizeof tag, "%02x%02x", (uint8_t)(mac >> 32), (uint8_t)(mac >> 40));
   String up = tag; up.toUpperCase();
   apName = "The-Shelf-" + up;
-  hostName = prefs.getString("host", String(HOST_PREFIX) + tag);
-  wifiSSID = prefs.getString("ssid", "");
-  wifiPass = prefs.getString("pass", "");
-  hotspotMode = prefs.getString("mode", DEFAULT_MODE) == "hotspot";
+  // Bare mode ("Safe Mode (no settings)" in the boot menu): defaults for
+  // everything, saved settings/credentials ignored but NOT erased.
+  hostName = s_bareMode ? String(HOST_PREFIX) + tag : prefs.getString("host", String(HOST_PREFIX) + tag);
+  wifiSSID = s_bareMode ? String("") : prefs.getString("ssid", "");
+  wifiPass = s_bareMode ? String("") : prefs.getString("pass", "");
+  hotspotMode = s_bareMode || prefs.getString("mode", DEFAULT_MODE) == "hotspot";
   // Its own Wi-Fi is always named after the board (shelf-v4-1a2b, shelf-esp32-b21c, or whatever
   // it's been renamed to), so every board on the air is its own network.
   ownSSID = hostName;
-  ownPass = prefs.getString("appass", AP_PASS);
-  tzMin = prefs.getInt("tz", -300); shelfSetTz();
-  scrAutoSleep = prefs.getBool("scrsleep", true);
-  pwrSave = prefs.getBool("pwrsave", true);
+  ownPass = s_bareMode ? String(AP_PASS) : prefs.getString("appass", AP_PASS);
+  tzMin = s_bareMode ? -300 : prefs.getInt("tz", -300); shelfSetTz();
+  scrAutoSleep = s_bareMode ? true : prefs.getBool("scrsleep", true);
+  pwrSave = s_bareMode ? true : prefs.getBool("pwrsave", true);
 #if defined(SHELF_ESP32)
   mem.coms = prefs.getBool("m_coms", true);   mem.find = prefs.getBool("m_find", true);
   mem.screen = prefs.getBool("m_screen", true); mem.wx = prefs.getBool("m_wx", true);
   mem.news = prefs.getBool("m_news", true);   mem.tags = prefs.getBool("m_tags", true);
   mem.mdns = prefs.getBool("m_mdns", true);
 #endif
-  firstSetup = !hotspotMode && !wifiSSID.length();
+  firstSetup = !s_bareMode && !hotspotMode && !wifiSSID.length();
   adminBegin();
   locksBegin();
 
@@ -1201,22 +1226,52 @@ void setup() {
   WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
   WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
   WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t info) {
+    // Event-task context (hosted C6): store the code only. No Serial, no
+    // String work here -- the connect wait/loop logs it from loopTask.
     uint8_t r = info.wifi_sta_disconnected.reason;
     if (r == WIFI_REASON_ASSOC_LEAVE) return;      // (our own disconnect before a retry)
-    if (r != wifiWhyCode) Serial.printf("[shelf] home Wi-Fi: %s (reason %u)\n", wifiWhyText(r), r);
     wifiWhyCode = r;
   }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
-  mile("wifi begin"); if (wifiSSID.length() && !hotspotMode) {
-    WiFi.mode(WIFI_STA); WiFi.setAutoReconnect(true);
+  mile("wifi begin");
+  if (s_safeMode) {
+    // Boot-loop guard / bare mode: never auto-join home Wi-Fi this boot.
+    // Straight to own Wi-Fi + web (update/fix path), settings untouched.
+    oledMsg(s_bareMode ? "Safe Mode" : "Safe mode", "Own Wi-Fi only", "Home Wi-Fi skipped", "Settings not erased");
+    Serial.printf("[shelf] safe mode: skipping home Wi-Fi join (bare=%d)\n", (int)s_bareMode);
+    delay(600);
+  } else if (wifiSSID.length() && !hotspotMode) {
+    // Hosted Wi-Fi (C6 over SDIO) needs internal DMA RAM; hand the emergency
+    // reserve back first if internal RAM is already tight, log the numbers.
+    uint32_t intFree = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    uint32_t intBig = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    Serial.printf("[shelf] wifi join \"%s\": internal free %u largest %u heap %u\n",
+                  wifiSSID.c_str(), (unsigned)intFree, (unsigned)intBig, ESP.getFreeHeap());
+    if (shelfHeapReserve && intFree < 96 * 1024) {
+      free(shelfHeapReserve); shelfHeapReserve = nullptr;
+      Serial.println("[shelf] released heap reserve before Wi-Fi join");
+    }
+    WiFi.mode(WIFI_STA); WiFi.setAutoReconnect(false);   // wifiWatch retries by hand; no reconnect storm
     WiFi.begin(wifiSSID.c_str(), wifiPass.c_str());
-    uint32_t t0 = millis();
-    while (WiFi.status() != WL_CONNECTED && millis() - t0 < 20000) {
-      char b[16]; snprintf(b, sizeof b, "%lus", (unsigned long)((millis() - t0) / 1000));
-      oledMsg("Connecting", wifiSSID.c_str(), b, wifiWhyText(wifiWhyCode)); delay(400);
+    uint32_t t0 = millis(); int shownSec = -1; uint8_t shownWhy = 0xFF;
+    while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) {
+      int sec = (int)((millis() - t0) / 1000);
+      if (sec != shownSec || wifiWhyCode != shownWhy) {   // redraw 1x/s, not every 400 ms present+msync
+        shownSec = sec; shownWhy = wifiWhyCode;
+        char b[16]; snprintf(b, sizeof b, "%ds", sec);
+        oledMsg("Connecting", wifiSSID.c_str(), b, wifiWhyText(wifiWhyCode));
+        Serial.printf("[shelf] connecting %ds status %d why %u heap %u\n", sec,
+                      (int)WiFi.status(), (unsigned)wifiWhyCode, ESP.getFreeHeap());
+      }
+      delay(50);   // yield: hosted SDIO/event tasks get the core
     }
     if (WiFi.status() == WL_CONNECTED) onJoined();
+    else {
+      Serial.printf("[shelf] home Wi-Fi not joined (%s, reason %u); own Wi-Fi up, will keep looking\n",
+                    wifiWhyText(wifiWhyCode), (unsigned)wifiWhyCode);
+      WiFi.disconnect(false, false); delay(250);   // settle before AP_STA switch
+    }
   }
-  if (!staOK) startAP();   // own Wi-Fi, first setup, or home Wi-Fi not found (keeps looking for it)
+  if (!staOK) startAP();   // own Wi-Fi, first setup, safe mode, or home Wi-Fi not found
 
   mile("server begin"); setupServer(server80);
   setupServer(server8080);
@@ -1224,9 +1279,11 @@ void setup() {
   btBegin();                  // plain ESP32: hands Bluetooth's unused memory to the web server
   messagingBegin(mem.find);
   comsBegin(mem.coms);
-  moveOpusOffMusic();                               // Opus songs on Music: onto their own shelf
-  moveEqslOutOfPictures();                          // eQSL cards: out of Pictures, onto their own shelf
-  markMusicDirty();
+  if (!s_bareMode) {                                // bare: no library housekeeping either
+    moveOpusOffMusic();                             // Opus songs on Music: onto their own shelf
+    moveEqslOutOfPictures();                        // eQSL cards: out of Pictures, onto their own shelf
+    markMusicDirty();
+  }
   lastActivity = millis();
   if (mem.screen) shelfTaskPsram(screenTask, "screen", 6144, 1, 0);   // draws only, no flash writes: PSRAM stack on P4
   else if (oledOK) { oledMsg("Screen off", "to save memory", "(board settings)"); delay(1500); oledPower(1); oledOK = false; }
@@ -1241,7 +1298,8 @@ void loop() {
   bootGuardTick(now);
   { static int told = 0; if ((told == 0 && now > 5000) || (told == 1 && now > 30000)) { told++; crashReport(); } }   // (twice: the USB console may reconnect late)
   if (apActive) dns.processNextRequest();
-  if (!staOK && WiFi.status() == WL_CONNECTED) { onJoined(); apOffAt = now + 90000; }
+  joinedTick(now);
+  if (!s_safeMode && !staOK && WiFi.status() == WL_CONNECTED) { onJoined(); apOffAt = now + 90000; }
   if (staOK && WiFi.status() != WL_CONNECTED) { staOK = false; Serial.println("[shelf] lost the home Wi-Fi"); }
   wifiWatch(now);
   if (apActive && apOffAt && now > apOffAt && staOK && !hotspotMode) { stopAP(); apOffAt = 0; }
