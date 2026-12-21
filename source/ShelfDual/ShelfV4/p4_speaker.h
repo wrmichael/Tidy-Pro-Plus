@@ -46,10 +46,12 @@ void kiwiCfgSet(const char* k, const String& v);
 void spkKiwiTune(double freqKhz, int mode, int bw);  // direct KiwiSDR retune
 bool spkIsKiwi();                                    // current source is the direct KiwiSDR stream
 void spkPlayUrl(const String& url, const String& title);
+void spkPlayUrls(const std::vector<String>& urls, const String& title);  // e.g. TTS chunks, in order
 bool spkMicBegin();                                 // ES7210 dual-mic ADC (I2C 0x40, DIN GPIO11)
 int spkMicLevel();
 void spkAlarm();
 void spkToneSegments(const std::vector<int>& segs, int freqHz = 600);  // Morse sidetone: +ms tone, -ms silence (own task)
 void spkKeyTone(bool on, int freqHz = 600);                            // straight-key sidetone while held
+void spkToneStop();                                                    // stop Morse segments AND key tone now (leaving trainer)
 bool spkToneBusy();                                    // weather alert beeps (own task)                                  // 0..100 peak since last call (drains RX)   // internet radio MP3 stream                 // audio-reactive bars 0..255, from the PCM being played                              // goes up each time the song or state changes
 #endif

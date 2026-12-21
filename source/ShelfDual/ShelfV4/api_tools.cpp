@@ -823,26 +823,36 @@ bool radarFrame(int i, const uint8_t** buf, size_t* len, uint32_t* when) {
   if (i < 0 || i >= radarN || !radarPng[i]) return false;
   *buf = radarPng[i]; *len = radarLen[i]; *when = radarWhen[i]; return true;
 }
+// PSRAM sink: writeToStream de-chunks; the raw stream does not (see p4_ham).
+struct RadarSink : Stream {
+  uint8_t* b = nullptr; size_t len = 0, cap = 0; bool oom = false;
+  size_t write(uint8_t c) override { return write(&c, 1); }
+  size_t write(const uint8_t* data, size_t n) override {
+    if (len + n > 1536 * 1024) { oom = true; return 0; }
+    if (len + n > cap) {
+      size_t ncap = cap ? cap : 65536;
+      while (ncap < len + n) ncap *= 2;
+      uint8_t* nb = (uint8_t*)heap_caps_realloc(b, ncap, MALLOC_CAP_SPIRAM);
+      if (!nb) { oom = true; return 0; }
+      b = nb; cap = ncap;
+    }
+    memcpy(b + len, data, n); len += n; return n;
+  }
+  int available() override { return 0; }
+  int read() override { return -1; }
+  int peek() override { return -1; }
+};
 static bool downloadBytes(const String& url, uint8_t** out, size_t* outLen) {
   HTTPClient http; http.setTimeout(12000); http.setUserAgent("TheShelf/1.22 (personal board; AC9HP)");
   WiFiClientSecure tls; tls.setInsecure(); tls.setHandshakeTimeout(15);
   if (!http.begin(tls, url)) return false;
   int code = http.GET();
   if (code != 200) { Serial.printf("[radar] %s -> %d\n", url.substring(0, 60).c_str(), code); http.end(); return false; }
-  int total = http.getSize();
-  if (total <= 0 || total > 1536 * 1024) { http.end(); return false; }   // radar tiles are small; a Sunday page thumb is not
-  uint8_t* b = (uint8_t*)heap_caps_malloc(total, MALLOC_CAP_SPIRAM);
-  if (!b) { http.end(); return false; }
-  WiFiClient* st = http.getStreamPtr();
-  int got = 0; uint32_t t0 = millis();
-  while (got < total && millis() - t0 < 15000) {
-    int a = st->available();
-    if (a > 0) { int r = st->read(b + got, std::min(total - got, a)); if (r > 0) { got += r; t0 = millis(); } }
-    else delay(5);
-  }
+  RadarSink sink;
+  int wrote = http.writeToStream(&sink);
   http.end();
-  if (got != total) { free(b); return false; }
-  *out = b; *outLen = total; return true;
+  if (sink.oom || wrote <= 0 || sink.len != (size_t)wrote) { free(sink.b); return false; }
+  *out = sink.b; *outLen = sink.len; return true;
 }
 static void radarTask(void*) {
   float lat, lon;
@@ -867,13 +877,13 @@ static void radarTask(void*) {
     // (validated PNG magic + size, bad cache removed), downloaded and
     // saved on a miss. Moving/ZIP change = a different tile file.
     { char cachePath[64];
-      snprintf(cachePath, sizeof cachePath, "/Radar/base_%d_%d_%d.png", Z, tx, ty);
+      snprintf(cachePath, sizeof cachePath, "/Radar/osm_%d_%d_%d.png", Z, tx, ty);
       uint8_t* b = nullptr; size_t n = 0; bool fromCard = false;
       if (store->exists(cachePath)) {
         File cf = store->open(cachePath, FILE_READ);
         if (cf) {
           size_t sz = cf.size();
-          if (sz > 1000 && sz < 512 * 1024) {
+          if (sz > 100 && sz < 512 * 1024) {
             b = (uint8_t*)heap_caps_malloc(sz, MALLOC_CAP_SPIRAM);
             if (b && cf.read(b, sz) == sz && !memcmp(b, "\x89PNG", 4)) { n = sz; fromCard = true; }
             else { free(b); b = nullptr; }
@@ -884,7 +894,7 @@ static void radarTask(void*) {
       }
       if (!b) {
         char url[160];
-        snprintf(url, sizeof url, "https://basemaps.cartocdn.com/light_all/%d/%d/%d.png", Z, tx, ty);
+        snprintf(url, sizeof url, "https://tile.openstreetmap.org/%d/%d/%d.png", Z, tx, ty);
         if (downloadBytes(url, &b, &n)) {
           mkdirs("/Radar");
           File cf = store->open(cachePath, FILE_WRITE);

@@ -20,9 +20,11 @@ struct HamBand { String band; String cond; int level; };  // level 0 Poor, 1 Fai
 std::vector<HamBand> hamBandOutlook();                    // empty until first successful fetch
 struct HamSpot { String dx; String freq; String de; String info; };  // freq in kHz, as spotted
 std::vector<HamSpot> hamDxSpots();                        // newest first
+struct HamActivator { String prog; String call; String ref; String freq; String mode; String info; };  // freq MHz
+std::vector<HamActivator> hamActivators();                // POTA then SOTA, newest first in each
 
 // APRS stations heard near the weather location (newest first), with the
-// map tiles under them: CARTO/OpenStreetMap PNG tiles at zoom 9, cached on
+// map tiles under them: OpenStreetMap PNG tiles at zoom 9, cached on
 // the SD card in /Maps (same approach as the weather radar basemap).
 struct AprsStation { String call; float lat; float lon; float distKm; int bearing; String comment; };
 std::vector<AprsStation> aprsStations();

@@ -21,7 +21,7 @@ static volatile bool npMusic = true;               // a song (the bars bounce) o
 static volatile uint32_t npAt = 0;                 // when it started (0: nothing yet)
 
 static bool clockOK() { return time(nullptr) > 1700000000; }
-static void localNow(struct tm* t) { time_t n = time(nullptr) + (time_t)tzMin * 60; gmtime_r(&n, t); }
+static void localNow(struct tm* t) { time_t n = time(nullptr) + (time_t)shelfTzMin() * 60; gmtime_r(&n, t); }
 static uint32_t dayNumber() { return (uint32_t)(time(nullptr) / 86400); }   // same day as The Shelf's Home page
 
 static bool nowPlayingFresh() { return npAt && millis() - npAt < 30000; }
@@ -114,7 +114,7 @@ static void hand(int cx, int cy, float a, int len, float w) {
 }
 static void drawWatchPage() {
   struct timeval tv; gettimeofday(&tv, nullptr);      // the second and its fraction from the same clock reading
-  time_t lt = tv.tv_sec + (time_t)tzMin * 60;
+  time_t lt = tv.tv_sec + (time_t)shelfTzMin() * 60;
   struct tm t; gmtime_r(&lt, &t);
   const int cx = 31, cy = 32;
   oled.drawCircle(cx, cy, 31); oled.drawCircle(cx, cy, 30);
@@ -324,7 +324,7 @@ static void drawWxGraphPage() {
     if (fy - 3 > Y0 + 6 && fy + 3 < Y1 - 5) oled.drawStr(0, fy + 3, "32");
   }
   // midnights: a dotted line each day, and the day's name underneath (local time)
-  long off = (long)tzMin * 60;
+  long off = (long)shelfTzMin() * 60;
   uint32_t firstLocal = start + off;
   uint32_t mid = (firstLocal / 86400 + 1) * 86400;                         // first local midnight after the start
   int prevX = X(0);
@@ -439,7 +439,7 @@ static void center(int y,const char*t,const uint8_t*f,uint16_t c,int scale=1){
 static int natLastPage=-1; static uint32_t natLastFull=0;
 static bool watch(){
   struct timeval tv; gettimeofday(&tv,nullptr);
-  time_t lt=tv.tv_sec+(time_t)tzMin*60; struct tm t; gmtime_r(&lt,&t);
+  time_t lt=tv.tv_sec+(time_t)shelfTzMin()*60; struct tm t; gmtime_r(&lt,&t);
   static int lastSec=-1,lastMin=-1;
   bool full = natLastPage!=P_WATCH || t.tm_min!=lastMin || pageAreaDirty;   // no timed full redraw (flicker)
   if(!full && t.tm_sec==lastSec){ scrolling=true; return true; }   // nothing changed: no flicker
@@ -514,7 +514,7 @@ static bool wx(){
     snprintf(b,sizeof b,"%.0f",f); int w=textW(b,u8g2_font_6x10_tf);
     text(X0-8-w,y-8,b,u8g2_font_6x10_tf,DIMc(),rgb(10,22,36));}
   // day separators + labels
-  long off=(long)tzMin*60; uint32_t firstLocal=start+off;
+  long off=(long)shelfTzMin()*60; uint32_t firstLocal=start+off;
   uint32_t mid=(firstLocal/86400+1)*86400; float prevX=X(0);
   for(;;mid+=86400){int hi_=(int)((mid-firstLocal)/3600); float mx=hi_<n?X(hi_):X(n-1);
     time_t dayT=(time_t)(mid-86400); struct tm d; gmtime_r(&dayT,&d);

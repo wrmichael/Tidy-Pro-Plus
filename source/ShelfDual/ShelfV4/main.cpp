@@ -76,8 +76,16 @@ static U8G2_SSD1306_128X64_NONAME_F_HW_I2C oled(U8G2_R0, OLED_RST, OLED_SCL, OLE
 static bool oledOK = false; static volatile bool screenOn = true;
 static void mile(const char* m){ esp_rom_printf("[shelf %lu ms] %s\n",(unsigned long)millis(),m); }
 static bool scrAutoSleep = true;                    // sleeps after 5 minutes; false: stays on, cycling clock and info pages
-static int tzMin = 0;
-int shelfTzMin() { return tzMin; }
+static int tzMin = -300;   // EST until NTP/DST says otherwise
+// Local time is Indianapolis time (Wayne's board): POSIX TZ with US DST
+// rules, so localtime_r() is EST/EDT, not UTC. configTime(0,0,...) used
+// to pin TZ to UTC0, which made "local" in Ham Tools equal UTC.
+void shelfSetTz() { setenv("TZ", "EST5EDT,M3.2.0/2,M11.1.0/2", 1); tzset(); }
+int shelfTzMin() {
+  time_t now = time(nullptr);
+  if (now > 1700000000) { struct tm lt; localtime_r(&now, &lt); return lt.tm_isdst > 0 ? -240 : -300; }  // EDT/EST
+  return tzMin;
+}
 static bool pwrSave = true;                         // power saving while nobody's using it (setting)
 static volatile uint32_t lastWebAt = 0;             // the last web request, any kind
 static bool slowNow = false;                        // running slow: 80 MHz, Wi-Fi napping between beacons                               // the browser's time zone, minutes east of UTC
@@ -665,7 +673,7 @@ static void onJoined() {
     String ip = WiFi.localIP().toString();          // after switching from its own Wi-Fi back to the home one
     if (prefs.getString("homeip", "") != ip) prefs.putString("homeip", ip);
   }
-  if (!ntpStarted) { configTime(0, 0, "pool.ntp.org", "time.google.com"); ntpStarted = true; }
+  if (!ntpStarted) { configTzTime("EST5EDT,M3.2.0/2,M11.1.0/2", "pool.ntp.org", "time.google.com"); ntpStarted = true; }
 }
 static String sanitizeHost(String h) {
   h.toLowerCase(); String o;
@@ -689,7 +697,7 @@ bool handleBoardApi(AsyncWebServerRequest* r, const String& url, WebRequestMetho
       "\",\"ip\":\"" + currentIP() + "\",\"ssid\":\"" + jsonEsc(staOK ? WiFi.SSID() : String("")) + "\",\"rssi\":" + (staOK ? WiFi.RSSI() : 0) +
       ",\"ap\":" + (apActive ? "true" : "false") + ",\"apName\":\"" + jsonEsc(ownSSID) + "\",\"hotspot\":" + (hotspotMode ? "true" : "false") +
       ",\"setup\":" + (firstSetup ? "true" : "false") + ",\"homeSsid\":\"" + jsonEsc(wifiSSID) + "\",\"homeIp\":\"" + prefs.getString("homeip", "") + "\",\"wifiWhy\":\"" + (staOK ? "" : wifiWhyText(wifiWhyCode)) + "\",\"wifiWhyCode\":" + (staOK ? 0 : wifiWhyCode) + ",\"piHotspot\":" + (onPiHotspot() ? "true" : "false") + ",\"apOpen\":" + (ownPass.length() >= 8 ? "false" : "true") + ",\"apPass\":\"" + jsonEsc(ownPass) + "\"" +
-      ",\"clients\":" + (apActive ? WiFi.softAPgetStationNum() : 0) + ",\"timeSet\":" + (time(nullptr) > 1700000000 ? "true" : "false") + ",\"tz\":" + tzMin + ",\"scrSleep\":" + (scrAutoSleep ? "true" : "false") + ",\"pwrSave\":" + (pwrSave ? "true" : "false") + ",\"cpuMhz\":" + getCpuFrequencyMhz() + ",\"temp\":" + String(temperatureRead(), 1) +
+      ",\"clients\":" + (apActive ? WiFi.softAPgetStationNum() : 0) + ",\"timeSet\":" + (time(nullptr) > 1700000000 ? "true" : "false") + ",\"tz\":" + shelfTzMin() + ",\"scrSleep\":" + (scrAutoSleep ? "true" : "false") + ",\"pwrSave\":" + (pwrSave ? "true" : "false") + ",\"cpuMhz\":" + getCpuFrequencyMhz() + ",\"temp\":" + String(temperatureRead(), 1) +
       ",\"uptime\":" + (millis() / 1000) +
       ",\"sdPins\":\"" + String(sdOnAlt ? "CS 4, MISO 6, CLK 47, MOSI 48" : SD_PINS) + "\",\"sdMode\":\"" + String(sdMode) + "\",\"tcpWnd\":" + String((unsigned)CONFIG_LWIP_TCP_WND_DEFAULT) + ",\"gps\":" + (gpsAvailable() ? "true" : "false") + ",\"sdRetries\":" + String(sdRetries) + ",\"sdFailures\":" + String(sdFailures) + ",\"heap\":" + ESP.getFreeHeap() + ",\"maxBlock\":" + ESP.getMaxAllocHeap() + ",\"minHeap\":" + ESP.getMinFreeHeap() + ",\"psram\":" + ESP.getPsramSize() +
       ",\"mem\":{\"coms\":" + (mem.coms ? "true" : "false") + ",\"find\":" + (mem.find ? "true" : "false") + ",\"screen\":" + (mem.screen ? "true" : "false") +
@@ -1132,7 +1140,7 @@ void setup() {
   // it's been renamed to), so every board on the air is its own network.
   ownSSID = hostName;
   ownPass = prefs.getString("appass", AP_PASS);
-  tzMin = prefs.getInt("tz", 0);
+  tzMin = prefs.getInt("tz", -300); shelfSetTz();
   scrAutoSleep = prefs.getBool("scrsleep", true);
   pwrSave = prefs.getBool("pwrsave", true);
 #if defined(SHELF_ESP32)

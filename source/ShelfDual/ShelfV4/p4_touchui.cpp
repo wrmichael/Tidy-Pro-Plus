@@ -1590,28 +1590,85 @@ static void drawBooks() {
   }
   p4lcd::button(bClose,"Close",F_BTN,FACE,INK,EDGE);
 }
-static const Btn rbPrev={24,516,200,64}, rbNext={244,516,200,64}, rbRead={464,516,300,64};
+static const Btn rbPrev={24,516,180,64}, rbNext={220,516,180,64}, rbRead={416,516,300,64}, rbClose={824,516,176,64};
+static String readerMsg;              // banner in the reserved strip, never over text/buttons
+static uint32_t readerNextOff = 0;    // byte offset just past the page shown
+static std::vector<uint32_t> readerHistory;
+// Wrap by measured pixel width (the old 64-char rule clipped long lines
+// and left short ones ragged), reflowing the book's hard line breaks:
+// single newline = space, blank line = paragraph break.
+struct ReaderLine { String text; uint32_t endOff; };   // endOff: chunk offset past this line
+static std::vector<ReaderLine> readerWrap(const String& chunk, int maxW) {
+  std::vector<ReaderLine> out;
+  String line; uint32_t lineEnd = 0;
+  auto flush = [&]() {
+    if (line.length()) { out.push_back({line, lineEnd}); line = ""; }
+  };
+  size_t i = 0;
+  while (i < chunk.length()) {
+    char c = chunk[i];
+    if (c == '\n' || c == '\r') {
+      int nl = 0;
+      while (i < chunk.length() && (chunk[i] == '\n' || chunk[i] == '\r' || chunk[i] == ' ' || chunk[i] == '\t')) {
+        if (chunk[i] == '\n') nl++;
+        i++;
+      }
+      if (nl >= 2) { flush(); out.push_back({"", (uint32_t)i}); }
+      continue;
+    }
+    if (c == ' ' || c == '\t' || (uint8_t)c < 32) { i++; continue; }
+    size_t j = i;
+    while (j < chunk.length() && chunk[j] != ' ' && chunk[j] != '\t' &&
+           chunk[j] != '\n' && chunk[j] != '\r' && (uint8_t)chunk[j] >= 32) j++;
+    String word = chunk.substring(i, j);
+    // A single word wider than the screen: split it by characters.
+    while (p4lcd::textW(word.c_str(), F_INFO) > maxW && word.length() > 1) {
+      int fit = (int)word.length() - 1;
+      while (fit > 1 && p4lcd::textW(word.substring(0, fit).c_str(), F_INFO) > maxW) fit--;
+      flush();
+      out.push_back({word.substring(0, fit), (uint32_t)(i + fit)});
+      i += fit; word = chunk.substring(i, j);
+    }
+    String cand = line.length() ? line + " " + word : word;
+    if (line.length() && p4lcd::textW(cand.c_str(), F_INFO) > maxW) {
+      flush();
+      line = word;
+    } else line = cand;
+    lineEnd = (uint32_t)j;
+    i = j;
+    if (out.size() > 40) break;
+  }
+  flush();
+  return out;
+}
 static void drawReader() {
-  String chunk = readerChunk(readerOff, 2400);
+  String chunk = readerChunk(readerOff, 6000);
+  auto lines = readerWrap(chunk, 976);
   p4lcd::Batch batch;
   p4lcd::fill(0,0,p4lcd::W,p4lcd::H,BLACK);
   String name = readerFile.substring(readerFile.lastIndexOf('/') + 1);
-  p4lcd::text(24,10,name.c_str(),F_BTN,ACCENT,BLACK,1,760);
-  p4lcd::text(820,10,("@" + String(readerOff)).c_str(),F_INFO,DIM,BLACK);
-  int y = 52; String line;
-  auto flush = [&]() { if (line.length()) { p4lcd::text(24,y,line.c_str(),F_INFO,INK,BLACK,1,980); y += 26; line = ""; } };
-  for (size_t i = 0; i < chunk.length() && y < 500; i++) {
-    char c = chunk[i];
-    if (c == '\n') { flush(); continue; }
-    if (c == '\r' || (uint8_t)c < 32) continue;
-    line += c;
-    if (line.length() >= 64) { int sp = line.lastIndexOf(' '); if (sp > 30) { String rest = line.substring(sp+1); line = line.substring(0,sp); flush(); line = rest; } else flush(); }
+  p4lcd::text(24,10,name.c_str(),F_BTN,ACCENT,BLACK,1,700);
+  p4lcd::text(1000 - p4lcd::textW(("@"+String(readerOff)).c_str(),F_INFO),12,("@" + String(readerOff)).c_str(),F_INFO,DIM,BLACK);
+  const int LINES = 15;   // y 52..457; banner strip 464..508; buttons 516..
+  int shown = 0;
+  readerNextOff = readerOff + chunk.length();
+  for (auto& l : lines) {
+    if (shown >= LINES) { readerNextOff = readerOff + l.endOff - (uint32_t)l.text.length(); break; }
+    if (l.text.length()) p4lcd::text(24, 52 + shown * 27, l.text.c_str(), F_INFO, INK, BLACK, 1, 976);
+    shown++;
+    readerNextOff = readerOff + l.endOff;
   }
-  flush();
+  if (chunk.isEmpty())
+    p4lcd::text(24, 100, "(end of book, or the file could not be opened)", F_INFO, WARN, BLACK, 1, 976);
+  if (readerMsg.length()) {
+    p4lcd::fill(24, 464, 976, 44, WARN, false);
+    p4lcd::text(36, 472, readerMsg.c_str(), F_INFO, BLACK, WARN, 1, 952);
+    p4lcd::flush(24, 464, 976, 44);
+  }
   p4lcd::button(rbPrev,"Prev page",F_BTN,FACE,INK,EDGE);
   p4lcd::button(rbNext,"Next page",F_BTN,FACE,INK,EDGE);
-  p4lcd::button(rbRead,"Read aloud (relay TTS)",F_BTN,FACE,INK,EDGE);
-  p4lcd::button(bClose,"Close",F_BTN,FACE,INK,EDGE);
+  p4lcd::button(rbRead,"Read aloud",F_BTN,FACE,INK,EDGE);
+  p4lcd::button(rbClose,"Close",F_BTN,FACE,INK,EDGE);
 }
 static void readerSave() { Preferences pr; if (pr.begin("reader",false)) { pr.putString("file",readerFile); pr.putUInt("off",readerOff); pr.end(); } }
 static void booksPlayLv(const String& dir) {
@@ -1714,151 +1771,197 @@ static void drawLauncher() {
 
 
 // ---- Ham Tools screens: live feed lines (p4_ham.cpp), Refresh + Close to Ham Tools
+// Layout (1024x600): title/clock 8..44, status 48..72, content 80..488,
+// footer/attribution 492..512, buttons 516..580. Nothing draws into the
+// footer or button rows (the old Close sat at 860,464 over the content,
+// the map footer at y508 under the buttons, and table rows used a 23px
+// font on a 22px pitch, so everything overlapped/clipped).
 static const char* HAM_TITLES[] = {"Ham Clock / Propagation", "DX Spots", "POTA / SOTA", "APRS Nearby", "Satellite"};
-static const Btn hamRefresh = {24, 516, 200, 64};
-static const Btn hamModeBtn = {640, 516, 200, 64};   // APRS/Satellite Map/List toggle
+static const Btn hamRefresh = {24, 516, 180, 64};
+static const Btn hamModeBtn = {220, 516, 180, 64};   // APRS/Satellite Map/List toggle
+static const Btn hamClose = {824, 516, 176, 64};
 static bool hamMapMode = false;
 static uint32_t hamShownVer = 0;
+#define HAM_SMALL u8g2_font_6x10_tf   // small16 atlas, 19px tall: fits 24px rows
+static void hamTableHead(const char* c1, int x1, const char* c2, int x2r,
+                         const char* c3, int x3, const char* c4, int x4) {
+  p4lcd::fill(24, 80, 976, 28, PLATE, false);
+  p4lcd::text(x1, 83, c1, F_BTN, ACCENT, PLATE);
+  if (c2) p4lcd::text(x2r - p4lcd::textW(c2, F_BTN), 83, c2, F_BTN, ACCENT, PLATE);
+  if (c3) p4lcd::text(x3, 83, c3, F_BTN, ACCENT, PLATE);
+  if (c4) p4lcd::text(x4, 83, c4, F_BTN, ACCENT, PLATE);
+  p4lcd::flush(24, 80, 976, 28);
+}
 static void drawHam() {
   if (hamOpen < 0) return;
   p4lcd::Batch batch;
   p4lcd::mirrorOn = false;
   p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK);
-  p4lcd::text(24, 12, HAM_TITLES[hamOpen], F_TITLE, INK, BLACK);
+  p4lcd::text(24, 10, HAM_TITLES[hamOpen], F_TITLE, INK, BLACK, 1, 560);
   time_t now = time(nullptr); struct tm lt, ut;
-  localtime_r(&now, &lt); gmtime_r(&now, &ut);
+  localtime_r(&now, &lt); gmtime_r(&now, &ut);   // TZ = EST5EDT (main.cpp)
   char clk[64];
-  snprintf(clk, sizeof clk, "%02d:%02d local   %02d:%02d UTC", lt.tm_hour, lt.tm_min, ut.tm_hour, ut.tm_min);
-  p4lcd::text(620, 16, clk, F_INFO, ACCENT, BLACK);
+  snprintf(clk, sizeof clk, "%02d:%02d %s   %02d:%02d UTC",
+           lt.tm_hour, lt.tm_min, lt.tm_isdst > 0 ? "EDT" : "EST", ut.tm_hour, ut.tm_min);
+  p4lcd::text(1000 - p4lcd::textW(clk, F_INFO), 14, clk, F_INFO, ACCENT, BLACK);
   String st = hamBusy(hamOpen) ? "fetching..." : hamStatus(hamOpen);
   if (hamOpen == HAM_DX && !hamBusy(hamOpen)) st += "  -  auto-updates every minute";
   if ((hamOpen == HAM_APRS || hamOpen == HAM_SAT) && !hamBusy(hamOpen)) st += "  -  auto-updates while open";
-  p4lcd::text(24, 52, st.c_str(), u8g2_font_6x10_tf, DIM, BLACK);
+  p4lcd::text(24, 50, st.c_str(), HAM_SMALL, DIM, BLACK, 1, 976);
   auto lines = hamLines(hamOpen);
-  if (lines.empty())
-    p4lcd::text(24, 100, hamBusy(hamOpen) ? "Fetching live data..." : "No data yet - tap Refresh.", F_INFO, WARN, BLACK);
+  String footer;
+  if (lines.empty() && hamActivators().empty() && hamDxSpots().empty())
+    p4lcd::text(24, 100, hamBusy(hamOpen) ? "Fetching live data..." : "No data yet - tap Refresh.", F_INFO, WARN, BLACK, 1, 976);
   else if (hamOpen == HAM_CLOCK && !hamBandOutlook().empty()) {
-    // Graphical band conditions: green Good/Excellent, yellow Fair, red Poor,
-    // with a 4-segment bar per band (from the SFI/Kp outlook estimate).
-    int y = 84;
-    for (size_t i = 0; i < lines.size() && lines[i].length(); i++, y += 24)
+    int y = 80;
+    for (size_t i = 0; i < lines.size() && lines[i].length() && y < 140; i++, y += 26)
       p4lcd::text(24, y, lines[i].c_str(), F_INFO, INK, BLACK, 1, 976);
-    p4lcd::text(24, y + 6, "Band outlook (estimate, daytime)", F_BTN, ACCENT, BLACK);
+    p4lcd::text(24, y + 2, "Band outlook (estimate, daytime)", F_BTN, ACCENT, BLACK);
     auto outlook = hamBandOutlook();
-    const uint16_t COL[4] = {0xF800, 0xFFE0, 0x07E0, 0x05E0};   // red, yellow, green, bright green
-    int ty = y + 42;
+    const uint16_t COL[4] = {0xF800, 0xFFE0, 0x07E0, 0x05E0};
+    int ty = y + 36;
     for (size_t i = 0; i < outlook.size() && i < 9; i++) {
-      int tx = 24 + (int)(i % 3) * 328, tyy = ty + (int)(i / 3) * 102;
+      int tx = 24 + (int)(i % 3) * 328, tyy = ty + (int)(i / 3) * 96;
       uint16_t c = COL[outlook[i].level < 0 ? 0 : outlook[i].level > 3 ? 3 : outlook[i].level];
-      p4lcd::fill(tx, tyy, 320, 94, c);
-      p4lcd::text(tx + 16, tyy + 10, outlook[i].band.c_str(), F_TITLE, 0x0000, c);
-      p4lcd::text(tx + 16, tyy + 44, outlook[i].cond.c_str(), F_BTN, 0x0000, c, 1, 288);
-      for (int seg = 0; seg < 4; seg++)   // level bar: Poor 1 .. Excellent 4
-        p4lcd::fill(tx + 196 + seg * 28, tyy + 14, 22, 16, seg <= outlook[i].level ? 0x0000 : 0x2104, false);
+      p4lcd::fill(tx, tyy, 320, 88, c, false);
+      p4lcd::text(tx + 16, tyy + 8, outlook[i].band.c_str(), F_TITLE, 0x0000, c);
+      p4lcd::text(tx + 16, tyy + 46, outlook[i].cond.c_str(), F_BTN, 0x0000, c, 1, 288);
+      for (int seg = 0; seg < 4; seg++)
+        p4lcd::fill(tx + 196 + seg * 28, tyy + 12, 22, 16, seg <= outlook[i].level ? 0x0000 : 0x2104, false);
     }
-    p4lcd::text(24, ty + 310, "Green = Good/Excellent   Yellow = Fair   Red = Poor      Source: NOAA SWPC",
-                u8g2_font_helvR14_tf, DIM, BLACK, 1, 976);
+    p4lcd::flush(24, ty, 976, 288);
+    footer = "Green = Good/Excellent   Yellow = Fair   Red = Poor      Source: NOAA SWPC";
   } else if (hamOpen == HAM_DX && !hamDxSpots().empty()) {
-    // DX table: fixed graphics columns (DX / freq right-aligned / spotter / info)
-    const int CX_DX = 24, CX_FREQ = 224, CX_DE = 404, CX_INFO = 604;
-    p4lcd::fill(16, 80, 992, 26, PLATE);
-    p4lcd::text(CX_DX, 84, "DX", u8g2_font_helvB14_tf, ACCENT, PLATE);
-    p4lcd::text(CX_FREQ + 140 - p4lcd::textW("Freq kHz", u8g2_font_helvB14_tf), 84, "Freq kHz", u8g2_font_helvB14_tf, ACCENT, PLATE);
-    p4lcd::text(CX_DE, 84, "Spotter", u8g2_font_helvB14_tf, ACCENT, PLATE);
-    p4lcd::text(CX_INFO, 84, "Info", u8g2_font_helvB14_tf, ACCENT, PLATE);
+    hamTableHead("DX", 32, "Freq kHz", 392, "Spotter", 424, "Info", 624);
     auto spots = hamDxSpots();
-    for (size_t i = 0; i < spots.size() && i < 18; i++) {
-      int ry = 110 + (int)i * 22;
+    for (size_t i = 0; i < spots.size() && i < 15; i++) {
+      int ry = 112 + (int)i * 24;
       uint16_t bg = i % 2 ? PLATE : BLACK;
-      if (i % 2) p4lcd::fill(16, ry - 2, 992, 22, PLATE, false);
-      p4lcd::text(CX_DX, ry, spots[i].dx.c_str(), u8g2_font_helvB14_tf, INK, bg, 1, 190);
-      p4lcd::text(CX_FREQ + 140 - p4lcd::textW(spots[i].freq.c_str(), u8g2_font_helvB14_tf), ry,
-                  spots[i].freq.c_str(), u8g2_font_helvB14_tf, ACCENT, bg, 1, 140);
-      p4lcd::text(CX_DE, ry, spots[i].de.c_str(), u8g2_font_helvR14_tf, DIM, bg, 1, 190);
-      p4lcd::text(CX_INFO, ry, spots[i].info.c_str(), u8g2_font_helvR14_tf, INK, bg, 1, 396);
+      if (i % 2) p4lcd::fill(24, ry - 2, 976, 24, PLATE, false);
+      p4lcd::text(32, ry, spots[i].dx.c_str(), HAM_SMALL, INK, bg, 1, 176);
+      p4lcd::text(392 - p4lcd::textW(spots[i].freq.c_str(), HAM_SMALL), ry,
+                  spots[i].freq.c_str(), HAM_SMALL, ACCENT, bg, 1, 150);
+      p4lcd::text(424, ry, spots[i].de.c_str(), HAM_SMALL, DIM, bg, 1, 184);
+      p4lcd::text(624, ry, spots[i].info.c_str(), HAM_SMALL, INK, bg, 1, 368);
     }
+    footer = "Source: DX cluster / DXSummit (dxsummit.fi) - newest first";
+  } else if (hamOpen == HAM_POTA && !hamActivators().empty()) {
+    hamTableHead("Call", 112, "Freq MHz", 572, "Mode", 596, "Park / Summit", 700);
+    p4lcd::text(32, 83, "P/S", F_BTN, ACCENT, PLATE);
+    auto rows = hamActivators();
+    for (size_t i = 0; i < rows.size() && i < 15; i++) {
+      int ry = 112 + (int)i * 24;
+      uint16_t bg = i % 2 ? PLATE : BLACK;
+      if (i % 2) p4lcd::fill(24, ry - 2, 976, 24, PLATE, false);
+      p4lcd::text(32, ry, rows[i].prog == "POTA" ? "POTA" : "SOTA", HAM_SMALL,
+                  rows[i].prog == "POTA" ? ACCENT : WARN, bg, 1, 72);
+      p4lcd::text(112, ry, rows[i].call.c_str(), HAM_SMALL, INK, bg, 1, 150);
+      p4lcd::text(272, ry, rows[i].ref.c_str(), HAM_SMALL, DIM, bg, 1, 170);
+      p4lcd::text(572 - p4lcd::textW(rows[i].freq.c_str(), HAM_SMALL), ry,
+                  rows[i].freq.c_str(), HAM_SMALL, ACCENT, bg, 1, 120);
+      p4lcd::text(596, ry, rows[i].mode.c_str(), HAM_SMALL, INK, bg, 1, 92);
+      p4lcd::text(700, ry, rows[i].info.c_str(), HAM_SMALL, DIM, bg, 1, 292);
+    }
+    footer = "Sources: pota.app, SOTAwatch (api-db2.sota.org.uk)";
   } else if ((hamOpen == HAM_APRS || hamOpen == HAM_SAT) && hamMapMode) {
-    // Map mode: SD-cached CARTO/OpenStreetMap tiles (zoom 9) + station dots.
+    // Map viewport 24,80 976x408; footer below it, buttons below that.
     int zoom; double ox, oy; float clat, clon;
     bool haveMap = hamOpen == HAM_APRS ? aprsMapInfo(&zoom, &ox, &oy, &clat, &clon)
                                        : issMapInfo(&zoom, &ox, &oy);
+    p4lcd::fill(24, 80, 976, 408, PLATE, false);
+    int tilesDrawn = 0;
     if (haveMap) {
       for (int i = 0; i < 8; i++) {
         const uint8_t* buf; size_t len; int tx, ty;
         bool haveTile = hamOpen == HAM_APRS ? aprsMapTile(i, &buf, &len, &tx, &ty)
                                             : issMapTile(i, &buf, &len, &tx, &ty);
-        if (haveTile)
-          drawPngTile(buf, len, 24 + (int)(tx * 256 - ox), 84 + (int)(ty * 256 - oy), 1);
+        if (haveTile && drawPngTile(buf, len, 24 + (int)(tx * 256 - ox), 80 + (int)(ty * 256 - oy), 1))
+          tilesDrawn++;
       }
-      // Mask tile overflow outside the 976x420 viewport, restore header.
-      p4lcd::fill(0, 0, p4lcd::W, 84, BLACK, false);
-      p4lcd::fill(0, 504, p4lcd::W, p4lcd::H - 504, BLACK, false);
-      p4lcd::fill(0, 84, 24, 420, BLACK, false);
-      p4lcd::fill(1000, 84, 24, 420, BLACK, false);
-      p4lcd::text(24, 12, HAM_TITLES[hamOpen], F_TITLE, INK, BLACK);
-      p4lcd::text(620, 16, clk, F_INFO, ACCENT, BLACK);
-      p4lcd::text(24, 52, st.c_str(), u8g2_font_6x10_tf, DIM, BLACK);
-      auto stations = hamOpen == HAM_APRS ? aprsStations() : std::vector<AprsStation>();
-      if (hamOpen == HAM_SAT) {
-        IssPos iss = issPosition();
-        if (iss.valid) stations.push_back({"ISS", iss.lat, iss.lon, 0, 0, ""});
+    }
+    // Mask tile overflow outside the viewport, restore header/footer areas.
+    p4lcd::fill(0, 0, p4lcd::W, 80, BLACK, false);
+    p4lcd::fill(0, 488, p4lcd::W, p4lcd::H - 488, BLACK, false);
+    p4lcd::fill(0, 80, 24, 408, BLACK, false);
+    p4lcd::fill(1000, 80, 24, 408, BLACK, false);
+    p4lcd::text(24, 10, HAM_TITLES[hamOpen], F_TITLE, INK, BLACK, 1, 560);
+    p4lcd::text(1000 - p4lcd::textW(clk, F_INFO), 14, clk, F_INFO, ACCENT, BLACK);
+    p4lcd::text(24, 50, st.c_str(), HAM_SMALL, DIM, BLACK, 1, 976);
+    // Border around the map.
+    p4lcd::fill(24, 80, 976, 2, EDGE, false); p4lcd::fill(24, 486, 976, 2, EDGE, false);
+    p4lcd::fill(24, 80, 2, 408, EDGE, false); p4lcd::fill(998, 80, 2, 408, EDGE, false);
+    if (!tilesDrawn)
+      p4lcd::text(48, 240, hamBusy(hamOpen) ? "Loading basemap tiles (cached on SD in /Maps)..."
+                                            : "Basemap tiles could not be downloaded - check Wi-Fi, tap Refresh.",
+                  F_INFO, WARN, PLATE, 1, 928);
+    auto stations = hamOpen == HAM_APRS ? aprsStations() : std::vector<AprsStation>();
+    if (hamOpen == HAM_SAT) {
+      IssPos iss = issPosition();
+      if (iss.valid) stations.push_back({"ISS", iss.lat, iss.lon, 0, 0, ""});
+    }
+    int onMap = 0;
+    struct Rect { int x, y, w, h; };
+    std::vector<Rect> placed;
+    for (auto& a : stations) {
+      double wx = (a.lon + 180.0) / 360.0 * (256 << zoom);
+      double r = a.lat * M_PI / 180.0;
+      double wy = (1.0 - log(tan(r) + 1.0 / cos(r)) / M_PI) / 2.0 * (256 << zoom);
+      int sx = 24 + (int)(wx - ox), sy = 80 + (int)(wy - oy);
+      if (sx < 32 || sx > 992 || sy < 88 || sy > 480) continue;
+      onMap++;
+      p4lcd::discAA(sx, sy, 6, 0xF800);
+      p4lcd::ringAA(sx, sy, 6, 0xFFFF, 2);
+      // Declutter: one label per spot, skipped if it would overlap a
+      // label already placed (dense APRS areas were unreadable).
+      int lw = p4lcd::textW(a.call.c_str(), HAM_SMALL);
+      int lx = sx + 10, ly = sy - 10;
+      if (lx + lw > 992) lx = sx - 10 - lw;
+      if (ly < 84) ly = sy + 10;
+      if (ly > 462) ly = sy - 30;
+      bool clash = false;
+      for (auto& p : placed)
+        if (lx - 3 < p.x + p.w && lx + lw + 3 > p.x && ly - 3 < p.y + p.h && ly + 22 > p.y) clash = true;
+      if (!clash) {
+        placed.push_back({lx - 3, ly - 3, lw + 6, 25});
+        p4lcd::fill(lx - 3, ly - 3, lw + 6, 25, 0xFFFF, false);
+        p4lcd::text(lx, ly, a.call.c_str(), HAM_SMALL, 0x0000, 0xFFFF, 1, lw + 2);
       }
-      int onMap = 0;
-      for (auto& a : stations) {
-        double wx = (a.lon + 180.0) / 360.0 * (256 << zoom);
-        double r = a.lat * M_PI / 180.0;
-        double wy = (1.0 - log(tan(r) + 1.0 / cos(r)) / M_PI) / 2.0 * (256 << zoom);
-        int sx = 24 + (int)(wx - ox), sy = 84 + (int)(wy - oy);
-        if (sx < 30 || sx > 994 || sy < 90 || sy > 498) continue;
-        onMap++;
-        p4lcd::discAA(sx, sy, 6, 0xF800);
-        p4lcd::ringAA(sx, sy, 6, 0xFFFF, 2);
-        int lx = sx + 10; if (lx > 880) lx = sx - 10 - p4lcd::textW(a.call.c_str(), u8g2_font_helvB14_tf);
-        p4lcd::text(lx, sy - 8, a.call.c_str(), u8g2_font_helvB14_tf, 0x0000, 0xFFFF, 1, 120);
-      }
-      if (hamOpen == HAM_APRS) { p4lcd::discAA(512, 294, 6, WARN); p4lcd::ringAA(512, 294, 12, WARN, 2); }   // you
-      char b[192];
-      if (hamOpen == HAM_SAT) {
-        IssPos iss = issPosition();
-        snprintf(b, sizeof b, "ISS lat %.2f lon %.2f  alt %.0f km  %.0f km/h  %s  -  OpenStreetMap / CARTO, tiles cached on SD in /Maps",
-                 iss.lat, iss.lon, iss.altKm, iss.velKmh, iss.visibility.c_str());
-      } else {
-        snprintf(b, sizeof b, "%d stations, %d on map  -  OpenStreetMap / CARTO, tiles cached on SD in /Maps",
-                 (int)stations.size(), onMap);
-      }
-      p4lcd::text(24, 508, b, u8g2_font_6x10_tf, DIM, BLACK);
+    }
+    if (hamOpen == HAM_APRS) { p4lcd::discAA(512, 284, 6, WARN); p4lcd::ringAA(512, 284, 12, WARN, 2); }
+    char b[192];
+    if (hamOpen == HAM_SAT) {
+      IssPos iss = issPosition();
+      snprintf(b, sizeof b, "ISS lat %.2f lon %.2f  alt %.0f km  %.0f km/h  %s  -  (c) OpenStreetMap contributors",
+               iss.lat, iss.lon, iss.altKm, iss.velKmh, iss.visibility.c_str());
     } else {
-      p4lcd::text(24, 100, "Map tiles loading (cached on SD in /Maps)...", F_INFO, WARN, BLACK);
+      snprintf(b, sizeof b, "%d stations, %d on map  -  (c) OpenStreetMap contributors, tiles cached on SD in /Maps",
+               (int)stations.size(), onMap);
     }
+    footer = b;
   } else if (hamOpen == HAM_APRS && !aprsStations().empty()) {
-    // List mode: fixed graphics columns (call / distance / bearing / comment)
-    p4lcd::fill(16, 80, 992, 26, PLATE);
-    p4lcd::text(24, 84, "Station", u8g2_font_helvB14_tf, ACCENT, PLATE);
-    p4lcd::text(364 - p4lcd::textW("Distance", u8g2_font_helvB14_tf), 84, "Distance", u8g2_font_helvB14_tf, ACCENT, PLATE);
-    p4lcd::text(404, 84, "Bearing", u8g2_font_helvB14_tf, ACCENT, PLATE);
-    p4lcd::text(524, 84, "Comment", u8g2_font_helvB14_tf, ACCENT, PLATE);
+    hamTableHead("Station", 32, "Distance", 392, "Bearing", 424, "Comment", 564);
     auto stations = aprsStations();
-    for (size_t i = 0; i < stations.size() && i < 18; i++) {
-      int ry = 110 + (int)i * 22;
+    for (size_t i = 0; i < stations.size() && i < 15; i++) {
+      int ry = 112 + (int)i * 24;
       uint16_t bg = i % 2 ? PLATE : BLACK;
-      if (i % 2) p4lcd::fill(16, ry - 2, 992, 22, PLATE, false);
-      p4lcd::text(24, ry, stations[i].call.c_str(), u8g2_font_helvB14_tf, INK, bg, 1, 190);
+      if (i % 2) p4lcd::fill(24, ry - 2, 976, 24, PLATE, false);
+      p4lcd::text(32, ry, stations[i].call.c_str(), HAM_SMALL, INK, bg, 1, 200);
       char b[32]; snprintf(b, sizeof b, "%.1f km", stations[i].distKm);
-      p4lcd::text(364 - p4lcd::textW(b, u8g2_font_helvB14_tf), ry, b, u8g2_font_helvB14_tf, ACCENT, bg);
+      p4lcd::text(392 - p4lcd::textW(b, HAM_SMALL), ry, b, HAM_SMALL, ACCENT, bg);
       snprintf(b, sizeof b, "%d deg", stations[i].bearing);
-      p4lcd::text(404, ry, b, u8g2_font_helvR14_tf, DIM, bg, 1, 110);
-      p4lcd::text(524, ry, stations[i].comment.c_str(), u8g2_font_helvR14_tf, INK, bg, 1, 476);
+      p4lcd::text(424, ry, b, HAM_SMALL, DIM, bg, 1, 128);
+      p4lcd::text(564, ry, stations[i].comment.c_str(), HAM_SMALL, INK, bg, 1, 428);
     }
+    footer = "APRS-IS read-only, newest first - tap Map for the basemap";
   } else {
-    for (size_t i = 0; i < lines.size() && i < 19; i++) {
-      String t = lines[i]; if (t.length() > 82) t = t.substring(0, 82);
-      p4lcd::text(24, 84 + (int)i * 22, t.c_str(), u8g2_font_helvR14_tf, INK, BLACK, 1, 976);
-    }
+    for (size_t i = 0; i < lines.size() && i < 16; i++)
+      p4lcd::text(24, 84 + (int)i * 24, lines[i].c_str(), HAM_SMALL, INK, BLACK, 1, 976);
   }
+  if (footer.length()) p4lcd::text(24, 492, footer.c_str(), HAM_SMALL, DIM, BLACK, 1, 976);
   p4lcd::button(hamRefresh, "Refresh", F_BTN, FACE, INK, EDGE);
   if (hamOpen == HAM_APRS || hamOpen == HAM_SAT)
     p4lcd::button(hamModeBtn, hamMapMode ? "List" : "Map", F_BTN, ACCENT, BLACK, EDGE);
-  p4lcd::button(bClose, "Close", F_BTN, FACE, INK, EDGE);
+  p4lcd::button(hamClose, "Close", F_BTN, FACE, INK, EDGE);
   hamShownVer = hamVersion(hamOpen);
 }
 
@@ -2134,8 +2237,12 @@ static int radarIdx = 0; static uint32_t radarNextAt = 0;
 // minimal PNG decoder (8-bit, color types 0/2/3/4/6) via ROM miniz inflate
 #include <miniz.h>
 static bool drawPngTile(const uint8_t* png, size_t len, int dx, int dy, int scale, bool fit) {
-  if (len < 8 || memcmp(png, "\x89PNG", 4)) return false;
-  int w = 0, h = 0, bitDepth = 0, colorType = 0;
+  // Generic PNG: colour types 0/2/3/4/6, bit depths 1/2/4/8/16, interlaced
+  // or not. The old decoder rejected bitDepth != 8 outright, so palette
+  // tiles optimised to 1/2/4 bits (common for light basemaps) drew
+  // nothing at all -- blank map, dots only.
+  if (len < 8 || memcmp(png, "\x89PNG\r\n\x1a\n", 8)) return false;
+  int w = 0, h = 0, bitDepth = 0, colorType = 0, interlace = 0;
   uint8_t pal[256][3]; int palN = 0; uint8_t trns[256]; int trnsN = 0;
   static uint8_t* idat = nullptr; static size_t idatCap = 0;
   size_t idatLen = 0;
@@ -2146,7 +2253,7 @@ static bool drawPngTile(const uint8_t* png, size_t len, int dx, int dy, int scal
     if (!memcmp(type, "IHDR", 4) && n >= 13) {
       w = data[0] << 24 | data[1] << 16 | data[2] << 8 | data[3];
       h = data[4] << 24 | data[5] << 16 | data[6] << 8 | data[7];
-      bitDepth = data[8]; colorType = data[9];
+      bitDepth = data[8]; colorType = data[9]; interlace = data[12];
     } else if (!memcmp(type, "PLTE", 4)) { palN = std::min<int>(n / 3, 256); memcpy(pal, data, palN * 3); }
     else if (!memcmp(type, "tRNS", 4)) { trnsN = std::min<int>(n, 256); memcpy(trns, data, trnsN); }
     else if (!memcmp(type, "IDAT", 4)) {
@@ -2155,85 +2262,117 @@ static bool drawPngTile(const uint8_t* png, size_t len, int dx, int dy, int scal
     } else if (!memcmp(type, "IEND", 4)) break;
     at += 12 + n;
   }
-  if (!w || !h || w > 1024 || h > 1024 || bitDepth != 8) return false;
   int ch = colorType == 0 ? 1 : colorType == 2 ? 3 : colorType == 3 ? 1 : colorType == 4 ? 2 : colorType == 6 ? 4 : 0;
-  if (!ch) return false;
-  size_t rawLen = (size_t)h * (1 + w * ch);
-  uint8_t* raw = (uint8_t*)heap_caps_malloc(rawLen, MALLOC_CAP_SPIRAM);
-  if (!raw) return false;
-  // PNG IDAT is a zlib stream: tinfl with TINFL_FLAG_PARSE_ZLIB_HEADER (1)
-  size_t zr = tinfl_decompress_mem_to_mem(raw, rawLen, idat, idatLen, 1 | 4);
-  if (zr != rawLen) { free(raw); Serial.printf("[radar] png inflate %u/%u\n", (unsigned)zr, (unsigned)rawLen); return false; }
-  // unfilter in place
-  int stride = w * ch;
-  for (int y = 0; y < h; y++) {
-    uint8_t* row = raw + (size_t)y * (stride + 1);
-    int filter = row[0]; uint8_t* px = row + 1;
-    uint8_t* prev = y ? raw + (size_t)(y - 1) * (stride + 1) + 1 : nullptr;
-    for (int i = 0; i < stride; i++) {
-      int a = i >= ch ? px[i - ch] : 0, b = prev ? prev[i] : 0, c = (prev && i >= ch) ? prev[i - ch] : 0;
-      int v = px[i];
-      switch (filter) {
-        case 1: v += a; break;
-        case 2: v += b; break;
-        case 3: v += (a + b) / 2; break;
-        case 4: { int p = a + b - c, pa = abs(p - a), pb = abs(p - b), pc = abs(p - c);
-                  v += (pa <= pb && pa <= pc) ? a : pb <= pc ? b : c; break; }
-      }
-      px[i] = v & 255;
-    }
+  if (!w || !h || w > 1024 || h > 1024 || !ch ||
+      !(bitDepth == 1 || bitDepth == 2 || bitDepth == 4 || bitDepth == 8 || bitDepth == 16) ||
+      (colorType == 3 && bitDepth == 16) || interlace > 1) {
+    Serial.printf("[png] unsupported %dx%d depth %d type %d interlace %d\n", w, h, bitDepth, colorType, interlace);
+    return false;
   }
-  int alpha = 255;
-  auto pxCol = [&](int x, int y, uint16_t& col) -> bool {
-    const uint8_t* p = raw + (size_t)y * (stride + 1) + 1 + x * ch;
-    int r, g, b, a = 255;
-    if (colorType == 3) { if (p[0] >= palN) return false; r = pal[p[0]][0]; g = pal[p[0]][1]; b = pal[p[0]][2]; a = p[0] < trnsN ? trns[p[0]] : 255; }
-    else if (colorType == 0) { r = g = b = p[0]; }
-    else if (colorType == 4) { r = g = b = p[0]; a = p[1]; }
-    else { r = p[0]; g = p[1]; b = p[2]; if (ch == 4) a = p[3]; }
-    if (a < 24) return false;
-    col = p4lcd::rgb(r, g, b);
-    alpha = a;
-    return true;
+  int bitsPerPx = ch * bitDepth;
+  auto rowBytes = [&](int pw) { return (pw * bitsPerPx + 7) / 8; };
+  // Adam7 passes: x0,y0,dx,dy
+  static const int PASS[7][4] = {{0,0,8,8},{4,0,8,8},{0,4,4,8},{2,0,4,4},{0,2,2,4},{1,0,2,2},{0,1,1,2}};
+  size_t rawLen = 0;
+  if (!interlace) rawLen = (size_t)h * (1 + rowBytes(w));
+  else for (auto& p : PASS) {
+    int pw = (w - p[0] + p[2] - 1) / p[2], ph = (h - p[1] + p[3] - 1) / p[3];
+    if (pw > 0 && ph > 0) rawLen += (size_t)ph * (1 + rowBytes(pw));
+  }
+  uint8_t* raw = (uint8_t*)heap_caps_malloc(rawLen, MALLOC_CAP_SPIRAM);
+  uint8_t* rgba = (uint8_t*)heap_caps_calloc((size_t)w * h, 4, MALLOC_CAP_SPIRAM);
+  if (!raw || !rgba) { free(raw); free(rgba); return false; }
+  size_t zr = tinfl_decompress_mem_to_mem(raw, rawLen, idat, idatLen, 1 | 4);
+  if (zr != rawLen) {
+    Serial.printf("[png] inflate %u/%u (%dx%d d%d t%d i%d)\n", (unsigned)zr, (unsigned)rawLen, w, h, bitDepth, colorType, interlace);
+    free(raw); free(rgba); return false;
+  }
+  int filterBpp = std::max(1, bitsPerPx / 8);
+  auto sample = [&](const uint8_t* row, int px, int c) -> int {
+    int bit = px * bitsPerPx + c * bitDepth;
+    if (bitDepth == 8) return row[bit / 8];
+    if (bitDepth == 16) return row[bit / 8];            // high byte
+    int shift = 8 - bitDepth - (bit % 8);
+    int v = (row[bit / 8] >> shift) & ((1 << bitDepth) - 1);
+    return v * 255 / ((1 << bitDepth) - 1);              // scale to 8-bit (palette index fixed below)
   };
-  std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock());
-  if (fit) {
-    // Whole image scaled to fit the screen with a small margin, centred
-    // (letterbox): eQSL cards were cropped on the right/bottom at fixed 2x.
-    float sc = std::min((float)(p4lcd::W - 16) / w, (float)(p4lcd::H - 16) / h);
-    int dw = std::max(1, (int)(w * sc)), dh = std::max(1, (int)(h * sc));
-    int ox = (p4lcd::W - dw) / 2, oy = (p4lcd::H - dh) / 2;
-    Serial.printf("[frame] png %dx%d fit %dx%d at %d,%d\n", w, h, dw, dh, ox, oy);
-    for (int Y = 0; Y < dh; Y++) {
-      uint16_t* row = p4lcd::fb + (size_t)(oy + Y) * p4lcd::W + ox;
-      int sy = Y * h / dh;
-      for (int X = 0; X < dw; X++) { uint16_t col; if (pxCol(X * w / dw, sy, col)) row[X] = col; }
-    }
-    p4lcd::flush(0, 0, p4lcd::W, p4lcd::H);
-  } else {
-    for (int y = 0; y < h; y++) {
-      for (int x = 0; x < w; x++) {
-        uint16_t col; if (!pxCol(x, y, col)) continue;
-        for (int sy = 0; sy < scale; sy++) {
-          int yy = dy + y * scale + sy; if (yy < 0 || yy >= p4lcd::H) continue;
-          uint16_t* row = p4lcd::fb + (size_t)yy * p4lcd::W;
-          for (int sx = 0; sx < scale; sx++) {
-            int xx = dx + x * scale + sx; if (xx < 0 || xx >= p4lcd::W) continue;
-            if (alpha >= 250) row[xx] = col;
-            else {   // blend over the basemap
-              uint16_t bg = row[xx];
-              int r = (((col >> 11) & 31) * alpha + ((bg >> 11) & 31) * (255 - alpha)) / 255;
-              int g = (((col >> 5) & 63) * alpha + ((bg >> 5) & 63) * (255 - alpha)) / 255;
-              int b = ((col & 31) * alpha + (bg & 31) * (255 - alpha)) / 255;
-              row[xx] = (r << 11) | (g << 5) | b;
-            }
-          }
+  size_t at = 0;
+  int npass = interlace ? 7 : 1;
+  for (int pi = 0; pi < npass; pi++) {
+    int x0 = interlace ? PASS[pi][0] : 0, y0 = interlace ? PASS[pi][1] : 0;
+    int sx = interlace ? PASS[pi][2] : 1, sy = interlace ? PASS[pi][3] : 1;
+    int pw = (w - x0 + sx - 1) / sx, ph = (h - y0 + sy - 1) / sy;
+    if (pw <= 0 || ph <= 0) continue;
+    int stride = rowBytes(pw);
+    for (int y = 0; y < ph; y++) {
+      uint8_t* row = raw + at; at += 1 + stride;
+      int filter = row[0]; uint8_t* px = row + 1;
+      uint8_t* prev = y ? row - stride : nullptr;   // previous row's pixels (filter byte before them)
+      for (int i = 0; i < stride; i++) {
+        int a = i >= filterBpp ? px[i - filterBpp] : 0, b = prev ? prev[i] : 0;
+        int c = (prev && i >= filterBpp) ? prev[i - filterBpp] : 0;
+        int v = px[i];
+        switch (filter) {
+          case 1: v += a; break;
+          case 2: v += b; break;
+          case 3: v += (a + b) / 2; break;
+          case 4: { int p = a + b - c, pa = abs(p - a), pb = abs(p - b), pc = abs(p - c);
+                    v += (pa <= pb && pa <= pc) ? a : pb <= pc ? b : c; break; }
+        }
+        px[i] = v & 255;
+      }
+      for (int x = 0; x < pw; x++) {
+        int X = x0 + x * sx, Y = y0 + y * sy;
+        uint8_t* o = rgba + ((size_t)Y * w + X) * 4;
+        if (colorType == 3) {
+          int idx = bitDepth == 8 ? px[x] : sample(px, x, 0) * ((1 << bitDepth) - 1) / 255;
+          if (idx < palN) { o[0] = pal[idx][0]; o[1] = pal[idx][1]; o[2] = pal[idx][2]; }
+          o[3] = idx < trnsN ? trns[idx] : 255;
+        } else if (colorType == 0) {
+          o[0] = o[1] = o[2] = sample(px, x, 0); o[3] = 255;
+        } else if (colorType == 4) {
+          o[0] = o[1] = o[2] = sample(px, x, 0); o[3] = sample(px, x, 1);
+        } else {
+          o[0] = sample(px, x, 0); o[1] = sample(px, x, 1); o[2] = sample(px, x, 2);
+          o[3] = ch == 4 ? sample(px, x, 3) : 255;
         }
       }
     }
-    p4lcd::flush(dx, dy, w * scale, h * scale);
   }
   free(raw);
+  std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock());
+  auto put = [&](int X, int Y, const uint8_t* p) {
+    if (X < 0 || X >= p4lcd::W || Y < 0 || Y >= p4lcd::H || p[3] < 24) return;
+    uint16_t col = p4lcd::rgb(p[0], p[1], p[2]);
+    uint16_t& dst = p4lcd::fb[(size_t)Y * p4lcd::W + X];
+    if (p[3] >= 250) dst = col;
+    else {
+      int a = p[3];
+      int r = (((col >> 11) & 31) * a + ((dst >> 11) & 31) * (255 - a)) / 255;
+      int g = (((col >> 5) & 63) * a + ((dst >> 5) & 63) * (255 - a)) / 255;
+      int b = ((col & 31) * a + (dst & 31) * (255 - a)) / 255;
+      dst = (r << 11) | (g << 5) | b;
+    }
+  };
+  if (fit) {
+    float sc = std::min((float)(p4lcd::W - 16) / w, (float)(p4lcd::H - 16) / h);
+    int dw = std::max(1, (int)(w * sc)), dh = std::max(1, (int)(h * sc));
+    int ox = (p4lcd::W - dw) / 2, oy = (p4lcd::H - dh) / 2;
+    for (int Y = 0; Y < dh; Y++)
+      for (int X = 0; X < dw; X++)
+        put(ox + X, oy + Y, rgba + ((size_t)(Y * h / dh) * w + X * w / dw) * 4);
+    p4lcd::flush(0, 0, p4lcd::W, p4lcd::H);
+  } else {
+    for (int y = 0; y < h; y++)
+      for (int x = 0; x < w; x++) {
+        const uint8_t* p = rgba + ((size_t)y * w + x) * 4;
+        for (int yy = 0; yy < scale; yy++)
+          for (int xx = 0; xx < scale; xx++)
+            put(dx + x * scale + xx, dy + y * scale + yy, p);
+      }
+    p4lcd::flush(dx, dy, w * scale, h * scale);
+  }
+  free(rgba);
   return true;
 }
 static const Btn wxNoaa = {24, 76, 460, 64}, wxRadarBtn = {524, 76, 476, 64}, wxStop = {24, 156, 220, 56};
@@ -2418,7 +2557,7 @@ static int hit(int x, int y) {
   }
   if (kbOpen || frameOpen) return -1;
   if (readerOpen) {
-    if (p4lcd::inBtn(bClose,x,y)) return ID_CLOSE;
+    if (p4lcd::inBtn(rbClose,x,y)) return ID_CLOSE;
     if (p4lcd::inBtn(rbPrev,x,y)) return ID_RPREV;
     if (p4lcd::inBtn(rbNext,x,y)) return ID_RNEXT;
     if (p4lcd::inBtn(rbRead,x,y)) return ID_RREAD;
@@ -2522,7 +2661,7 @@ static int hit(int x, int y) {
     return -1;
   }
   if (hamOpen >= 0) {
-    if (p4lcd::inBtn(bClose, x, y)) return ID_CLOSE;
+    if (p4lcd::inBtn(hamClose, x, y)) return ID_CLOSE;
     if (p4lcd::inBtn(hamRefresh, x, y)) return ID_HAMREF;
     if ((hamOpen == HAM_APRS || hamOpen == HAM_SAT) && p4lcd::inBtn(hamModeBtn, x, y)) return ID_APRSMODE;
     return -1;
@@ -2696,9 +2835,9 @@ static void act(int id) {
     case ID_LOGBAND: logBand = (logBand + 1) % 13; drawLog(); return;
     case ID_LOGMODE: logMode = (logMode + 1) % 8; drawLog(); return;
     case ID_LOGADD: kbField = 10; kbBuf = ""; kbTitle = "Log QSO - callsign"; kbSym = true; kbOpen = true; drawKeyboard(); return;
-    case ID_MORSEMODE: morseMode = (morseMode + 1) % 6; morseMsg = ""; morseRevealed = false;
+    case ID_MORSEMODE: spkToneStop(); morseMode = (morseMode + 1) % 6; morseMsg = ""; morseRevealed = false;
                        if (morseMode == 5) { morseKey.setWpm(morseWpm); drawMorse(); } else { morseNext(); drawMorse(); } return;
-    case ID_MORSEPLAY: if (morseMode == 5) { morseKey.clear(); drawMorse(); }
+    case ID_MORSEPLAY: if (morseMode == 5) { spkToneStop(); morseKey.clear(); drawMorse(); }
                        else if (morseText.length()) morsePlayText(morseText); return;
     case ID_MORSENEXT: if (morseMode == 5) drawMorse(); else { morseNext(); drawMorse(); } return;
     case ID_MORSEREVEAL: morseRevealed = true; drawMorse(); return;
@@ -2796,17 +2935,54 @@ static void act(int id) {
                     Preferences e; if(e.begin("eqsl",false)){ e.putString("call",setEqCall); e.putString("pass",setEqPass); e.putString("qth",setEqQth); e.end(); }
                     eqslStartDownload(true); drawSettings(); return; }
     case ID_BOOKS: booksOpen = true; drawBooks(); return;
-    case ID_RPREV: readerOff = readerOff > 1600 ? readerOff - 1600 : 0; readerSave(); drawReader(); return;
-    case ID_RNEXT: readerOff += 1600; readerSave(); drawReader(); return;
-    case ID_RREAD: { String relay = kiwiCfg("relay", "");
-      if (relay.length()) { String t = readerChunk(readerOff, 600);
-        String enc; const char* hex = "0123456789ABCDEF";
-        for (size_t i = 0; i < t.length(); i++) { char c = t[i];
-          if (isalnum((uint8_t)c)) enc += c; else { enc += '%'; enc += hex[(uint8_t)c>>4]; enc += hex[(uint8_t)c&15]; } }
-        spkPlayUrl("http://" + relay + ":8766/tts.wav?text=" + enc, "Read aloud");
-      } else { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock());
-        p4lcd::text(24,486,"Set the PC relay IP on /websdr first (TTS runs on the PC).",F_INFO,WARN,BLACK); }
-      return; }
+    case ID_RPREV:
+      if (!readerHistory.empty()) { readerOff = readerHistory.back(); readerHistory.pop_back(); }
+      else readerOff = readerOff > 1600 ? readerOff - 1600 : 0;
+      readerMsg = ""; readerSave(); drawReader(); return;
+    case ID_RNEXT:
+      if (readerNextOff > readerOff) { readerHistory.push_back(readerOff); readerOff = readerNextOff; }
+      readerMsg = ""; readerSave(); drawReader(); return;
+    case ID_RREAD: {
+      // Direct online TTS, no PC relay: Google Translate's public
+      // translate_tts endpoint returns MP3 (<=200 chars per request), so
+      // the page is split into sentence chunks and queued as a playlist.
+      if (spkActive() && spkTitle() == "Read aloud") {
+        spkStop(); readerMsg = "Read aloud stopped."; drawReader(); return;
+      }
+      String t = readerChunk(readerOff, 2400);
+      String clean; bool lastSpace = true;
+      for (size_t i = 0; i < t.length(); i++) {
+        char c = t[i];
+        if (c == '_' || c == '*' || c == '#') continue;
+        if ((uint8_t)c < 32 || c == '\t') c = ' ';
+        if (c == ' ' && lastSpace) continue;
+        clean += c; lastSpace = c == ' ';
+      }
+      clean.trim();
+      std::vector<String> urls;
+      const char* hex = "0123456789ABCDEF";
+      size_t at = 0;
+      while (at < clean.length() && urls.size() < 14) {
+        size_t end = std::min(clean.length(), at + 170);
+        if (end < clean.length()) {
+          int cut = clean.lastIndexOf(". ", (unsigned int)end);
+          if (cut < (int)at + 60) cut = clean.lastIndexOf(' ', (unsigned int)end);
+          if (cut > (int)at) end = (size_t)cut + 1;
+        }
+        String part = clean.substring(at, end); part.trim(); at = end;
+        if (!part.length()) continue;
+        String enc;
+        for (size_t i = 0; i < part.length(); i++) {
+          uint8_t c = part[i];
+          if (isalnum(c) || c == '.' || c == ',' || c == '\'' || c == '-' || c == '!' || c == '?') enc += (char)c;
+          else { enc += '%'; enc += hex[c >> 4]; enc += hex[c & 15]; }
+        }
+        urls.push_back("https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=en&q=" + enc);
+      }
+      if (urls.empty()) { readerMsg = "Nothing to read on this page."; drawReader(); return; }
+      spkPlayUrls(urls, "Read aloud");
+      readerMsg = "Reading aloud (online TTS) - tap Read aloud again to stop.";
+      drawReader(); return; }
     case ID_SAVER: openSaver(true); return;   // Visualizer (front page)
     case ID_PHOTOSLIDE: frameStart(false, true); return;   // Photo Slide (front page)
     case ID_KIWI: kiwiOpen = true; drawKiwi(); return;
@@ -2821,11 +2997,11 @@ static void act(int id) {
     case ID_ALL: if (songView == 1 || songView == 2) { songView = 0; songFilter = ""; songSearch = ""; applySongView(); } playSongs(0, false); return;
     case ID_SHUFALL: if (songView == 1 || songView == 2) { songView = 0; songFilter = ""; songSearch = ""; applySongView(); } playSongs(-1, true); return;
     case ID_CLOSE: if (digiOpen) { digiOpen=false; digiSetActive(false); drawKiwi(); return; }
-                   if (readerOpen) { readerOpen=false; readerSave(); drawBooks(); return; }
+                   if (readerOpen) { readerOpen=false; readerMsg=""; spkStop(); readerSave(); drawBooks(); return; }
                    if (newsCatsOpen) { newsCatsOpen=false; drawSettings(); return; }
                    if (hamOpen >= 0) { hamOpen = -1; if (appsOpen) drawLauncher(); else drawMain(); return; }
                    if (logOpen) { logOpen = false; if (appsOpen) drawLauncher(); else drawMain(); return; }
-                   if (morseOpen) { morseOpen = false; spkKeyTone(false); if (appsOpen) drawLauncher(); else drawMain(); return; }
+                   if (morseOpen) { morseOpen = false; spkToneStop(); spkKeyTone(false); if (appsOpen) drawLauncher(); else drawMain(); return; }
                    if (dailyOpen) { dailyOpen=0; if (appsOpen) drawLauncher(); else { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn=true; drawMain(); } return; }
                    if (newsOpen) { newsOpen=false; newsSel=-1; if (setOpen) drawSettings(); else if (appsOpen) drawLauncher(); else { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn=true; drawMain(); } return; }
                    if (wxOpen) { wxOpen=false; if (setOpen) drawSettings(); else if (appsOpen) drawLauncher(); else { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn=true; drawMain(); } return; }
@@ -2892,7 +3068,7 @@ static void act(int id) {
           if (bookIsLv[i]) { drawWait("Starting audiobook..."); booksPlayLv(bookPaths[i]); drawBooks(); }   // stay in Books
           else { readerFile = bookPaths[i]; readerOff = 0;
             Preferences pr; if (pr.begin("reader",true)) { if (pr.getString("file","") == readerFile) readerOff = pr.getUInt("off",0); pr.end(); }
-            readerOpen = true; drawReader(); }
+            readerOpen = true; readerMsg = ""; readerHistory.clear(); drawReader(); }
         } return; }
       if (id >= ID_ROW && id < ID_ROW + ROWS && radioOpen) { int idx = radioTop + id - ID_ROW;
         if (radioCat == 0 && !radioSearchTerm.length()) {

@@ -91,6 +91,7 @@ static void onFix() {
     struct tm t = {}; t.tm_year = G.y - 1900; t.tm_mon = G.mo - 1; t.tm_mday = G.d; t.tm_hour = G.h; t.tm_min = G.mi; t.tm_sec = G.s;
     setenv("TZ", "UTC0", 1); tzset();
     time_t e = mktime(&t);
+    shelfSetTz();   // mktime above needed UTC; local time is Indianapolis
     if (e > 1700000000) { struct timeval tv = {e, 0}; settimeofday(&tv, nullptr); }
   }
   if (!isnan(G.speedKmh) && G.speedKmh > maxKmh && G.speedKmh < 1000) maxKmh = G.speedKmh;

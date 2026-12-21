@@ -18,6 +18,7 @@ static uint32_t s_at[HAM_KINDS] = {};
 static std::mutex s_mx;
 static std::vector<HamBand> s_outlook;
 static std::vector<HamSpot> s_spots;   // newest first, telnet spots kept between fetches
+static std::vector<HamActivator> s_activators;
 
 static void publish(int kind, std::vector<String> lines, const String& status) {
   std::lock_guard<std::mutex> lk(s_mx);
@@ -236,49 +237,71 @@ static void fetchDx() {
   publish(HAM_DX, L, host.length() ? stamp() + " (telnet failed, DXSummit)" : stamp());
 }
 
-// ---- POTA + SOTA activators
+// ---- POTA + SOTA activators (structured rows for the table screen)
+// SOTA: the old api2.sota.org.uk/api/spots/-1/all endpoint now returns a
+// single stub row with activatorCallsign/summitCode = "DEPRECATED" (that
+// is what Wayne saw). The current SOTAwatch API is on api-db2 with an
+// extra path segment: /api/spots/{count}/all/all, frequency as a JSON
+// number in MHz, summitName (not summitDetails), and type NORMAL/QRT/TEST
+// (null = normal). Verified live 2026-12-20.
+static String fmtMhz(double mhz) {
+  char b[24]; snprintf(b, sizeof b, "%.4f", mhz);
+  String o = b;
+  while (o.endsWith("0")) o.remove(o.length() - 1);
+  if (o.endsWith(".")) o += "0";
+  return o;
+}
 static void fetchPota() {
-  std::vector<String> L;
-  char b[180];
+  std::vector<HamActivator> rows;
   {
     JsonDocument f; f[0]["activator"] = true; f[0]["reference"] = true; f[0]["frequency"] = true;
-    f[0]["mode"] = true; f[0]["locationDesc"] = true; f[0]["name"] = true;
+    f[0]["mode"] = true; f[0]["locationDesc"] = true; f[0]["name"] = true; f[0]["comments"] = true;
     JsonDocument j(&psAlloc);
     if (getJson("https://api.pota.app/spot/activator", j, &f) && j.is<JsonArray>()) {
-      L.push_back("POTA activators:");
-      int n = 0;
       for (JsonVariantConst s : j.as<JsonArrayConst>()) {
-        snprintf(b, sizeof b, "  %-12s %-9s %9s %-5s %s",
-                 field(s, {"activator"}).c_str(), field(s, {"reference"}).c_str(),
-                 field(s, {"frequency"}).c_str(), field(s, {"mode"}).c_str(),
-                 field(s, {"locationDesc", "name"}).c_str());
-        L.push_back(b);
-        if (++n >= 10) break;
+        String call = field(s, {"activator"});
+        if (!call.length() || call == "DEPRECATED") continue;
+        double fr = field(s, {"frequency"}).toDouble();   // POTA: kHz string
+        if (fr > 1000) fr /= 1000.0;                      // -> MHz
+        String info = field(s, {"locationDesc", "name"});
+        rows.push_back({"POTA", call, field(s, {"reference"}),
+                        fr > 0 ? fmtMhz(fr) : String(""), field(s, {"mode"}), info});
+        if (rows.size() >= 24) break;
       }
-      if (!n) L.push_back("  none spotted right now");
     }
   }
   {
     JsonDocument f; f[0]["activatorCallsign"] = true; f[0]["summitCode"] = true; f[0]["frequency"] = true;
-    f[0]["mode"] = true; f[0]["summitDetails"] = true;
+    f[0]["mode"] = true; f[0]["summitName"] = true; f[0]["type"] = true; f[0]["comments"] = true;
     JsonDocument j(&psAlloc);
-    if (getJson("https://api2.sota.org.uk/api/spots/-1/all", j, &f) && j.is<JsonArray>()) {
-      L.push_back("");
-      L.push_back("SOTA activators:");
-      int n = 0;
+    if (getJson("https://api-db2.sota.org.uk/api/spots/40/all/all", j, &f) && j.is<JsonArray>()) {
+      int added = 0;
       for (JsonVariantConst s : j.as<JsonArrayConst>()) {
-        snprintf(b, sizeof b, "  %-12s %-12s %9s %-5s",
-                 field(s, {"activatorCallsign"}).c_str(), field(s, {"summitCode"}).c_str(),
-                 field(s, {"frequency"}).c_str(), field(s, {"mode"}).c_str());
-        L.push_back(b);
-        if (++n >= 8) break;
+        String call = field(s, {"activatorCallsign"});
+        String type = field(s, {"type"});
+        if (!call.length() || call == "DEPRECATED") continue;
+        if (type == "QRT" || type == "TEST") continue;
+        double fr = s["frequency"].is<double>() ? s["frequency"].as<double>()
+                                                : field(s, {"frequency"}).toDouble();
+        HamActivator a{"SOTA", call, field(s, {"summitCode"}),
+                       fr > 0 ? fmtMhz(fr) : String(""), field(s, {"mode"}),
+                       field(s, {"summitName"})};
+        bool dup = false;   // RBN/self spots repeat the same activator+freq
+        for (auto& r : rows) if (r.prog == "SOTA" && r.call == a.call && r.ref == a.ref && r.freq == a.freq) dup = true;
+        if (dup) continue;
+        rows.push_back(a);
+        if (++added >= 16) break;
       }
-      if (!n) L.push_back("  none spotted right now");
     }
   }
-  if (L.empty()) { publish(HAM_POTA, {"Could not reach POTA/SOTA feeds.", "Check Wi-Fi and try Refresh."}, "fetch failed"); return; }
-  L.push_back("");
-  L.push_back("Sources: pota.app, SOTAwatch");
+  { std::lock_guard<std::mutex> lk(s_mx); s_activators = rows; }
+  std::vector<String> L;
+  if (rows.empty()) {
+    publish(HAM_POTA, {"No POTA/SOTA activators right now, or the feeds",
+                       "could not be reached. Check Wi-Fi and try Refresh."}, "no activators");
+    return;
+  }
+  for (auto& a : rows) L.push_back(a.prog + " " + a.call + " " + a.ref + " " + a.freq + " " + a.mode + " " + a.info);
   publish(HAM_POTA, L, stamp());
 }
 
@@ -298,36 +321,62 @@ static size_t s_mapLen[8] = {0};
 static int s_mapTx[8] = {0}, s_mapTy[8] = {0};
 static double s_mapOriginX = 0, s_mapOriginY = 0;   // viewport origin, world px at zoom 9
 static bool s_mapReady = false;
-static const int APRS_MAP_Z = 9, APRS_MAP_W = 976, APRS_MAP_H = 420;
+static const int APRS_MAP_Z = 9, APRS_MAP_W = 976, APRS_MAP_H = 408;   // y 80..488 on screen
 
 static double mercX(double lon, int z) { return (lon + 180.0) / 360.0 * (256 << z); }
 static double mercY(double lat, int z) {
   double r = lat * M_PI / 180.0;
   return (1.0 - log(tan(r) + 1.0 / cos(r)) / M_PI) / 2.0 * (256 << z);
 }
+// PSRAM sink for HTTPClient::writeToStream, which (unlike reading the raw
+// stream) de-chunks Transfer-Encoding: chunked bodies. Reading
+// getStreamPtr() directly -- the old code -- either failed the
+// Content-Length check or stored chunk framing as if it were PNG data,
+// leaving a blank basemap with only the station dots drawn.
+struct PsramSink : Stream {
+  uint8_t* b = nullptr; size_t len = 0, cap = 0; bool oom = false;
+  size_t write(uint8_t c) override { return write(&c, 1); }
+  size_t write(const uint8_t* data, size_t n) override {
+    if (len + n > 512 * 1024) { oom = true; return 0; }
+    if (len + n > cap) {
+      size_t ncap = cap ? cap : 65536;
+      while (ncap < len + n) ncap *= 2;
+      uint8_t* nb = (uint8_t*)heap_caps_realloc(b, ncap, MALLOC_CAP_SPIRAM);
+      if (!nb) { oom = true; return 0; }
+      b = nb; cap = ncap;
+    }
+    memcpy(b + len, data, n); len += n; return n;
+  }
+  int available() override { return 0; }
+  int read() override { return -1; }
+  int peek() override { return -1; }
+};
 static bool downloadPng(const String& url, uint8_t** out, size_t* outLen) {
   HTTPClient http; http.setTimeout(12000);
-  http.setUserAgent("TheShelf/1.22 (personal board; AC9HP)");
+  // OSM tile policy: identify the app; personal, occasional, SD-cached.
+  http.setUserAgent("TheShelf/1.22 (personal ESP32-P4 board; AC9HP)");
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   WiFiClientSecure tls; tls.setInsecure(); tls.setHandshakeTimeout(15);
-  if (!http.begin(tls, url)) return false;
+  if (!http.begin(tls, url)) { Serial.printf("[map] begin failed %s\n", url.c_str()); return false; }
   int code = http.GET();
-  int total = http.getSize();
-  if (code != 200 || total <= 0 || total > 512 * 1024) { http.end(); return false; }
-  uint8_t* b = (uint8_t*)heap_caps_malloc(total, MALLOC_CAP_SPIRAM);
-  if (!b) { http.end(); return false; }
-  WiFiClient* st = http.getStreamPtr();
-  int got = 0; uint32_t t0 = millis();
-  while (got < total && millis() - t0 < 15000) {
-    int a = st->available();
-    if (a > 0) { int r = st->read(b + got, std::min(total - got, a)); if (r > 0) { got += r; t0 = millis(); } }
-    else delay(5);
+  int total = http.getSize();   // -1 when the CDN answers chunked
+  if (code != 200) {
+    Serial.printf("[map] %s -> HTTP %d (size %d)\n", url.c_str(), code, total);
+    http.end(); return false;
   }
+  PsramSink sink;
+  int wrote = http.writeToStream(&sink);
   http.end();
-  if (got != total || memcmp(b, "\x89PNG", 4)) { free(b); return false; }
-  *out = b; *outLen = total; return true;
+  bool ok = !sink.oom && wrote > 100 && sink.len == (size_t)wrote &&
+            !memcmp(sink.b, "\x89PNG\r\n\x1a\n", 8) && !memcmp(sink.b + 12, "IHDR", 4);
+  Serial.printf("[map] %s -> %d, %u bytes%s\n", url.c_str(), code, (unsigned)sink.len, ok ? "" : " BAD");
+  if (!ok) { free(sink.b); return false; }
+  *out = sink.b; *outLen = sink.len; return true;
 }
 // Load a 4x2 tile set covering the viewport origin (world px at zoom z),
-// SD-cached in /Maps/base_<z>_<x>_<y>.png (downloaded on a miss).
+// SD-cached in /Maps/osm_<z>_<x>_<y>.png (downloaded on a miss). The
+// osm_ prefix also abandons any poisoned base_ tiles cached by the old
+// chunked-download bug.
 static int loadTiles(int z, double ox, double oy, uint8_t** png, size_t* len, int* txs, int* tys) {
   int tx0 = (int)floor(ox / 256), ty0 = (int)floor(oy / 256);
   int got = 0;
@@ -337,15 +386,15 @@ static int loadTiles(int z, double ox, double oy, uint8_t** png, size_t* len, in
     if (png[i]) { free(png[i]); png[i] = nullptr; len[i] = 0; }
     txs[i] = tx; tys[i] = ty;
     char cachePath[64];
-    snprintf(cachePath, sizeof cachePath, "/Maps/base_%d_%d_%d.png", z, tx, ty);
+    snprintf(cachePath, sizeof cachePath, "/Maps/osm_%d_%d_%d.png", z, tx, ty);
     uint8_t* b = nullptr; size_t n = 0;
     if (store && store->exists(cachePath)) {
       File cf = store->open(cachePath, FILE_READ);
       if (cf) {
         size_t sz = cf.size();
-        if (sz > 1000 && sz < 512 * 1024) {
+        if (sz > 100 && sz < 512 * 1024) {   // ocean/light tiles can be <1 KB
           b = (uint8_t*)heap_caps_malloc(sz, MALLOC_CAP_SPIRAM);
-          if (b && cf.read(b, sz) == sz && !memcmp(b, "\x89PNG", 4)) n = sz;
+          if (b && cf.read(b, sz) == sz && !memcmp(b, "\x89PNG\r\n\x1a\n", 8) && !memcmp(b + 12, "IHDR", 4)) n = sz;
           else { free(b); b = nullptr; }
         }
         cf.close();
@@ -354,8 +403,15 @@ static int loadTiles(int z, double ox, double oy, uint8_t** png, size_t* len, in
     }
     if (!b) {
       char url[160];
-      snprintf(url, sizeof url, "https://basemaps.cartocdn.com/light_all/%d/%d/%d.png", z, tx, ty);
-      if (downloadPng(url, &b, &n) && store) {
+      // OpenStreetMap standard tiles first (keyless; CARTO now wants an
+      // API key and watermarks keyless tiles), CARTO as fallback.
+      snprintf(url, sizeof url, "https://tile.openstreetmap.org/%d/%d/%d.png", z, tx, ty);
+      bool dl = downloadPng(url, &b, &n);
+      if (!dl) {
+        snprintf(url, sizeof url, "https://basemaps.cartocdn.com/rastertiles/light_all/%d/%d/%d.png", z, tx, ty);
+        dl = downloadPng(url, &b, &n);
+      }
+      if (dl && store) {
         mkdirs("/Maps");
         File cf = store->open(cachePath, FILE_WRITE);
         if (cf) { size_t w = cf.write(b, n); cf.close(); if (w != n) store->remove(cachePath); }
@@ -502,7 +558,7 @@ static size_t s_issLen[8] = {0};
 static int s_issTx[8] = {0}, s_issTy[8] = {0};
 static bool s_issMapReady = false;
 static const int ISS_MAP_Z = 2;
-static const double ISS_ORIGIN_X = 24, ISS_ORIGIN_Y = 256;   // world 1024px, viewport 976x420
+static const double ISS_ORIGIN_X = 24, ISS_ORIGIN_Y = 308;   // world 1024px, viewport 976x408
 static void issLoadMap() {
   if (s_issMapReady) return;
   int got = loadTiles(ISS_MAP_Z, ISS_ORIGIN_X, ISS_ORIGIN_Y, s_issPng, s_issLen, s_issTx, s_issTy);
@@ -591,6 +647,7 @@ String hamStatus(int kind) {
 }
 std::vector<HamBand> hamBandOutlook() { std::lock_guard<std::mutex> lk(s_mx); return s_outlook; }
 std::vector<HamSpot> hamDxSpots() { std::lock_guard<std::mutex> lk(s_mx); return s_spots; }
+std::vector<HamActivator> hamActivators() { std::lock_guard<std::mutex> lk(s_mx); return s_activators; }
 std::vector<AprsStation> aprsStations() { std::lock_guard<std::mutex> lk(s_mx); return s_aprs; }
 bool aprsMapInfo(int* zoom, double* ox, double* oy, float* clat, float* clon) {
   if (!s_mapReady) return false;

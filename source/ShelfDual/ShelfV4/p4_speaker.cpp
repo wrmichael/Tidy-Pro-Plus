@@ -69,33 +69,93 @@ struct LocalReader : SpkReader {
 struct HttpReader : SpkReader {
   WiFiClientSecure tls; WiFiClient plain; WiFiClient* c = nullptr;
   uint32_t gen = s_abortGen;
+  bool chunked = false, chunkDone = false;
+  long chunkLeft = -1;   // bytes left in current chunk; -1 = need size line
   ~HttpReader() override { if (c) c->stop(); }
   bool open(const String& url, String& err) {
-    bool https = url.startsWith("https://");
-    String rest = url.substring(https ? 8 : 7);
-    int sl = rest.indexOf('/'); String hostport = sl < 0 ? rest : rest.substring(0, sl);
-    String path = sl < 0 ? "/" : rest.substring(sl);
-    int colon = hostport.indexOf(':');
-    String host = colon < 0 ? hostport : hostport.substring(0, colon);
-    int port = colon < 0 ? (https ? 443 : 80) : hostport.substring(colon + 1).toInt();
-    if (https) { tls.setInsecure(); c = &tls; } else c = &plain;
-    c->setTimeout(6000);
-    if (!c->connect(host.c_str(), port)) { err = "stream didn't answer"; return false; }
-    c->printf("GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: TheShelf/1.22\r\nIcy-MetaData: 0\r\n\r\n", path.c_str(), host.c_str());
-    String line = c->readStringUntil('\n');
-    if (line.indexOf("200") < 0) { err = "stream refused: " + line; return false; }
-    while (c->connected()) { line = c->readStringUntil('\n'); if (line.length() <= 1) break; }
-    return true;
+    String u = url;
+    for (int hop = 0; hop < 4; hop++) {
+      bool https = u.startsWith("https://");
+      String rest = u.substring(https ? 8 : 7);
+      int sl = rest.indexOf('/'); String hostport = sl < 0 ? rest : rest.substring(0, sl);
+      String path = sl < 0 ? "/" : rest.substring(sl);
+      int colon = hostport.indexOf(':');
+      String host = colon < 0 ? hostport : hostport.substring(0, colon);
+      int port = colon < 0 ? (https ? 443 : 80) : hostport.substring(colon + 1).toInt();
+      if (https) { tls.setInsecure(); c = &tls; } else c = &plain;
+      c->setTimeout(6000);
+      if (!c->connect(host.c_str(), port)) { err = "stream didn't answer"; return false; }
+      // Google Translate TTS refuses non-browser user agents.
+      const char* ua = host.indexOf("google") >= 0
+        ? "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"
+        : "TheShelf/1.22";
+      c->printf("GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s\r\nIcy-MetaData: 0\r\nAccept: */*\r\nConnection: close\r\n\r\n",
+                path.c_str(), hostport.c_str(), ua);
+      String line = c->readStringUntil('\n');
+      int code = 0; { int sp = line.indexOf(' '); if (sp > 0) code = line.substring(sp + 1).toInt(); }
+      String loc; chunked = false; chunkDone = false; chunkLeft = -1;
+      while (c->connected()) {
+        String h = c->readStringUntil('\n'); if (h.length() <= 1) break;
+        String low = h; low.toLowerCase();
+        if (low.startsWith("location:")) { loc = h.substring(9); loc.trim(); }
+        if (low.indexOf("transfer-encoding:") >= 0 && low.indexOf("chunked") >= 0) chunked = true;
+      }
+      if ((code == 301 || code == 302 || code == 303 || code == 307 || code == 308) && loc.length()) {
+        c->stop();
+        if (loc.startsWith("http://") || loc.startsWith("https://")) u = loc;
+        else if (loc.startsWith("/")) u = String(https ? "https://" : "http://") + hostport + loc;
+        else { err = "stream redirect not followed"; return false; }
+        continue;
+      }
+      if (code != 200) { err = "stream refused: " + line; return false; }
+      return true;
+    }
+    err = "too many redirects"; return false;
   }
-  int read(uint8_t* buf, int n) override {   // fill as much as asked: tiny TLS reads starve the decoder (static)
+  // Raw socket read with the old fill behaviour.
+  int readRaw(uint8_t* buf, int n) {
     int got = 0; uint32_t t0 = millis();
     while (got < n && millis() - t0 < 6000) {
-      if (gen != s_abortGen) return got;          // stop/switch: release at once
+      if (gen != s_abortGen) return got;
       int a = c->available();
       if (a > 0) { int r = c->read(buf + got, std::min(n - got, a)); if (r > 0) { got += r; t0 = millis(); continue; } }
       if (!c->connected() && !c->available()) break;
-      if (got >= 1024) break;              // enough for a frame; don't stall playback
+      if (got >= 1024) break;
       delay(5);
+    }
+    return got;
+  }
+  int read(uint8_t* buf, int n) override {
+    if (!chunked) return readRaw(buf, n);
+    if (chunkDone) return 0;
+    int got = 0;
+    while (got < n) {
+      if (chunkLeft < 0) {   // chunk-size line (hex, optional ;ext)
+        String line; uint32_t t0 = millis();
+        while (millis() - t0 < 6000) {
+          if (gen != s_abortGen) return got;
+          if (c->available()) { char ch = (char)c->read(); if (ch == '\n') break; if (ch != '\r' && line.length() < 32) line += ch; t0 = millis(); }
+          else if (!c->connected()) break;
+          else delay(5);
+        }
+        long sz = strtol(line.c_str(), nullptr, 16);
+        if (sz <= 0) { chunkDone = true; break; }
+        chunkLeft = sz;
+      }
+      int want = std::min<long>(n - got, chunkLeft);
+      int r = readRaw(buf + got, want);
+      if (r <= 0) break;
+      got += r; chunkLeft -= r;
+      if (chunkLeft == 0) {   // trailing CRLF after the chunk
+        int seen = 0; uint32_t t0 = millis();
+        while (seen < 2 && millis() - t0 < 2000) {
+          if (c->available()) { c->read(); seen++; }
+          else if (!c->connected()) break;
+          else delay(2);
+        }
+        chunkLeft = -1;
+      }
+      if (got >= 1024) break;
     }
     return got;
   }
@@ -852,6 +912,11 @@ void spkAlarm() {   // three two-tone bursts, like a weather radio alert (respec
 static volatile uint32_t s_toneGen = 0;
 static volatile bool s_keyTone = false;
 bool spkToneBusy() { return s_keyTone; }
+// Unconditional stop: bump the generation so a segment task exits at its
+// next block (~11 ms) even when the key tone was never on. The old Close
+// path only called spkKeyTone(false), which early-returned when
+// s_keyTone was already false, so played Morse kept going after leaving.
+void spkToneStop() { s_keyTone = false; s_toneGen++; }
 static void toneTask(void* arg) {
   auto* job = (std::pair<std::vector<int>, int>*)arg;
   uint32_t gen = s_toneGen;
@@ -884,11 +949,11 @@ void spkToneSegments(const std::vector<int>& segs, int freqHz) {
   if (xTaskCreatePinnedToCore(toneTask, "cw tone", 4096, job, 4, nullptr, 1) != pdPASS) delete job;
 }
 void spkKeyTone(bool on, int freqHz) {
+  if (!on) { spkToneStop(); return; }
   if (!s_ok || s_muted) { s_keyTone = false; return; }
-  if (on == s_keyTone) return;
-  s_keyTone = on;
-  if (!on) { s_toneGen++; return; }
+  if (s_keyTone) return;
   spkStop();
+  s_keyTone = true;
   s_toneGen++;
   digitalWrite(PIN_AMP, HIGH);
   uint32_t gen = s_toneGen;
@@ -955,10 +1020,16 @@ void spkPrev() {
   s_at = s_at > 0 ? s_at - 1 : (int)s_order.size() - 1;
   s_paused = false; s_cmd = 1; s_changed++;
 }
-void spkStop() { spkAbort(); s_paused = false; s_cmd = 2; s_changed++; }
+void spkStop() { spkToneStop(); spkAbort(); s_paused = false; s_cmd = 2; s_changed++; }
 bool spkMuted() { return s_muted; }
-void spkSetMuted(bool m) { s_muted = m; s_pref.putBool("mute", m); codecVolume(); s_changed++;
+void spkSetMuted(bool m) { if (m) spkToneStop(); s_muted = m; s_pref.putBool("mute", m); codecVolume(); s_changed++;
   Serial.printf("[speaker] %s\n", m ? "muted (amp off)" : "on"); }
+void spkPlayUrls(const std::vector<String>& urls, const String& title) {
+  if (!s_ok || urls.empty()) return;
+  spkToneStop(); spkAbort();
+  { std::lock_guard<std::mutex> lk(s_mx); s_list = urls; s_titleOverride = title; makeOrder(0); }
+  s_paused = false; s_cmd = 1; s_changed++;
+}
 void spkPlayUrl(const String& url, const String& title) {
   if (!s_ok) return;
   s_kiwiRetries = 0; s_kiwiGoodSince = 0;
