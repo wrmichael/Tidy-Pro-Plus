@@ -687,7 +687,9 @@ static const char FOLDER_PAGE[] PROGMEM = R"HTML(<!doctype html><meta name=viewp
 <h2 style='font-family:Georgia,serif'>Upload a whole folder</h2>
 <p>Pick your music library folder (the one holding the artist folders). Every file
 uploads into the shelf keeping its <b>Artist/Album</b> folders. Files already there
-are skipped, so you can run it again to resume. Keep this page open until it finishes.</p>
+are skipped, so you can run it again to resume. Keep this page open until it finishes.
+Pictures are scaled in this browser to fit the board screen (1024x600, JPEG) first,
+so they load fast on the board; smaller photos are left as they are.</p>
 <p>Shelf: <select id=cat><option>Music</option><option>MIDI</option><option>Pictures</option>
 <option>Videos</option><option>Books</option><option>Games</option><option>Programs</option></select>
 <label><input type=checkbox id=drop checked> Drop the picked folder's own name
@@ -708,9 +710,9 @@ function rel(f){let p=f.webkitRelativePath||f.name;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function fetchT(url,opts,ms){const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),ms);
  try{return await fetch(url,{...(opts||{}),signal:ctl.signal});}finally{clearTimeout(to);}}
-async function uploadChunked(f){
+async function uploadChunked(f,rp){
  const CH=256*1024,qs='category='+encodeURIComponent($('cat').value)+'&name='+encodeURIComponent(f.name)
-  +'&relpath='+encodeURIComponent(rel(f))+'&total='+f.size;
+  +'&relpath='+encodeURIComponent(rp||rel(f))+'&total='+f.size;
  let offset=0;
  const status=async()=>{const st=await(await fetchT('/api/upload-status?'+qs,{},10000)).json();
   if(st.done)return st;offset=Math.min(st.have||0,f.size);return null;};
@@ -725,18 +727,55 @@ async function uploadChunked(f){
    if(!res.ok)throw new Error(j.error||('HTTP '+res.status));
    if(j.done)return j.skipped?'skipped':'saved';
    offset=Math.max(end,Math.min(j.have||end,f.size));fails=0;
-   $('stat').textContent=cur+' / '+files.length+'  '+rel(f)+'  '+Math.round(100*offset/f.size)+'%';
+   $('stat').textContent=cur+' / '+files.length+'  '+(rp||rel(f))+'  '+Math.round(100*offset/f.size)+'%';
   }catch(e){
    // Keep retrying through a board reboot / Wi-Fi rejoin (~minutes), resyncing
    // from the .part size each time: never restart the file, let alone the folder.
    if(++fails>24)return'failed';
-   $('log').textContent='connection dropped, retrying '+rel(f)+' ('+fails+')\n'+$('log').textContent.slice(0,4000);
+   $('log').textContent='connection dropped, retrying '+(rp||rel(f))+' ('+fails+')\n'+$('log').textContent.slice(0,4000);
    await sleep(Math.min(15000,1000*Math.pow(2,Math.min(fails,4))));
    try{const d=await status();if(d)return'skipped';}catch(_){}
   }
  }
  return stopped?'failed':'saved';}
-function send(f){return f.size?uploadChunked(f).catch(()=>'failed'):Promise.resolve('skipped');}
+const prepared=new Map();
+async function shrinkPic(f){
+ // Fit within the 1024x600 board screen, JPEG q0.85, never upscale (PNG kept
+ // only if it encodes smaller). Anything undecodable here (HEIC in Chrome)
+ // uploads as-is; the main web page shrinker handles those.
+ if($('cat').value!='Pictures'||!/\.(jpe?g|png|webp|bmp|avif)$/i.test(f.name))return null;
+ try{
+  const img=await createImageBitmap(f,{imageOrientation:'from-image'});
+  const sc=Math.min(1,1024/img.width,600/img.height);
+  if(sc>=1&&/\.jpe?g$/i.test(f.name)){img.close&&img.close();return null;}
+  const w=Math.max(1,Math.round(img.width*sc)),h=Math.max(1,Math.round(img.height*sc));
+  const cv=document.createElement('canvas');cv.width=w;cv.height=h;
+  const g=cv.getContext('2d');g.drawImage(img,0,0,w,h);img.close&&img.close();
+  const jpg=async()=>{g.globalCompositeOperation='destination-over';g.fillStyle='#fff';g.fillRect(0,0,w,h);
+   g.globalCompositeOperation='source-over';
+   return new Promise(r=>cv.toBlob(r,'image/jpeg',0.85));};
+  let blob,ext='.jpg';
+  if(/\.png$/i.test(f.name)){
+   const png=await new Promise(r=>cv.toBlob(r,'image/png'));
+   const j=await jpg();
+   if(png&&j&&png.size<j.size){blob=png;ext='.png';}else blob=j;
+  }else blob=await jpg();
+  if(!blob||(sc>=1&&blob.size>=f.size))return null;
+  const name=f.name.replace(/\.[^.]+$/,'')+ext;
+  return {file:new File([blob],name,{type:blob.type}),
+          rel:rel(f).replace(/[^/]*$/,name),note:' ('+w+'x'+h+')'};
+ }catch(e){return null;}
+}
+async function send(f,i){
+ if(!f.size)return'skipped';
+ if(!prepared.has(i))prepared.set(i,await shrinkPic(f));
+ const pr=prepared.get(i);
+ const up=pr?pr.file:f, rp=pr?pr.rel:rel(f);
+ const r=await uploadChunked(up,rp).catch(()=>'failed');
+ if(pr&&r=='saved')$('log').textContent='scaled '+rel(f)+' '+Math.round(f.size/1024)+' KB -> '
+  +Math.round(up.size/1024)+' KB'+pr.note+'\n'+$('log').textContent.slice(0,4000);
+ return r;
+}
 let cur=0;
 $('stop').onclick=()=>{stopped=true;};
 $('go').onclick=async()=>{stopped=false;$('go').disabled=true;$('stop').disabled=false;
@@ -749,7 +788,7 @@ $('go').onclick=async()=>{stopped=false;$('go').disabled=true;$('stop').disabled
   const still=[];
   for(const i of remaining){if(stopped){still.push(i);continue;}
    cur=done.size+1;const f=files[i];
-   const r=await send(f);
+   const r=await send(f,i);
    if(r=='saved'){saved++;done.add(i);}
    else if(r=='skipped'){skipped++;done.add(i);}
    else still.push(i);
