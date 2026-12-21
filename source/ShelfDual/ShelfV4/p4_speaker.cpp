@@ -654,6 +654,7 @@ static bool s_shuffle = false;
 static volatile bool s_paused = false;
 static volatile int s_cmd = 0;                      // 1: (re)start the song at s_at, 2: stop
 static volatile uint32_t s_changed = 1;
+static volatile bool s_toneActive = false;          // Morse sidetone task owns amp/I2S (player idle must not amp-off)
 static String s_title, s_lastErr;
 static volatile uint32_t s_posMs = 0, s_lenMs = 0;
 static volatile uint32_t s_pendingSeekMs = 0;
@@ -749,7 +750,10 @@ static void playerTask(void*) {
       s_changed++;
     }
     if (!src || s_paused) { for (int i = 0; i < 16; i++) s_viz[i] = s_viz[i] * 3 / 4;
-      if (ampOn) {                                   // settle on silence, then the amplifier off (no hiss)
+      if (ampOn && !s_toneActive) {                  // settle on silence, then the amplifier off (no hiss);
+                                                     // never while a Morse tone owns the speaker (it stops
+                                                     // the player first, and this idle pass used to write
+                                                     // silence + amp LOW over the tone: Callsign Copy silent)
         memset(buf, 0, N * 4);
         for (int k = 0; k < 6; ++k) s_i2s.write((uint8_t*)buf, N * 4);
         digitalWrite(PIN_AMP, LOW); ampOn = false;
@@ -951,13 +955,16 @@ bool spkToneBusy() { return s_keyTone; }
 // next block (~11 ms) even when the key tone was never on. The old Close
 // path only called spkKeyTone(false), which early-returned when
 // s_keyTone was already false, so played Morse kept going after leaving.
-void spkToneStop() { s_keyTone = false; s_toneGen++; }
+void spkToneStop() { s_keyTone = false; s_toneActive = false; s_toneGen++; }
+struct ToneJob { std::vector<int> segs; int freq; uint32_t gen; };
 static void toneTask(void* arg) {
-  auto* job = (std::pair<std::vector<int>, int>*)arg;
-  uint32_t gen = s_toneGen;
+  auto* job = (ToneJob*)arg;
+  uint32_t gen = job->gen;   // captured at start: reading s_toneGen here races a later stop/start
+  vTaskDelay(pdMS_TO_TICKS(50));   // let the player process the stop (codec rate back to 44.1k, src dropped)
+  if (gen == s_toneGen) digitalWrite(PIN_AMP, HIGH);
   static int16_t buf[1024];   // 512 stereo frames
   double phase = 0;
-  for (int seg : job->first) {
+  for (int seg : job->segs) {
     if (gen != s_toneGen) break;
     int ms = seg < 0 ? -seg : seg;
     int frames = ms * 44100 / 1000;
@@ -965,33 +972,44 @@ static void toneTask(void* arg) {
       int n = std::min(frames, 512);
       for (int i = 0; i < n; i++) {
         int16_t v = 0;
-        if (seg > 0) { phase += 2 * M_PI * job->second / 44100.0; v = (int16_t)(sin(phase) * 8000); }
+        if (seg > 0) { phase += 2 * M_PI * job->freq / 44100.0; v = (int16_t)(sin(phase) * 8000); }
         buf[i * 2] = v; buf[i * 2 + 1] = v;
       }
       s_i2s.write((uint8_t*)buf, n * 4);
       frames -= n;
     }
   }
+  if (gen == s_toneGen) { s_toneActive = false; digitalWrite(PIN_AMP, LOW); }
+  Serial.printf("[speaker] cw tone done gen %lu cur %lu\n", (unsigned long)gen, (unsigned long)s_toneGen);
   delete job;
   vTaskDelete(nullptr);
 }
 void spkToneSegments(const std::vector<int>& segs, int freqHz) {
+  Serial.printf("[speaker] cw tone segs %d freq %d ok %d muted %d vol %d\n",
+                (int)segs.size(), freqHz, (int)s_ok, (int)s_muted, s_vol);
   if (!s_ok || s_muted || segs.empty()) return;
-  spkStop();
-  s_toneGen++;
+  // Stop the player WITHOUT spkStop(): that bumped s_toneGen and queued a
+  // stop whose idle pass silenced + amp-offed over the tone (race).
+  s_keyTone = false;
+  uint32_t gen = ++s_toneGen;
+  s_toneActive = true;
+  spkAbort(); s_paused = false; s_cmd = 2; s_changed++;
   digitalWrite(PIN_AMP, HIGH);
-  auto* job = new std::pair<std::vector<int>, int>(segs, freqHz);
-  if (xTaskCreatePinnedToCore(toneTask, "cw tone", 4096, job, 4, nullptr, 1) != pdPASS) delete job;
+  auto* job = new ToneJob{segs, freqHz, gen};
+  if (xTaskCreatePinnedToCore(toneTask, "cw tone", 4096, job, 4, nullptr, 1) != pdPASS) {
+    delete job; s_toneActive = false;
+    Serial.println("[speaker] cw tone task create FAILED");
+  }
 }
 void spkKeyTone(bool on, int freqHz) {
   if (!on) { spkToneStop(); return; }
   if (!s_ok || s_muted) { s_keyTone = false; return; }
   if (s_keyTone) return;
-  spkStop();
   s_keyTone = true;
-  s_toneGen++;
+  s_toneActive = true;
+  spkAbort(); s_paused = false; s_cmd = 2; s_changed++;
   digitalWrite(PIN_AMP, HIGH);
-  uint32_t gen = s_toneGen;
+  uint32_t gen = ++s_toneGen;
   auto* job = new std::pair<uint32_t, int>(gen, freqHz);
   xTaskCreatePinnedToCore([](void* arg) {
     auto* j = (std::pair<uint32_t, int>*)arg;

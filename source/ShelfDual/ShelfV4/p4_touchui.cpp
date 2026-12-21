@@ -1824,14 +1824,28 @@ struct AppTile { const char* label; const char* sub; uint16_t color; int icon; i
 // act: 0-16 existing apps, 100-104 HamKind, 105 Morse trainer, 106 Logbook, 200+menu submenu
 static const AppTile MENU_TOP[] = {
   {"Media", "Music/books/photos", 0xF81F, 0, 201}, {"Ham Tools", "Radio apps", 0x07E8, 5, 202},
-  {"Daily", "Weather/news/comic", 0xFD20, 14, 203}, {"Games", "Snake/2048/mines", 0xFD20, 20, 204},
+  {"Daily", "Weather/news/comic", 0xFD20, 14, 203}, {"Games", "30 games, 2 pages", 0xFD20, 20, 204},
   {"Settings", "Wi-Fi/theme", 0x8C71, 10, 10}, {"Voice", "Mic / clap", 0x07FF, 11, 11},
 };
 static const AppTile MENU_GAMES[] = {
   {"Snake", "Eat and grow", 0x07E8, 20, 300}, {"Breakout", "Brick wall", 0xF800, 21, 301},
   {"2048", "Slide and merge", 0xFFE0, 22, 302}, {"Minesweeper", "Dig / flag", 0xC618, 23, 303},
   {"Memory Pairs", "Match 12 pairs", 0xF81F, 24, 304}, {"Callsign Copy", "Morse copy", 0x07FF, 25, 305},
+  {"Maze Muncher", "Pellets + ghosts", 0xFFE0, 20, 306}, {"Asteroids", "Blast the rocks", 0xC618, 21, 307},
+  {"Deep Delve", "Dungeon crawl", 0x8B45, 22, 308}, {"Invaders", "Defend the base", 0x07E0, 23, 309},
+  {"Pong", "Beat the AI", 0xFFFF, 24, 310}, {"Simon Says", "Tone memory", 0xF81F, 25, 311},
+  {"Falling Blocks", "Stack + clear", 0x07FF, 20, 312}, {"Frog Hop", "Cross traffic", 0x07E0, 21, 313},
+  {"Missile Cmd", "Save the cities", 0xFD20, 22, 314}, {"Blackjack", "Hit or stand", 0xF800, 23, 315},
+  {"Lunar Lander", "Touch down soft", 0xC618, 24, 316}, {"Lights Out", "All dark wins", 0xFFE0, 25, 317},
+  {"Connect Four", "Four in a row", 0xF800, 20, 318}, {"Whack-a-Pig", "45 second frenzy", 0xF81F, 21, 319},
+  {"Centipede", "Shoot the bug", 0x07E0, 22, 320}, {"Star Defender", "Diving foes", 0xF81F, 23, 321},
+  {"Sokoban", "Push the crates", 0xFD20, 24, 322}, {"Reversi", "Flip the discs", 0x07E0, 25, 323},
+  {"Tic-Tac-Toe", "Unbeatable AI", 0x07FF, 20, 324}, {"Dice Yahtzee", "13 rounds", 0xFFFF, 21, 325},
+  {"Hangman", "Ham words", 0xC618, 22, 326}, {"Flappy", "Mind the pipes", 0xFFE0, 23, 327},
+  {"Bomber", "Blast the arena", 0xFD20, 24, 328}, {"Doodle Hop", "Climb forever", 0xF81F, 25, 329},
 };
+static int gamesPage = 0;   // Games submenu paging: 20 tiles/page, Close returns to same page
+static const int GAMES_PER_PAGE = 20;
 static const AppTile MENU_MEDIA[] = {
   {"Music", "Songs", 0xF81F, 0, 0}, {"Books", "Audiobooks", 0xFD20, 1, 1},
   {"Photos", "Pictures", 0x07FF, 2, 2}, {"Videos", "MJPEG", 0x2FE8, 3, 3},
@@ -1862,7 +1876,7 @@ static const AppTile* menuTiles(int menu, int* n) {
 static const char* menuName(int menu) {
   return menu == 1 ? "Media" : menu == 2 ? "Ham Tools" : menu == 3 ? "Daily" : menu == 4 ? "Games" : "Apps";
 }
-static const int NAPPS = 12;   // most tiles in any menu (touch ID range)
+static const int NAPPS = 20;   // most tiles in any menu (touch ID range)
 static Btn appTileBtn(int i) { return { 24 + (i % 5) * 196, 56 + (i / 5) * 104, 184, 98 }; }  // 5 cols, grid ends 466: banner strip 478, Close 534
 static const Btn appClose = {860, 534, 140, 56};
 static void drawAppIcon(int i, int cx, int cy, uint16_t c) {
@@ -1894,8 +1908,10 @@ static void drawAppIcon(int i, int cx, int cy, uint16_t c) {
 }
 static void drawAppTile(int i, bool pressed = false) {
   int n; const AppTile* tiles = menuTiles(appMenu, &n);
-  if (i < 0 || i >= n) return;
-  Btn b = appTileBtn(i);
+  int off = appMenu == 4 ? gamesPage * GAMES_PER_PAGE : 0;
+  if (i < 0 || off + i >= n) return;
+  i += off;
+  Btn b = appTileBtn(i - off);
   uint16_t face = pressed ? INK : FACE;
   p4lcd::roundRect(b.x, b.y, b.w, b.h, 18, EDGE);
   p4lcd::roundRect(b.x + 2, b.y + 2, b.w - 4, b.h - 4, 16, face);
@@ -1913,7 +1929,16 @@ static void drawLauncher() {
   p4lcd::text(24, 14, menuName(appMenu), F_TITLE, INK, BLACK);
   p4lcd::text(300, 22, appMenu ? "Close returns to Apps" : "tap a group - Close returns here from each app", F_INFO, DIM, BLACK);
   int n; menuTiles(appMenu, &n);
-  for (int i = 0; i < n; i++) drawAppTile(i);
+  int pages = appMenu == 4 ? (n + GAMES_PER_PAGE - 1) / GAMES_PER_PAGE : 1;
+  if (gamesPage >= pages) gamesPage = pages - 1;
+  int shown = appMenu == 4 ? min(GAMES_PER_PAGE, n - gamesPage * GAMES_PER_PAGE) : n;
+  for (int i = 0; i < shown; i++) drawAppTile(i);
+  if (pages > 1) {
+    p4lcd::button({24, 534, 150, 56}, "< Prev", F_BTN, FACE, INK, EDGE);
+    p4lcd::button({190, 534, 150, 56}, "Next >", F_BTN, FACE, INK, EDGE);
+    char pb[32]; snprintf(pb, sizeof pb, "Page %d of %d", gamesPage + 1, pages);
+    p4lcd::text(370, 550, pb, F_INFO, DIM, BLACK);
+  }
   p4lcd::button(appClose, appMenu ? "Back" : "Close", F_BTN, FACE, INK, EDGE);
 }
 
@@ -2899,8 +2924,13 @@ static int hit(int x, int y) {
   }
   if (appsOpen) {
     if (p4lcd::inBtn(appClose, x, y)) return ID_CLOSE;
+    if (appMenu == 4) {   // Games paging (IDs just past the tile range)
+      if (p4lcd::inBtn({24, 534, 150, 56}, x, y)) return ID_APP + NAPPS;
+      if (p4lcd::inBtn({190, 534, 150, 56}, x, y)) return ID_APP + NAPPS + 1;
+    }
     int n; menuTiles(appMenu, &n);
-    for (int i = 0; i < n; i++) if (p4lcd::inBtn(appTileBtn(i), x, y)) return ID_APP + i;
+    int shown = appMenu == 4 ? min(GAMES_PER_PAGE, n - gamesPage * GAMES_PER_PAGE) : n;
+    for (int i = 0; i < shown; i++) if (p4lcd::inBtn(appTileBtn(i), x, y)) return ID_APP + i;
     return -1;
   }
   if (p4lcd::inBtn(bApps, x, y)) return ID_APPS;
@@ -3182,9 +3212,15 @@ static void act(int id) {
           drawNewsCats(); return; }
         if (newsOpen) { newsSel = (id - ID_MROW == 20) ? -1 : id - ID_MROW; drawNews(); return; }
         mediaPlay(mediaTop + id - ID_MROW); return; }
+      if (id == ID_APP + NAPPS || id == ID_APP + NAPPS + 1) {   // Games Prev/Next page
+        int n; menuTiles(4, &n);
+        int pages = (n + GAMES_PER_PAGE - 1) / GAMES_PER_PAGE;
+        gamesPage = (gamesPage + (id == ID_APP + NAPPS ? pages - 1 : 1)) % pages;
+        drawLauncher(); return;
+      }
       if (id >= ID_APP && id < ID_APP + NAPPS) {
         int n; const AppTile* tiles = menuTiles(appMenu, &n);
-        int i = id - ID_APP;
+        int i = id - ID_APP + (appMenu == 4 ? gamesPage * GAMES_PER_PAGE : 0);
         if (i >= n) return;
         int a = tiles[i].act;
         if (a >= 300 && a < 300 + GAME_KINDS) { gameOpen(a - 300); return; }   // game tile
@@ -3700,7 +3736,7 @@ bool p4UiTick() {
           if (id == ID_SAVE || id == ID_HOT) drawWait("Restarting...");
           else if (id == ID_EQDL) drawWait("Starting eQSL download...");
           else if (id == ID_FRAME || id == ID_EQFRAME || id == ID_PHOTOSLIDE) drawWait("Scanning pictures...");
-          else if (id >= ID_APP && (id - ID_APP == 2 || id - ID_APP == 3 || id - ID_APP == 4)) drawWait("Scanning media...");
+          else if (appMenu == 1 && id >= ID_APP && (id - ID_APP == 2 || id - ID_APP == 3 || id - ID_APP == 4)) drawWait("Scanning media...");
           else if (mediaOpen && id >= ID_MROW && id < ID_MROW + 7) drawWait("Loading photo...");
           else if (id == ID_KPLAY || id == ID_DIGIBAND || (id >= ID_DIGIMODE && id < ID_DIGIMODE + DIGI_NMODES)) drawWait("Connecting to KiwiSDR...");
           else if (radioOpen && id >= ID_ROW) drawWait("Connecting to station...");

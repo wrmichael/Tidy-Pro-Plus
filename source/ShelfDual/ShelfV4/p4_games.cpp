@@ -21,17 +21,22 @@
 static const uint16_t BLACK = 0x0000;
 static const uint16_t BG = 0x0841, PLATE = 0x10A2, FACE = 0x2124, INK = 0xE7DF,
                       EDGE = 0x3A6B, ACCENT = 0x07E8, DIM = 0x8C71, WARN = 0xFD20;
-static const p4lcd::Btn bRestart = {24, 516, 180, 64}, bAux = {220, 516, 200, 64},
+static const p4lcd::Btn bRestart = {24, 516, 180, 64}, bAux = {220, 516, 200, 64}, bAux2 = {436, 516, 180, 64},
                        bCloseG = {860, 516, 140, 64};
 // direction pad (Snake / 2048)
 static const p4lcd::Btn padBtn[4] = {{856, 116, 96, 84}, {748, 208, 96, 84},
                                      {964 - 96, 208, 96, 84}, {856, 300, 96, 84}};  // up left right down
 static const char* GAME_NAMES[GAME_KINDS] = {"Snake", "Breakout", "2048",
-                                             "Minesweeper", "Memory Pairs", "Callsign Copy"};
+  "Minesweeper", "Memory Pairs", "Callsign Copy", "Maze Muncher", "Asteroids",
+  "Deep Delve", "Invaders", "Pong", "Simon Says", "Falling Blocks", "Frog Hop",
+  "Missile Cmd", "Blackjack", "Lunar Lander", "Lights Out", "Connect Four",
+  "Whack-a-Pig", "Centipede", "Star Defender", "Sokoban", "Reversi",
+  "Tic-Tac-Toe", "Dice Yahtzee", "Hangman", "Flappy", "Bomber", "Doodle Hop"};
 
 static int gKind = -1;
 static bool gOver = false, gWon = false, gPaused = false;
 static int gScore = 0, gBest[GAME_KINDS] = {0};
+static int gTapX = 0, gTapY = 0;
 static String gMsg;
 static std::mt19937 gRng;
 static bool gRngSeeded = false;
@@ -260,8 +265,10 @@ static void mpTap(int i) {
 static String ccAnswer, ccChoice[4];
 static int ccStreak = 0;
 static void ccPlay() {
-  if (ccAnswer.length())
-    spkToneSegments(cwt::play(ccAnswer.c_str(), 20, 14), 600);
+  if (!ccAnswer.length()) return;
+  Serial.printf("[games] callsign copy play muted %d\n", (int)spkMuted());
+  if (spkMuted()) gMsg = "Speaker is muted - unmute (SPK) to hear the call";
+  spkToneSegments(cwt::play(ccAnswer.c_str(), 20, 14), 600);
 }
 static void ccNewRound() {
   if (!gRngSeeded) { gRng.seed(esp_random()); gRngSeeded = true; }
@@ -286,6 +293,713 @@ static void ccTap(int i) {
   }
 }
 
+// ---------- Maze Muncher ----------
+static const char* MZ_MAP[15] = {
+"#####################",
+"#........#........o#",
+"#.##.###.#.###.##.#.#",
+"#.................#.#",
+"#.##.#.#####.#.##.#.#",
+"#....#...#...#....#.#",
+"####.### # ###.####.#",
+"   #.#       #.#    ",
+"####.# ##### #.####.#",
+"#........#........#.#",
+"#.##.###.#.###.##.#.#",
+"#o.#.....P.....#.o#.#",
+"##.#.#.#####.#.#.##.#",
+"#....#...#...#....#.#",
+"#####################"};
+static const int MZ_W=21,MZ_H=15,MZ_C=28,MZ_X=24,MZ_Y=64;
+static uint8_t mzPel[MZ_W*MZ_H]; static int mzPX,mzPY,mzDir,mzWant,mzLives,mzLevel,mzLeft,mzFright;
+static int mzGX[4],mzGY[4],mzGD[4]; static uint32_t mzStepAt=0;
+static bool mzWall(int x,int y){ if(y==7&&(x<0||x>=MZ_W)) return false; if(x<0||x>=MZ_W||y<0||y>=MZ_H) return true; return MZ_MAP[y][x]=='#'; }
+static void mzPlace(){ mzPX=10;mzPY=11;mzDir=mzWant=1; const int gx[4]={9,10,11,10},gy[4]={7,7,7,6}; for(int i=0;i<4;i++){mzGX[i]=gx[i];mzGY[i]=gy[i];mzGD[i]=i;} }
+static void mzReset(){ mzLives=3;mzLevel=1;gScore=0;mzLeft=0;mzFright=0;
+  for(int y=0;y<MZ_H;y++)for(int x=0;x<MZ_W;x++){char c=MZ_MAP[y][x];mzPel[y*MZ_W+x]=(c=='.')?1:(c=='o')?2:0;if(mzPel[y*MZ_W+x])mzLeft++;}
+  mzPlace(); mzStepAt=millis()+170; }
+static void mzStep(){ static const int DX[4]={0,-1,1,0},DY[4]={-1,0,0,1};
+  if(!mzWall(mzPX+DX[mzWant],mzPY+DY[mzWant])) mzDir=mzWant;
+  int nx=mzPX+DX[mzDir],ny=mzPY+DY[mzDir];
+  if(ny==7){ if(nx<0)nx=MZ_W-1; if(nx>=MZ_W)nx=0; }
+  if(!mzWall(nx,ny)){mzPX=nx;mzPY=ny;}
+  uint8_t p=mzPel[mzPY*MZ_W+mzPX];
+  if(p){mzPel[mzPY*MZ_W+mzPX]=0;mzLeft--;gScore+=p==2?50:10;if(p==2)mzFright=40;
+    if(!mzLeft){mzLevel++;gMsg="Level "+String(mzLevel);int sc=gScore,lv=mzLives,le=mzLevel;mzReset();gScore=sc;mzLives=lv;mzLevel=le;return;}}
+  if(mzFright)mzFright--;
+  for(int i=0;i<4;i++){ // ghost: pick non-wall dir minimizing (or maximizing if frightened) distance, no reverse unless stuck
+    int best=-1,bestV=mzFright?-9999:9999;
+    for(int d=0;d<4;d++){ if(d==(mzGD[i]^3)&&rnd(4)) continue; int tx=mzGX[i]+DX[d],ty=mzGY[i]+DY[d];
+      if(ty==7){if(tx<0)tx=MZ_W-1;if(tx>=MZ_W)tx=0;}
+      if(mzWall(tx,ty))continue;
+      int tx2=(i==1)?mzPX+DX[mzDir]*3:mzPX, ty2=(i==1)?mzPY+DY[mzDir]*3:mzPY;
+      if(i>=2&&(millis()/6000+i)%2){tx2=i==2?1:MZ_W-2;ty2=1;}
+      int v=abs(tx-tx2)+abs(ty-ty2)+rnd(3);
+      if(mzFright?(v>bestV):(v<bestV)){bestV=v;best=d;} }
+    if(best>=0){mzGD[i]=best;mzGX[i]+=DX[best];mzGY[i]+=DY[best];
+      if(mzGY[i]==7){if(mzGX[i]<0)mzGX[i]=MZ_W-1;if(mzGX[i]>=MZ_W)mzGX[i]=0;}}
+    if(mzGX[i]==mzPX&&mzGY[i]==mzPY){
+      if(mzFright){gScore+=200;mzGX[i]=10;mzGY[i]=7;gMsg="Ghost munched!";}
+      else if(--mzLives<=0){gOver=true;gMsg="Game over - tap Restart";saveBest();return;}
+      else {gMsg=String(mzLives)+" lives left";mzPlace();return;}
+    } }
+}
+// ---------- Asteroids ----------
+struct Rock{float x,y,vx,vy;int r;bool on;}; static Rock asRock[24];
+struct Shot{float x,y,vx,vy;int life;bool on;}; static Shot asShot[8];
+static float asX,asY,asVX,asVY,asAng; static int asLives,asWave; static uint32_t asFrameAt=0,asInvuln=0;
+static void asSpawn(int n){int made=0;for(auto&r:asRock){if(made>=n)break;if(r.on)continue;
+  r.x=rnd(900)+60;r.y=rnd(360)+90;if(fabsf(r.x-asX)<160)r.x+=300;
+  float a=rnd(628)/100.0f,sp=0.7f+rnd(12)/10.0f;r.vx=cosf(a)*sp;r.vy=sinf(a)*sp;r.r=42;r.on=true;made++;}}
+static void asReset(){asX=380;asY=280;asVX=asVY=0;asAng=-1.57f;asLives=3;asWave=1;
+  for(auto&r:asRock)r.on=false;for(auto&s:asShot)s.on=false;asSpawn(4);asInvuln=millis()+2000;asFrameAt=millis();}
+static void asFire(){for(auto&s:asShot)if(!s.on){s.x=asX+cosf(asAng)*20;s.y=asY+sinf(asAng)*20;
+  s.vx=cosf(asAng)*8+asVX;s.vy=sinf(asAng)*8+asVY;s.life=55;s.on=true;break;}}
+static void asStep(){asX+=asVX;asY+=asVY;asVX*=0.995f;asVY*=0.995f;
+  if(asX<24)asX=740;if(asX>740)asX=24;if(asY<64)asY=500;if(asY>500)asY=64;
+  int alive=0;
+  for(auto&r:asRock){if(!r.on)continue;alive++;r.x+=r.vx;r.y+=r.vy;
+    if(r.x<0)r.x=760;if(r.x>760)r.x=0;if(r.y<50)r.y=510;if(r.y>510)r.y=50;
+    if(millis()>asInvuln&&fabsf(r.x-asX)<r.r&&fabsf(r.y-asY)<r.r){
+      if(--asLives<=0){gOver=true;gMsg="Ship lost - tap Restart";saveBest();return;}
+      gMsg=String(asLives)+" ships left";asX=380;asY=280;asVX=asVY=0;asInvuln=millis()+2500;}}
+  for(auto&s:asShot){if(!s.on)continue;s.x+=s.vx;s.y+=s.vy;if(--s.life<=0){s.on=false;continue;}
+    for(auto&r:asRock){if(r.on&&fabsf(r.x-s.x)<r.r&&fabsf(r.y-s.y)<r.r){s.on=false;gScore+=r.r>30?20:r.r>18?50:100;
+      if(r.r>16){int nr=r.r/2;float vx=r.vx,vy=r.vy,x=r.x,y=r.y;r.r=nr;r.vx=-vy*1.4f;r.vy=vx*1.4f;
+        for(auto&q:asRock)if(!q.on){q={x,y,vy*1.4f,-vx*1.4f,nr,true};break;}}
+      else r.on=false;break;}}}
+  if(!alive){asWave++;gMsg="Wave "+String(asWave);asSpawn(3+asWave);}
+}
+// ---------- Deep Delve (Moria-like) ----------
+static const int DV_W=34,DV_H=16; static char dvMap[DV_H][DV_W+1];
+static int dvX,dvY,dvHP,dvDepth,dvGold; static uint8_t dvMon[DV_W*DV_H],dvMonHP[DV_W*DV_H];
+static void dvGen(){for(int y=0;y<DV_H;y++){for(int x=0;x<DV_W;x++)dvMap[y][x]='#';dvMap[y][DV_W]=0;}
+  memset(dvMon,0,sizeof dvMon);
+  int x=2,y=2;dvX=x;dvY=y;
+  for(int i=0;i<420;i++){dvMap[y][x]='.';int d=rnd(4);x+=d==1?-1:d==2?1:0;y+=d==0?-1:d==3?1:0;
+    if(x<1)x=1;if(x>DV_W-2)x=DV_W-2;if(y<1)y=1;if(y>DV_H-2)y=DV_H-2;}
+  // rooms
+  for(int r=0;r<6;r++){int rx=1+rnd(DV_W-8),ry=1+rnd(DV_H-5);
+    for(int j=0;j<3;j++)for(int i=0;i<6;i++)dvMap[ry+j][rx+i]='.';}
+  dvMap[dvY][dvX]='.';
+  auto place=[&](char c,int n){int k=0,g=0;while(k<n&&g++<500){int px=1+rnd(DV_W-2),py=1+rnd(DV_H-2);
+    if(dvMap[py][px]=='.'&&!(px==dvX&&py==dvY)){dvMap[py][px]=c;k++;}}};
+  place('>',1);place('$',6+dvDepth);place('!',3);
+  int nm=5+dvDepth*2;for(int i=0,g=0;i<nm&&g<500;g++){int px=1+rnd(DV_W-2),py=1+rnd(DV_H-2);
+    if(dvMap[py][px]=='.'&&abs(px-dvX)+abs(py-dvY)>6&&!dvMon[py*DV_W+px]){
+      dvMon[py*DV_W+px]=1+rnd(3);dvMonHP[py*DV_W+px]=3+dvDepth+rnd(4);i++;}}
+}
+static void dvReset(){dvHP=24;dvDepth=1;dvGold=0;gScore=0;dvGen();}
+static void dvMove(int dx,int dy){int nx=dvX+dx,ny=dvY+dy;
+  if(nx<0||ny<0||nx>=DV_W||ny>=DV_H||dvMap[ny][nx]=='#'){gMsg="Solid rock.";return;}
+  int mi=ny*DV_W+nx;
+  if(dvMon[mi]){int dmg=2+rnd(5);dvMonHP[mi]-=dmg;
+    if(dvMonHP[mi]<=0){dvMon[mi]=0;int g=5+rnd(20)+dvDepth*3;dvGold+=g;gScore+=25+dvDepth*5;
+      gMsg="Slain! +"+String(g)+" gold";}
+    else gMsg="You hit for "+String(dmg);
+  } else {dvX=nx;dvY=ny;char c=dvMap[ny][nx];
+    if(c=='$'){int g=10+rnd(30);dvGold+=g;gScore+=10;dvMap[ny][nx]='.';gMsg="+"+String(g)+" gold";}
+    else if(c=='!'){dvHP+=8;if(dvHP>30)dvHP=30;dvMap[ny][nx]='.';gMsg="Potion! HP "+String(dvHP);}
+    else if(c=='>'){dvDepth++;gScore+=100;gMsg="Down to depth "+String(dvDepth);dvGen();return;}
+    else gMsg="";}
+  // monsters shuffle toward player if close
+  static uint8_t nm[DV_W*DV_H];memcpy(nm,dvMon,sizeof nm);
+  for(int y=0;y<DV_H;y++)for(int x=0;x<DV_W;x++){int i=y*DV_W+x;if(!dvMon[i])continue;
+    if(abs(x-dvX)+abs(y-dvY)<=1){int dmg=1+rnd(3)+dvDepth/3;dvHP-=dmg;gMsg="Monster hits you for "+String(dmg);
+      if(dvHP<=0){gOver=true;gScore+=dvGold;gMsg="You died at depth "+String(dvDepth)+" - Restart";saveBest();return;}}
+    else if(abs(x-dvX)+abs(y-dvY)<7&&rnd(2)){int mx=x+(dvX>x?1:dvX<x?-1:0),my=y+(dvY>y?1:dvY<y?-1:0);
+      if(dvMap[my][mx]!='#'&&!nm[my*DV_W+mx]&&!(mx==dvX&&my==dvY)){nm[my*DV_W+mx]=dvMon[i];dvMonHP[my*DV_W+mx]=dvMonHP[i];nm[i]=0;}}}
+  memcpy(dvMon,nm,sizeof nm);
+}
+
+// ---------- Invaders ----------
+static uint8_t ivAlien[5][10]; static float ivX,ivY,ivPX; static int ivDir,ivLives,ivWave;
+static Shot ivShot[4],ivBomb[6]; static uint32_t ivFrameAt=0,ivStepAt=0;
+static void ivReset(){for(int r=0;r<5;r++)for(int c=0;c<10;c++)ivAlien[r][c]=1;
+  ivX=90;ivY=90;ivDir=1;ivPX=380;ivLives=3;ivWave=1;
+  for(auto&s:ivShot)s.on=false;for(auto&s:ivBomb)s.on=false;ivFrameAt=millis();}
+static void ivFire(){for(auto&s:ivShot)if(!s.on){s={ivPX,468,0,-9,80,true};break;}}
+static void ivStep(){bool edge=false;int alive=0;
+  for(int r=0;r<5;r++)for(int c=0;c<10;c++)if(ivAlien[r][c]){alive++;
+    float x=ivX+c*58;if(x<40||x>700)edge=true;}
+  if(edge){ivDir=-ivDir;ivY+=16;} ivX+=ivDir*(1.2f+ivWave*0.3f);
+  if(rnd(40)==0)for(auto&b:ivBomb)if(!b.on){int c=rnd(10);b={ivX+c*58,ivY+4*44+20,0,4.5f,120,true};break;}
+  for(auto&s:ivShot){if(!s.on)continue;s.y+=s.vy;if(s.y<60)s.on=false;
+    for(int r=0;r<5&&s.on;r++)for(int c=0;c<10;c++)if(ivAlien[r][c]){
+      float x=ivX+c*58,y=ivY+r*44;
+      if(fabsf(s.x-x)<24&&fabsf(s.y-y)<18){ivAlien[r][c]=0;s.on=false;gScore+=(5-r)*10;break;}}}
+  for(auto&b:ivBomb){if(!b.on)continue;b.y+=b.vy;
+    if(b.y>460&&b.y<492&&fabsf(b.x-ivPX)<30){b.on=false;
+      if(--ivLives<=0){gOver=true;gMsg="Base destroyed - Restart";saveBest();return;}
+      gMsg=String(ivLives)+" bases left";}
+    if(b.y>505)b.on=false;}
+  if(ivY+4*44>440){gOver=true;gMsg="They landed! Restart";saveBest();return;}
+  if(!alive){ivWave++;int sc=gScore,lv=ivLives;ivReset();gScore=sc;ivLives=lv;ivWave=ivWave;gMsg="Wave "+String(ivWave);}
+}
+// ---------- Pong ----------
+static float pgBX,pgBY,pgVX,pgVY,pgPY,pgAY; static int pgPS,pgAS; static uint32_t pgFrameAt=0;
+static void pgReset(){pgBX=380;pgBY=280;pgVX=5;pgVY=3;pgPY=pgAY=280;pgPS=pgAS=0;pgFrameAt=millis();}
+static void pgStep(){pgBX+=pgVX;pgBY+=pgVY;
+  if(pgBY<76){pgBY=76;pgVY=fabsf(pgVY);} if(pgBY>492){pgBY=492;pgVY=-fabsf(pgVY);}
+  pgAY+=(pgBY-pgAY)*0.07f; if(pgAY<110)pgAY=110; if(pgAY>460)pgAY=460;
+  if(pgVX<0&&pgBX<64&&fabsf(pgBY-pgPY)<58){pgVX=fabsf(pgVX)*1.04f;pgVY+=(pgBY-pgPY)/14;pgBX=64;}
+  if(pgVX>0&&pgBX>700&&fabsf(pgBY-pgAY)<58){pgVX=-fabsf(pgVX)*1.04f;pgVY+=(pgBY-pgAY)/14;pgBX=700;}
+  if(pgBX<20){pgAS++;pgBX=380;pgBY=280;pgVX=5;pgVY=3;}
+  if(pgBX>744){pgPS++;gScore=pgPS*100;pgBX=380;pgBY=280;pgVX=-5;pgVY=-3;}
+  if(pgPS>=7||pgAS>=7){gOver=true;gWon=pgPS>pgAS;gMsg=gWon?"You win!":"AI wins - Restart";saveBest();}
+}
+// ---------- Simon Says ----------
+static uint8_t smSeq[64]; static int smLen,smPos,smShow; static uint32_t smAt=0; static bool smInput=false;
+static const int SM_FREQ[4]={392,523,659,784};
+static void smTone(int i){int seg[2]={260,-40};std::vector<int> v(seg,seg+2);spkToneSegments(v,SM_FREQ[i]);}
+static void smReset(){smLen=1;smSeq[0]=rnd(4);smPos=0;smShow=0;smInput=false;smAt=millis()+700;gMsg="Watch...";}
+static void smTap(int i){if(!smInput||gOver)return;smTone(i);
+  if(i!=smSeq[smPos]){gOver=true;gMsg="Wrong pad - Restart";saveBest();return;}
+  if(++smPos>=smLen){gScore=smLen*50;smLen++;if(smLen>64)smLen=64;smSeq[smLen-1]=rnd(4);
+    smPos=0;smShow=0;smInput=false;smAt=millis()+800;gMsg="Watch...";}}
+// ---------- Falling Blocks ----------
+static uint8_t tbWell[20][10]; static int tbX,tbY,tbRot,tbKind,tbNext; static uint32_t tbStepAt=0;
+static const uint8_t TB_SHAPE[7][4][4]={
+{{0,0,0,0},{1,1,1,1},{0,0,0,0},{0,0,0,0}},{{1,0,0,0},{1,1,1,0},{0,0,0,0},{0,0,0,0}},
+{{0,0,1,0},{1,1,1,0},{0,0,0,0},{0,0,0,0}},{{0,1,1,0},{0,1,1,0},{0,0,0,0},{0,0,0,0}},
+{{0,1,1,0},{1,1,0,0},{0,0,0,0},{0,0,0,0}},{{0,1,0,0},{1,1,1,0},{0,0,0,0},{0,0,0,0}},
+{{1,1,0,0},{0,1,1,0},{0,0,0,0},{0,0,0,0}}};
+static bool tbCell(int kind,int rot,int x,int y){ // rotate 4x4
+  for(int i=0;i<rot;i++){int t=x;x=3-y;y=t;} return TB_SHAPE[kind][y][x];}
+static bool tbHit(int px,int py,int rot){for(int y=0;y<4;y++)for(int x=0;x<4;x++)if(tbCell(tbKind,rot,x,y)){
+  int wx=px+x,wy=py+y;if(wx<0||wx>=10||wy>=20)return true;if(wy>=0&&tbWell[wy][wx])return true;}return false;}
+static void tbSpawn(){tbKind=tbNext;tbNext=rnd(7);tbX=3;tbY=-1;tbRot=0;
+  if(tbHit(tbX,tbY,tbRot)){gOver=true;gMsg="Stacked out - Restart";saveBest();}}
+static void tbReset(){memset(tbWell,0,sizeof tbWell);tbNext=rnd(7);tbSpawn();tbStepAt=millis()+520;}
+static void tbLock(){for(int y=0;y<4;y++)for(int x=0;x<4;x++)if(tbCell(tbKind,tbRot,x,y)){
+    int wy=tbY+y;if(wy>=0)tbWell[wy][tbX+x]=tbKind+1;}
+  int lines=0;for(int y=19;y>=0;y--){bool full=true;for(int x=0;x<10;x++)if(!tbWell[y][x])full=false;
+    if(full){lines++;for(int yy=y;yy>0;yy--)memcpy(tbWell[yy],tbWell[yy-1],10);memset(tbWell[0],0,10);y++;}}
+  gScore+=lines*100+(lines==4?400:0);tbSpawn();}
+static void tbDrop(bool hard){if(gOver)return;if(hard){while(!tbHit(tbX,tbY+1,tbRot))tbY++;tbLock();}
+  else if(!tbHit(tbX,tbY+1,tbRot))tbY++;else tbLock();}
+// ---------- Frogger ----------
+static int fgX,fgY,fgLives,fgHome; static uint32_t fgFrameAt=0;
+static void fgReset(){fgX=6;fgY=11;fgLives=3;fgHome=0;fgFrameAt=millis();}
+static int fgLaneOff(int row){int sp=(row%3)+1;int dir=row%2?1:-1;
+  return (int)((millis()/140*sp*dir)%13+13)%13;}
+static bool fgDanger(int x,int y){if(y<1||y>9)return false;
+  int o=fgLaneOff(y);int v=(x+o)%13;return v==0||v==1||v==6||v==7;}
+static void fgStep(){ // river rows 1..4 carry, road 6..9 kill
+  if(fgY>=1&&fgY<=4){if(!fgDanger(fgX,fgY)){if(--fgLives<=0){gOver=true;gMsg="Splash! Restart";saveBest();}
+      else{fgX=6;fgY=11;gMsg=String(fgLives)+" frogs left";}}}
+  else if(fgY>=6&&fgY<=9&&fgDanger(fgX,fgY)){
+    if(--fgLives<=0){gOver=true;gMsg="Squished! Restart";saveBest();}
+    else{fgX=6;fgY=11;gMsg=String(fgLives)+" frogs left";}}}
+static void fgMove(int dx,int dy){fgX+=dx;fgY+=dy;if(fgX<0)fgX=0;if(fgX>12)fgX=12;if(fgY>11)fgY=11;
+  if(fgY<=0){fgHome++;gScore+=200;fgX=6;fgY=11;gMsg="Home! "+String(fgHome);
+    if(fgHome>=5){gOver=true;gWon=true;gMsg="All frogs home!";saveBest();}return;}
+  gScore+=dy<0?10:0;fgStep();}
+// ---------- Missile Command ----------
+struct Boom{float x,y,r;bool on;}; static Boom mcBoom[10];
+struct Msl{float x,y,tx,ty;bool on,foe;}; static Msl mcMsl[16];
+static int mcCity[6],mcWave; static uint32_t mcFrameAt=0,mcSpawnAt=0;
+static void mcReset(){for(int i=0;i<6;i++)mcCity[i]=1;mcWave=1;
+  for(auto&b:mcBoom)b.on=false;for(auto&m:mcMsl)m.on=false;mcFrameAt=millis();mcSpawnAt=millis()+600;}
+static void mcLaunch(int tx,int ty){for(auto&m:mcMsl)if(!m.on){m={380,486,(float)tx,(float)ty,true,false};break;}}
+static void mcStep(){if(millis()>mcSpawnAt){mcSpawnAt=millis()+900-mcWave*60;if(mcSpawnAt<millis()+250)mcSpawnAt=millis()+250;
+    for(auto&m:mcMsl)if(!m.on){m={(float)(40+rnd(680)),64,(float)(40+rnd(680)),486,true,true};break;}}
+  for(auto&m:mcMsl){if(!m.on)continue;float dx=m.tx-m.x,dy=m.ty-m.y,d=sqrtf(dx*dx+dy*dy);
+    float sp=m.foe?1.1f+mcWave*0.15f:11;
+    if(d<sp){m.on=false;for(auto&b:mcBoom)if(!b.on){b={m.tx,m.ty,4,true};break;}
+      if(m.foe){int c=(int)((m.tx-70)/110);if(c>=0&&c<6&&mcCity[c]){mcCity[c]=0;gMsg="City lost!";}}}
+    else{m.x+=dx/d*sp;m.y+=dy/d*sp;}
+    if(m.foe)for(auto&b:mcBoom)if(b.on&&fabsf(b.x-m.x)<b.r&&fabsf(b.y-m.y)<b.r){m.on=false;gScore+=25;break;}}
+  for(auto&b:mcBoom)if(b.on){b.r+=1.6f;if(b.r>46)b.on=false;}
+  bool any=false;for(int c:mcCity)if(c)any=true;
+  if(!any){gOver=true;gMsg="All cities lost - Restart";saveBest();}
+  if(gScore>mcWave*1000){mcWave++;gMsg="Wave "+String(mcWave);}
+}
+// ---------- Blackjack ----------
+static uint8_t bjDeck[52]; static int bjAt,bjP[10],bjD[10],bjNP,bjND,bjChips; static bool bjStand;
+static int bjVal(int* h,int n){int v=0,aces=0;for(int i=0;i<n;i++){int r=h[i]%13+1;
+  if(r==1){aces++;v+=11;}else v+=r>10?10:r;}while(v>21&&aces){v-=10;aces--;}return v;}
+static void bjDeal(){if(bjAt>40){for(int i=0;i<52;i++)bjDeck[i]=i;
+    for(int i=51;i>0;i--){int j=rnd(i+1);uint8_t t=bjDeck[i];bjDeck[i]=bjDeck[j];bjDeck[j]=t;}bjAt=0;}
+  bjNP=bjND=0;bjStand=false;bjP[bjNP++]=bjDeck[bjAt++];bjD[bjND++]=bjDeck[bjAt++];
+  bjP[bjNP++]=bjDeck[bjAt++];bjD[bjND++]=bjDeck[bjAt++];gMsg="Hit or Stand?";}
+static void bjReset(){bjChips=500;bjAt=99;bjDeal();}
+static void bjFinish(){bjStand=true;while(bjVal(bjD,bjND)<17)bjD[bjND++]=bjDeck[bjAt++];
+  int p=bjVal(bjP,bjNP),d=bjVal(bjD,bjND);
+  if(p>21){bjChips-=50;gMsg="Bust! -50";}
+  else if(d>21||p>d){bjChips+=50;gMsg="You win +50";}
+  else if(p<d){bjChips-=50;gMsg="Dealer wins -50";}
+  else gMsg="Push";
+  gScore=bjChips;saveBest();
+  if(bjChips<=0){gOver=true;gMsg="Out of chips - Restart";}}
+// ---------- Lunar Lander ----------
+static float llX,llY,llVX,llVY; static int llFuel; static uint32_t llFrameAt=0;
+static void llReset(){llX=160;llY=110;llVX=2.2f;llVY=0;llFuel=100;llFrameAt=millis();}
+static void llStep(){llVY+=0.045f;llX+=llVX;llY+=llVY;
+  if(llX<40)llX=40;if(llX>720)llX=720;
+  if(llY>=452){bool pad=llX>430&&llX<560;
+    if(pad&&fabsf(llVY)<1.5f&&fabsf(llVX)<1.2f){gScore=500+llFuel*5;gOver=true;gWon=true;gMsg="Touchdown! Fuel bonus";}
+    else{gOver=true;gMsg=pad?"Too fast - crashed":"Missed the pad - crashed";}
+    saveBest();}}
+
+// ---------- Lights Out ----------
+static uint8_t loCell[25]; static int loMoves;
+static void loPress(int i,bool count=true){int x=i%5,y=i/5;
+  const int D[5][2]={{0,0},{0,-1},{0,1},{-1,0},{1,0}};
+  for(auto&d:D){int nx=x+d[0],ny=y+d[1];if(nx>=0&&nx<5&&ny>=0&&ny<5)loCell[ny*5+nx]^=1;}
+  if(count)loMoves++;}
+static void loReset(){memset(loCell,0,25);loMoves=0;for(int i=0;i<9;i++)loPress(rnd(25),false);
+  bool any=false;for(int i=0;i<25;i++)if(loCell[i])any=true;if(!any)loPress(12,false);}
+static void loTap(int i){loPress(i);bool any=false;for(int k=0;k<25;k++)if(loCell[k])any=true;
+  gScore=any?0:1000-loMoves*10;
+  if(!any){gOver=true;gWon=true;gMsg="All out in "+String(loMoves)+" moves!";saveBest();}}
+// ---------- Connect Four ----------
+static uint8_t c4Cell[42]; static bool c4Turn; // true player
+static bool c4Win(int p){const int D[4][2]={{1,0},{0,1},{1,1},{1,-1}};
+  for(int y=0;y<6;y++)for(int x=0;x<7;x++)if(c4Cell[y*7+x]==p)for(auto&d:D){
+    bool ok=true;for(int k=1;k<4;k++){int nx=x+d[0]*k,ny=y+d[1]*k;
+      if(nx<0||nx>=7||ny<0||ny>=6||c4Cell[ny*7+nx]!=p)ok=false;}
+    if(ok)return true;}return false;}
+static bool c4Drop(int col,int p){for(int y=5;y>=0;y--)if(!c4Cell[y*7+col]){c4Cell[y*7+col]=p;return true;}return false;}
+static void c4Reset(){memset(c4Cell,0,42);c4Turn=true;}
+static void c4Tap(int col){if(gOver||!c4Turn)return;if(!c4Drop(col,1)){gMsg="Column full";return;}
+  if(c4Win(1)){gOver=true;gWon=true;gScore=500;gMsg="Four in a row - you win!";saveBest();return;}
+  c4Turn=false;
+  // AI: win, block, center-ish random
+  int pick=-1;
+  for(int pass=0;pass<2&&pick<0;pass++)for(int c=0;c<7;c++){
+    uint8_t save[42];memcpy(save,c4Cell,42);
+    if(c4Drop(c,pass==0?2:1)&&c4Win(pass==0?2:1))pick=c;
+    memcpy(c4Cell,save,42);if(pick>=0)break;}
+  if(pick<0){int order[7]={3,2,4,1,5,0,6};for(int c:order){
+    bool space=false;for(int y=0;y<6;y++)if(!c4Cell[y*7+c])space=true;
+    if(space&&(rnd(3)||pick<0))pick=c;}}
+  if(pick>=0)c4Drop(pick,2);
+  if(c4Win(2)){gOver=true;gMsg="AI connects four - Restart";saveBest();return;}
+  bool full=true;for(int i=0;i<42;i++)if(!c4Cell[i])full=false;
+  if(full){gOver=true;gMsg="Draw - Restart";return;}
+  c4Turn=true;}
+// ---------- Whack-a-Pig ----------
+static int whAt,whHits,whMiss; static uint32_t whNextAt=0,whEndAt=0;
+static void whReset(){whAt=rnd(12);whHits=whMiss=0;whNextAt=millis()+900;whEndAt=millis()+45000;}
+static void whTap(int i){if(gOver)return;
+  if(i==whAt){whHits++;gScore=whHits*50;whAt=rnd(12);whNextAt=millis()+max(380,900-whHits*18);}
+  else whMiss++;}
+// ---------- Centipede ----------
+static uint8_t ctSeg[16]; static int ctX[16],ctY[16],ctDir,ctLen,ctPX,ctLives;
+static uint8_t ctShroom[15*24]; static Shot ctShot[4]; static uint32_t ctFrameAt=0,ctStepAt=0;
+static void ctReset(){ctLen=10;ctDir=1;ctPX=12;ctLives=3;
+  for(int i=0;i<ctLen;i++){ctX[i]=12-i;ctY[i]=0;}
+  memset(ctShroom,0,sizeof ctShroom);
+  for(int i=0;i<36;i++)ctShroom[rnd(15*24)]=1;
+  for(auto&s:ctShot)s.on=false;ctFrameAt=millis();ctStepAt=millis()+130;}
+static void ctStep(){int hx=ctX[0]+ctDir,hy=ctY[0];
+  if(hx<0||hx>=24||ctShroom[hy*24+hx]){ctDir=-ctDir;hy++;hx=ctX[0];if(hy>=15)hy=0;}
+  for(int i=ctLen-1;i>0;i--){ctX[i]=ctX[i-1];ctY[i]=ctY[i-1];}
+  ctX[0]=hx;ctY[0]=hy;
+  if(hy>=14&&abs(hx-ctPX)<=0){if(--ctLives<=0){gOver=true;gMsg="Overrun - Restart";saveBest();}
+    else{ctY[0]=0;gMsg=String(ctLives)+" lives left";}}
+  for(auto&s:ctShot){if(!s.on)continue;s.y-=14;if(s.y<60){s.on=false;continue;}
+    int cx=(int)((s.x-54)/29),cy=(int)((s.y-64)/29);
+    if(cx>=0&&cx<24&&cy>=0&&cy<15&&ctShroom[cy*24+cx]){ctShroom[cy*24+cx]=0;s.on=false;gScore+=5;continue;}
+    for(int i=0;i<ctLen;i++)if(ctX[i]==cx&&ctY[i]==cy){s.on=false;gScore+=i?10:100;
+      ctShroom[cy*24+cx]=1;ctLen--;for(int k=i;k<ctLen;k++){ctX[k]=ctX[k+1];ctY[k]=ctY[k+1];}
+      if(ctLen<=0){gScore+=500;int sc=gScore;ctReset();gScore=sc;gMsg="Centipede cleared!";}
+      break;}}
+}
+// ---------- Star Defender (Galaga-style) ----------
+struct Foe{float x,y,ph;bool on,diving;}; static Foe gdFoe[18];
+static float gdPX; static int gdLives,gdWave; static Shot gdShot[6],gdBomb[8]; static uint32_t gdFrameAt=0;
+static void gdReset(){gdPX=380;gdLives=3;gdWave=1;int i=0;
+  for(int r=0;r<3;r++)for(int c=0;c<6;c++){gdFoe[i++]={140.0f+c*96,100.0f+r*52,(float)(c+r),true,false};}
+  for(auto&s:gdShot)s.on=false;for(auto&s:gdBomb)s.on=false;gdFrameAt=millis();}
+static void gdStep(){float t=millis()/700.0f;int alive=0;
+  for(auto&f:gdFoe){if(!f.on)continue;alive++;
+    if(!f.diving){f.x+=sinf(t+f.ph)*1.6f;if(rnd(900)==0)f.diving=true;
+      if(rnd(500)==0)for(auto&b:gdBomb)if(!b.on){b={f.x,f.y+16,(gdPX-f.x)/90,4.6f,110,true};break;}}
+    else{f.y+=4.2f;f.x+=sinf(millis()/160.0f+f.ph)*3.4f;
+      if(f.y>510){f.y=90;f.diving=false;}
+      if(fabsf(f.x-gdPX)<30&&f.y>440&&f.y<492){f.on=false;
+        if(--gdLives<=0){gOver=true;gMsg="Ship lost - Restart";saveBest();return;}
+        gMsg=String(gdLives)+" ships left";}}}
+  for(auto&s:gdShot){if(!s.on)continue;s.y-=10;if(s.y<60)s.on=false;
+    for(auto&f:gdFoe)if(f.on&&fabsf(f.x-s.x)<26&&fabsf(f.y-s.y)<20){f.on=false;s.on=false;gScore+=f.diving?160:80;break;}}
+  for(auto&b:gdBomb){if(!b.on)continue;b.x+=b.vx;b.y+=b.vy;
+    if(b.y>452&&b.y<492&&fabsf(b.x-gdPX)<28){b.on=false;
+      if(--gdLives<=0){gOver=true;gMsg="Ship lost - Restart";saveBest();return;}
+      gMsg=String(gdLives)+" ships left";}
+    if(b.y>510)b.on=false;}
+  if(!alive){gdWave++;int sc=gScore,lv=gdLives,w=gdWave;gdReset();gScore=sc;gdLives=lv;gdWave=w;gMsg="Wave "+String(w);}
+}
+// ---------- Sokoban ----------
+static const char* SK_LVL[3][10]={
+{"##########","#        #","#  $  .  #","#  ##    #","#  @  $ .#","#    ##  #","#  $   . #","#        #","##########",""},
+{"##########","# .    . #","#  ####  #","# $    $ #","#   @@   #","# $    $ #","#  ####  #","# .    . #","##########",""},
+{"##########","#        #","#.##  ##.#","#  $  $  #","#   ##   #","#  $  $  #","#.##  ##.#","#   @    #","##########",""}};
+static char skMap[10][11]; static int skX,skY,skLvl,skMoves;
+static void skLoad(){for(int y=0;y<10;y++){strncpy(skMap[y],SK_LVL[skLvl][y],10);skMap[y][10]=0;
+    for(int x=0;x<10;x++)if(skMap[y][x]=='@'){skX=x;skY=y;skMap[y][x]=' ';}}}
+static void skReset(){skLvl=0;skMoves=0;skLoad();}
+static void skMove(int dx,int dy){int nx=skX+dx,ny=skY+dy;char c=skMap[ny][nx];
+  if(c=='#')return;
+  if(c=='$'||c=='*'){int bx=nx+dx,by=ny+dy;char b=skMap[by][bx];
+    if(b=='#'||b=='$'||b=='*')return;
+    skMap[by][bx]=(b=='.')?'*':'$';skMap[ny][nx]=(c=='*')?'.':' ';}
+  skX=nx;skY=ny;skMoves++;
+  bool done=true;for(int y=0;y<10;y++)for(int x=0;x<10;x++)if(skMap[y][x]=='$')done=false;
+  if(done){gScore+=1000-skMoves*5;skLvl++;
+    if(skLvl>=3){gOver=true;gWon=true;gMsg="All warehouses solved!";saveBest();}
+    else{skMoves=0;skLoad();gMsg="Level "+String(skLvl+1);}}}
+// ---------- Reversi ----------
+static uint8_t rvCell[64];
+static int rvFlips(int x,int y,int p,bool doIt){if(rvCell[y*8+x])return 0;int total=0;
+  const int D[8][2]={{1,0},{-1,0},{0,1},{0,-1},{1,1},{1,-1},{-1,1},{-1,-1}};
+  for(auto&d:D){int n=0,cx=x+d[0],cy=y+d[1];
+    while(cx>=0&&cx<8&&cy>=0&&cy<8&&rvCell[cy*8+cx]==3-p){n++;cx+=d[0];cy+=d[1];}
+    if(n&&cx>=0&&cx<8&&cy>=0&&cy<8&&rvCell[cy*8+cx]==p){total+=n;
+      if(doIt){int fx=x+d[0],fy=y+d[1];for(int k=0;k<n;k++){rvCell[fy*8+fx]=p;fx+=d[0];fy+=d[1];}}}}
+  return total;}
+static bool rvAny(int p){for(int y=0;y<8;y++)for(int x=0;x<8;x++)if(rvFlips(x,y,p,false))return true;return false;}
+static void rvReset(){memset(rvCell,0,64);rvCell[27]=rvCell[36]=2;rvCell[28]=rvCell[35]=1;}
+static void rvEnd(){int a=0,b=0;for(int i=0;i<64;i++){if(rvCell[i]==1)a++;if(rvCell[i]==2)b++;}
+  gScore=a*10;gOver=true;gWon=a>b;gMsg="You "+String(a)+" - AI "+String(b);saveBest();}
+static void rvTap(int i){int x=i%8,y=i/8;if(gOver)return;
+  if(!rvFlips(x,y,1,false)){gMsg="No flip there";return;}
+  rvCell[i]=1;rvFlips(x,y,1,true);
+  while(true){if(!rvAny(2)){if(!rvAny(1))rvEnd();else gMsg="AI passes";return;}
+    int best=-1,bv=-1;for(int yy=0;yy<8;yy++)for(int xx=0;xx<8;xx++){
+      int v=rvFlips(xx,yy,2,false);if(v){int w=v+((xx==0||xx==7)&&(yy==0||yy==7)?30:0);
+        if(w>bv){bv=w;best=yy*8+xx;}}}
+    rvCell[best]=2;rvFlips(best%8,best/8,2,true);
+    if(rvAny(1))return; if(!rvAny(2)){rvEnd();return;} gMsg="You pass";}}
+// ---------- Tic-Tac-Toe ----------
+static uint8_t ttCell[9];
+static int ttWin(){const int L[8][3]={{0,1,2},{3,4,5},{6,7,8},{0,3,6},{1,4,7},{2,5,8},{0,4,8},{2,4,6}};
+  for(auto&l:L)if(ttCell[l[0]]&&ttCell[l[0]]==ttCell[l[1]]&&ttCell[l[1]]==ttCell[l[2]])return ttCell[l[0]];
+  return 0;}
+static int ttBest(bool ai){int w=ttWin();if(w)return w==2?10:-10;
+  bool full=true;for(int i=0;i<9;i++)if(!ttCell[i])full=false;if(full)return 0;
+  int best=ai?-99:99;
+  for(int i=0;i<9;i++)if(!ttCell[i]){ttCell[i]=ai?2:1;int v=ttBest(!ai);ttCell[i]=0;
+    best=ai?max(best,v):min(best,v);}
+  return best;}
+static void ttReset(){memset(ttCell,0,9);}
+static void ttTap(int i){if(gOver||ttCell[i])return;ttCell[i]=1;
+  if(ttWin()==1){gOver=true;gWon=true;gScore+=100;gMsg="You win! (how?)";saveBest();return;}
+  int best=-1,bv=-99;for(int k=0;k<9;k++)if(!ttCell[k]){ttCell[k]=2;int v=ttBest(false);ttCell[k]=0;
+    if(v>bv){bv=v;best=k;}}
+  if(best>=0)ttCell[best]=2;
+  if(ttWin()==2){gOver=true;gMsg="AI wins - Restart";return;}
+  bool full=true;for(int k=0;k<9;k++)if(!ttCell[k])full=false;
+  if(full){gOver=true;gWon=true;gScore+=50;gMsg="Draw - well played";saveBest();}}
+// ---------- Yahtzee (dice) ----------
+static int yzDice[5],yzRolls,yzRound; static bool yzHold[5];
+static void yzReset(){yzRolls=3;yzRound=1;for(int i=0;i<5;i++){yzDice[i]=1+rnd(6);yzHold[i]=false;}}
+static void yzRoll(){if(yzRolls<=0){gMsg="No rolls - tap Score";return;}
+  for(int i=0;i<5;i++)if(!yzHold[i])yzDice[i]=1+rnd(6);yzRolls--;}
+static void yzScore(){int cnt[7]={0};int sum=0;for(int d:yzDice){cnt[d]++;sum+=d;}
+  int best=sum;bool yahtzee=false,full=false,three=false,four=false;
+  for(int f=1;f<=6;f++){best=max(best,cnt[f]*f);if(cnt[f]==5)yahtzee=true;
+    if(cnt[f]==3)three=true;if(cnt[f]==4)four=true;if(cnt[f]==2)full=full||three;}
+  if(yahtzee)best=50;else if(four)best=max(best,sum);
+  else if(three&&full)best=max(best,25);
+  bool small=(cnt[1]&&cnt[2]&&cnt[3]&&cnt[4])||(cnt[2]&&cnt[3]&&cnt[4]&&cnt[5])||(cnt[3]&&cnt[4]&&cnt[5]&&cnt[6]);
+  bool large=(cnt[1]&&cnt[2]&&cnt[3]&&cnt[4]&&cnt[5])||(cnt[2]&&cnt[3]&&cnt[4]&&cnt[5]&&cnt[6]);
+  if(large)best=max(best,40);else if(small)best=max(best,30);
+  gScore+=best;gMsg="+"+String(best)+(yahtzee?" YAHTZEE!":"");
+  if(++yzRound>13){gOver=true;gWon=true;gMsg="Final score "+String(gScore);saveBest();return;}
+  yzRolls=3;for(int i=0;i<5;i++){yzHold[i]=false;yzDice[i]=1+rnd(6);}}
+// ---------- Hangman ----------
+static const char* HM_WORDS[]={"ANTENNA","MORSE","CALLSIGN","RADIO","DIPOLE","CONTEST","PILEUP","SUMMIT","PORTABLE","BATTERY","KEYER","SIGNAL","FREQUENCY","PROPAGATION","TRANSCEIVER"};
+static String hmWord,hmShown; static int hmWrong; static bool hmUsed[26];
+static void hmReset(){hmWord=HM_WORDS[rnd(15)];hmShown="";for(size_t i=0;i<hmWord.length();i++)hmShown+="_";
+  hmWrong=0;memset(hmUsed,0,sizeof hmUsed);}
+static void hmTap(int i){if(gOver||hmUsed[i])return;hmUsed[i]=true;char c='A'+i;bool hit=false;
+  for(size_t k=0;k<hmWord.length();k++)if(hmWord[k]==c){hmShown[k]=c;hit=true;}
+  if(!hit){if(++hmWrong>=7){gOver=true;gMsg="It was "+hmWord+" - Restart";return;}}
+  if(hmShown==hmWord){gScore+=200-hmWrong*20;gOver=true;gWon=true;gMsg="Solved: "+hmWord;saveBest();}}
+// ---------- Flappy ----------
+static float flY,flVY,flPipeX[3]; static int flGapY[3]; static uint32_t flFrameAt=0;
+static void flReset(){flY=280;flVY=0;for(int i=0;i<3;i++){flPipeX[i]=760+i*260;flGapY[i]=150+rnd(260);}flFrameAt=millis();}
+static void flStep(){flVY+=0.55f;flY+=flVY;
+  for(int i=0;i<3;i++){flPipeX[i]-=4.2f;
+    if(flPipeX[i]<-70){flPipeX[i]+=780;flGapY[i]=150+rnd(260);gScore+=10;}
+    if(flPipeX[i]>150&&flPipeX[i]<230&&(flY<flGapY[i]-78||flY>flGapY[i]+78)){
+      gOver=true;gMsg="Clipped a pipe - Restart";saveBest();return;}}
+  if(flY>500||flY<70){gOver=true;gMsg="Crashed - Restart";saveBest();}}
+// ---------- Bomber ----------
+static const int BM_W=15,BM_H=11; static uint8_t bmCell[BM_W*BM_H];
+static int bmX,bmY,bmBombX,bmBombY,bmLives; static uint32_t bmBombAt=0,bmFrameAt=0;
+static int bmEX[3],bmEY[3]; static bool bmEOn[3];
+static void bmReset(){for(int y=0;y<BM_H;y++)for(int x=0;x<BM_W;x++)
+    bmCell[y*BM_W+x]=(x%2&&y%2)?1:(rnd(4)==0?2:0);
+  bmX=0;bmY=0;bmCell[0]=bmCell[1]=bmCell[BM_W]=0;bmLives=3;bmBombX=-1;
+  for(int i=0;i<3;i++){bmEX[i]=BM_W-1-i*4;bmEY[i]=BM_H-1;bmEOn[i]=true;
+    bmCell[bmEY[i]*BM_W+bmEX[i]]=0;}
+  bmFrameAt=millis();}
+static void bmBoom(){int bx=bmBombX,by=bmBombY;bmBombX=-1;
+  const int D[5][2]={{0,0},{1,0},{-1,0},{0,1},{0,-1}};
+  for(auto&d:D)for(int k=1;k<=2;k++){int x=bx+d[0]*k,y=by+d[1]*k;
+    if(x<0||y<0||x>=BM_W||y>=BM_H)break;
+    if(bmCell[y*BM_W+x]==1)break;
+    if(bmCell[y*BM_W+x]==2){bmCell[y*BM_W+x]=0;gScore+=10;break;}
+    if(x==bmX&&y==bmY){if(--bmLives<=0){gOver=true;gMsg="Blown up - Restart";saveBest();return;}
+      bmX=0;bmY=0;gMsg=String(bmLives)+" lives left";}
+    for(int i=0;i<3;i++)if(bmEOn[i]&&bmEX[i]==x&&bmEY[i]==y){bmEOn[i]=false;gScore+=100;}}
+  bool any=false;for(int i=0;i<3;i++)if(bmEOn[i])any=true;
+  if(!any){gScore+=300;int sc=gScore;bmReset();gScore=sc;gMsg="Arena cleared!";}}
+static void bmMove(int dx,int dy){int nx=bmX+dx,ny=bmY+dy;
+  if(nx>=0&&ny>=0&&nx<BM_W&&ny<BM_H&&!bmCell[ny*BM_W+nx]){bmX=nx;bmY=ny;}}
+// ---------- Doodle Hop ----------
+static float dhY,dhVY,dhPX[8],dhPY[8]; static int dhCam; static uint32_t dhFrameAt=0;
+static void dhReset(){dhY=420;dhVY=-11;dhCam=0;
+  for(int i=0;i<8;i++){dhPX[i]=60+rnd(620);dhPY[i]=500-i*62;}dhFrameAt=millis();}
+static void dhStep(float steer){dhVY+=0.5f;dhY+=dhVY;
+  static float px=380;px+=steer;if(px<40)px=40;if(px>720)px=720;
+  if(dhVY>0)for(int i=0;i<8;i++)if(fabsf(px-dhPX[i])<55&&fabsf(dhY-dhPY[i])<14){dhVY=-12.5f;break;}
+  if(dhY<220){float up=220-dhY;dhY=220;dhCam+=(int)up;gScore=dhCam/10;
+    for(int i=0;i<8;i++){dhPY[i]+=up;if(dhPY[i]>520){dhPY[i]-=496;dhPX[i]=60+rnd(620);}}}
+  if(dhY>520){gOver=true;gMsg="Fell - Restart";saveBest();}
+  // stash px in dhPX unused slot via static trick: use global below
+  extern float dhPlayerX; dhPlayerX=px;
+}
+float dhPlayerX=380;
+
+static void drawPad();
+static void drawNewGame() {
+  using namespace p4lcd;
+  switch (gKind) {
+    case GAME_MAZE: {
+      for (int y=0;y<MZ_H;y++) for (int x=0;x<MZ_W;x++) {
+        int px=MZ_X+x*MZ_C, py=MZ_Y+y*MZ_C;
+        if (MZ_MAP[y][x]=='#') roundRect(px+1,py+1,MZ_C-2,MZ_C-2,5,0x001F);
+        else if (mzPel[y*MZ_W+x]==1) discAA(px+14,py+14,3,INK);
+        else if (mzPel[y*MZ_W+x]==2) discAA(px+14,py+14,7,0xFFE0);
+      }
+      discAA(MZ_X+mzPX*MZ_C+14,MZ_Y+mzPY*MZ_C+14,12,0xFFE0);
+      const uint16_t GC[4]={0xF800,0xF81F,0x07FF,0xFD20};
+      for(int i=0;i<4;i++){int px=MZ_X+mzGX[i]*MZ_C,py=MZ_Y+mzGY[i]*MZ_C;
+        roundRect(px+3,py+3,22,22,9,mzFright?0x001F:GC[i]);
+        discAA(px+10,py+12,3,0xFFFF);discAA(px+18,py+12,3,0xFFFF);}
+      drawPad(); text(748,420,"Eat all pellets.",F_INFO,DIM,0x0841);
+      text(748,452,"Power pellet = hunt!",F_INFO,DIM,0x0841); break; }
+    case GAME_ASTEROIDS: {
+      for(auto&r:asRock)if(r.on){ringAA(r.x,r.y,r.r,INK,3);ringAA(r.x+6,r.y-4,r.r/2,DIM,2);}
+      for(auto&s:asShot)if(s.on)discAA(s.x,s.y,3,0xFFE0);
+      if(millis()%400<300||millis()>asInvuln){
+        float c=cosf(asAng),sn=sinf(asAng);
+        lineAA(asX+c*22,asY+sn*22,asX-sn*13-c*14,asY+c*13-sn*14,ACCENT,4);
+        lineAA(asX+c*22,asY+sn*22,asX+sn*13-c*14,asY-c*13-sn*14,ACCENT,4);
+        lineAA(asX-sn*13-c*14,asY+c*13-sn*14,asX+sn*13-c*14,asY-c*13-sn*14,ACCENT,4);}
+      drawPad(); text(748,420,"Pad: turn/thrust",F_INFO,DIM,0x0841);
+      text(748,452,"Fire button shoots",F_INFO,DIM,0x0841); break; }
+    case GAME_DELVE: {
+      for(int y=0;y<DV_H;y++)for(int x=0;x<DV_W;x++){
+        int px=24+x*21,py=64+y*27;char c=dvMap[y][x];
+        if(c=='#')fill(px,py,20,26,0x2945,false);
+        else{fill(px,py,20,26,0x1082,false);
+          if(c=='$')text(px+4,py+3,"$",F_INFO,0xFFE0,0x1082);
+          if(c=='!')text(px+6,py+3,"!",F_INFO,0xF81F,0x1082);
+          if(c=='>')text(px+4,py+3,">",F_INFO,ACCENT,0x1082);}
+        int mi=y*DV_W+x;
+        if(dvMon[mi])text(px+3,py+3,dvMon[mi]==1?"r":dvMon[mi]==2?"o":"T",F_INFO,0xF800,0x1082);
+      }
+      text(24+dvX*21+3,64+dvY*27+3,"@",F_INFO,0xFFE0,0x1082);
+      drawPad(); break; }
+    case GAME_INVADERS: {
+      const uint16_t AC[5]={0xF800,0xFD20,0xFFE0,0x07E0,0x07FF};
+      for(int r=0;r<5;r++)for(int c=0;c<10;c++)if(ivAlien[r][c]){
+        int x=ivX+c*58,y=ivY+r*44;
+        roundRect(x-20,y-14,40,28,7,AC[r]);discAA(x-9,y-2,4,BLACK);discAA(x+9,y-2,4,BLACK);}
+      for(auto&s:ivShot)if(s.on)fill(s.x-2,s.y-10,5,16,0xFFE0,false);
+      for(auto&b:ivBomb)if(b.on)discAA(b.x,b.y,5,0xF800);
+      roundRect(ivPX-34,462,68,18,6,ACCENT);fill(ivPX-4,442,9,22,ACCENT,false);
+      drawPad(); text(748,452,"Fire button shoots",F_INFO,DIM,0x0841); break; }
+    case GAME_PONG: {
+      fill(378,64,4,436,EDGE,false);
+      roundRect(44,pgPY-52,14,104,6,ACCENT);roundRect(706,pgAY-52,14,104,6,0xF800);
+      discAA(pgBX,pgBY,11,0xFFFF);
+      char b[32];snprintf(b,sizeof b,"%d : %d",pgPS,pgAS);
+      text(330,76,b,F_TITLE,INK,0x0841);
+      drawPad(); text(748,420,"Pad up/down or",F_INFO,DIM,0x0841);
+      text(748,452,"hold finger to move",F_INFO,DIM,0x0841); break; }
+    case GAME_SIMON: {
+      const uint16_t SC[4]={0x07E0,0xF800,0xFFE0,0x001F};
+      int lit=-1;
+      if(!smInput&&smShow<smLen&&millis()>smAt)lit=smSeq[smShow];
+      for(int i=0;i<4;i++){int x=170+(i%2)*230,y=84+(i/2)*200;
+        roundRect(x,y,210,180,24,lit==i?0xFFFF:SC[i]);}
+      char b[48];snprintf(b,sizeof b,"Round %d",smLen);text(330,478,b,F_INFO,INK,0x0841);
+      break; }
+    case GAME_TETRIS: {
+      const uint16_t TC[8]={PLATE,0x07FF,0x001F,0xFD20,0xFFE0,0x07E0,0xF81F,0xF800};
+      for(int y=0;y<20;y++)for(int x=0;x<10;x++)
+        roundRect(190+x*28,64+y*21,26,19,3,TC[tbWell[y][x]]);
+      if(!gOver)for(int y=0;y<4;y++)for(int x=0;x<4;x++)if(tbCell(tbKind,tbRot,x,y)){
+        int wy=tbY+y;if(wy>=0)roundRect(190+(tbX+x)*28,64+wy*21,26,19,3,TC[tbKind+1]);}
+      text(500,90,"Next",F_INFO,DIM,0x0841);
+      for(int y=0;y<4;y++)for(int x=0;x<4;x++)if(TB_SHAPE[tbNext][y][x])
+        roundRect(500+x*28,120+y*21,26,19,3,TC[tbNext+1]);
+      drawPad(); text(748,420,"Up rotates,",F_INFO,DIM,0x0841);
+      text(748,452,"Drop button slams",F_INFO,DIM,0x0841); break; }
+    case GAME_FROGGER: {
+      for(int y=0;y<12;y++){uint16_t bg=y==0?0x07E0:y<5?0x001F:y==5?0x2945:y<10?0x2104:0x2945;
+        fill(60,64+y*36,520,34,bg,false);
+        if(y>=1&&y<=9)for(int x=0;x<13;x++)if(fgDanger(x,y)){
+          int px=60+x*40;
+          if(y<5)roundRect(px+2,64+y*36+6,36,22,8,0x8B45);
+          else roundRect(px+2,64+y*36+5,36,24,6,y%2?0xF800:0xFD20);}}
+      discAA(60+fgX*40+20,64+fgY*36+17,15,0x07E0);
+      discAA(60+fgX*40+13,64+fgY*36+11,4,BLACK);discAA(60+fgX*40+27,64+fgY*36+11,4,BLACK);
+      drawPad(); break; }
+    case GAME_MISSILE: {
+      for(int i=0;i<6;i++)if(mcCity[i]){int x=70+i*110;
+        roundRect(x,462,54,26,4,0x07FF);fill(x+8,448,12,16,0x07FF,false);fill(x+30,442,12,22,0x07FF,false);}
+      roundRect(348,470,64,20,6,ACCENT);
+      for(auto&m:mcMsl)if(m.on)lineAA(m.x,m.y,m.x-(m.tx-m.x)*0.08f,m.y-(m.ty-m.y)*0.08f,m.foe?0xF800:0xFFE0,3);
+      for(auto&b:mcBoom)if(b.on)ringAA(b.x,b.y,b.r,0xFD20,4);
+      text(748,420,"Tap sky to launch",F_INFO,DIM,0x0841);
+      text(748,452,"intercept there",F_INFO,DIM,0x0841); break; }
+    case GAME_BLACKJACK: {
+      auto card=[&](int x,int y,int v,bool down){
+        roundRect(x,y,84,118,10,down?0x001F:0xFFFF);
+        if(!down){int r=v%13+1;char b[4];
+          snprintf(b,sizeof b,"%s",r==1?"A":r==11?"J":r==12?"Q":r==13?"K":"");
+          if(r>1&&r<11)snprintf(b,sizeof b,"%d",r);
+          text(x+10,y+10,b,F_TITLE,(v/13)%2?0xF800:BLACK,0xFFFF);
+          text(x+34,y+52,v/13==0?"S":v/13==1?"H":v/13==2?"D":"C",F_TITLE,(v/13)%2?0xF800:BLACK,0xFFFF);}};
+      text(60,80,"Dealer",F_INFO,DIM,0x0841);
+      for(int i=0;i<bjND;i++)card(60+i*96,112,bjD[i],i==1&&!bjStand);
+      text(60,262,"You",F_INFO,DIM,0x0841);
+      for(int i=0;i<bjNP;i++)card(60+i*96,294,bjP[i],false);
+      char b[64];snprintf(b,sizeof b,"You %d   Chips %d",bjVal(bjP,bjNP),bjChips);
+      text(620,140,b,F_INFO,INK,0x0841);
+      if(bjStand){snprintf(b,sizeof b,"Dealer %d",bjVal(bjD,bjND));text(620,180,b,F_INFO,INK,0x0841);}
+      break; }
+    case GAME_LANDER: {
+      fill(24,470,716,30,0x2945,false);
+      fill(430,462,130,10,ACCENT,false);text(462,478,"PAD",F_INFO,BLACK,0x2945);
+      discAA(120,120,26,0xC618);discAA(640,100,18,0xC618);
+      roundRect(llX-16,llY-14,32,26,6,0xFFE0);
+      lineAA(llX-14,llY+12,llX-22,llY+28,INK,4);lineAA(llX+14,llY+12,llX+22,llY+28,INK,4);
+      char b[80];snprintf(b,sizeof b,"Fuel %d  V %.1f  H %.1f",llFuel,llVY*10,llVX*10);
+      text(60,80,b,F_INFO,llFuel<25?WARN:INK,0x0841);
+      drawPad(); text(748,420,"Pad: thrust",F_INFO,DIM,0x0841);
+      text(748,452,"Land slow on pad",F_INFO,DIM,0x0841); break; }
+    case GAME_LIGHTS: {
+      for(int i=0;i<25;i++){int x=210+(i%5)*88,y=74+(i/5)*84;
+        roundRect(x,y,78,74,12,loCell[i]?0xFFE0:FACE);}
+      char b[48];snprintf(b,sizeof b,"Moves %d",loMoves);text(760,140,b,F_INFO,INK,0x0841);
+      text(748,190,"Turn every",F_INFO,DIM,0x0841);text(748,222,"light out.",F_INFO,DIM,0x0841);
+      break; }
+    case GAME_CONNECT4: {
+      roundRect(120,70,560,420,18,0x001F);
+      for(int y=0;y<6;y++)for(int x=0;x<7;x++){
+        uint16_t c=c4Cell[y*7+x]==1?0xF800:c4Cell[y*7+x]==2?0xFFE0:0x0841;
+        discAA(160+x*80,105+y*68,29,c);}
+      text(748,140,"Tap a column.",F_INFO,DIM,0x0841);
+      text(748,180,"You are red.",F_INFO,DIM,0x0841); break; }
+    case GAME_WHACK: {
+      for(int i=0;i<12;i++){int x=90+(i%4)*160,y=84+(i/4)*138;
+        roundRect(x,y,140,118,18,FACE);discAA(x+70,y+82,34,BLACK);
+        if(i==whAt&&!gOver){discAA(x+70,y+58,34,0xF81F);
+          discAA(x+58,y+50,5,BLACK);discAA(x+82,y+50,5,BLACK);
+          discAA(x+70,y+66,9,0xFD20);}}
+      char b[64];int left=max(0,(int)(whEndAt-millis())/1000);
+      snprintf(b,sizeof b,"Hits %d  Miss %d  %ds",whHits,whMiss,left);
+      text(760,140,b,F_INFO,INK,0x0841); break; }
+    case GAME_CENTIPEDE: {
+      for(int y=0;y<15;y++)for(int x=0;x<24;x++)if(ctShroom[y*24+x])
+        discAA(54+x*29+14,64+y*29+16,9,0xF81F);
+      for(int i=0;i<ctLen;i++)discAA(54+ctX[i]*29+14,64+ctY[i]*29+14,12,i?0x07E0:0xFFE0);
+      for(auto&s:ctShot)if(s.on)fill(s.x-2,s.y-12,5,16,0xFFE0,false);
+      roundRect(54+ctPX*29-8,64+14*29,44,18,6,ACCENT);
+      drawPad(); text(748,452,"Fire button shoots",F_INFO,DIM,0x0841); break; }
+    case GAME_GALAGA: {
+      for(auto&f:gdFoe)if(f.on){roundRect(f.x-24,f.y-15,48,30,10,f.diving?0xF800:0xF81F);
+        discAA(f.x-10,f.y-3,5,0xFFFF);discAA(f.x+10,f.y-3,5,0xFFFF);}
+      for(auto&s:gdShot)if(s.on)fill(s.x-2,s.y-12,5,16,0xFFE0,false);
+      for(auto&b:gdBomb)if(b.on)discAA(b.x,b.y,5,0xFD20);
+      lineAA(gdPX,438,gdPX-26,486,ACCENT,5);lineAA(gdPX,438,gdPX+26,486,ACCENT,5);
+      lineAA(gdPX-26,486,gdPX+26,486,ACCENT,5);
+      drawPad(); text(748,452,"Fire button shoots",F_INFO,DIM,0x0841); break; }
+    case GAME_SOKOBAN: {
+      for(int y=0;y<9;y++)for(int x=0;x<10;x++){int px=170+x*46,py=70+y*46;char c=skMap[y][x];
+        if(c=='#')roundRect(px+1,py+1,44,44,5,0x8B45);
+        else{fill(px,py,45,45,PLATE,false);
+          if(c=='.')discAA(px+22,py+22,7,0xF800);
+          if(c=='$')roundRect(px+6,py+6,33,33,5,0xFD20);
+          if(c=='*')roundRect(px+6,py+6,33,33,5,0x07E0);}}
+      discAA(170+skX*46+22,70+skY*46+22,16,0x07FF);
+      drawPad(); char b[48];snprintf(b,sizeof b,"Level %d Moves %d",skLvl+1,skMoves);
+      text(748,140,b,F_INFO,INK,0x0841); break; }
+    case GAME_REVERSI: {
+      roundRect(150,66,440,440,14,0x03E0);
+      for(int y=0;y<8;y++)for(int x=0;x<8;x++){
+        int px=150+x*55,py=66+y*55;
+        fill(px+1,py+1,53,53,0x05E0,false);
+        if(rvCell[y*8+x])discAA(px+27,py+27,22,rvCell[y*8+x]==1?BLACK:0xFFFF);
+        else if(rvFlips(x,y,1,false))discAA(px+27,py+27,5,0x07E0);}
+      int a=0,b2=0;for(int i=0;i<64;i++){if(rvCell[i]==1)a++;if(rvCell[i]==2)b2++;}
+      char b[64];snprintf(b,sizeof b,"You %d  AI %d",a,b2);text(748,140,b,F_INFO,INK,0x0841);
+      text(748,190,"You are black.",F_INFO,DIM,0x0841); break; }
+    case GAME_TICTAC: {
+      for(int i=0;i<9;i++){int x=230+(i%3)*140,y=74+(i/3)*140;
+        roundRect(x,y,128,128,16,FACE);
+        if(ttCell[i]==1){lineAA(x+28,y+28,x+100,y+100,0xF800,10);lineAA(x+100,y+28,x+28,y+100,0xF800,10);}
+        if(ttCell[i]==2)ringAA(x+64,y+64,38,0x07FF,10);}
+      text(748,140,"You are X.",F_INFO,DIM,0x0841); break; }
+    case GAME_YAHTZEE: {
+      for(int i=0;i<5;i++){int x=70+i*132,y=150;
+        roundRect(x,y,112,112,16,yzHold[i]?0xFFE0:0xFFFF);
+        int d=yzDice[i];const int P[7][7]={{0},{4},{0,8},{0,4,8},{0,2,6,8},{0,2,4,6,8},{0,2,3,5,6,8}};
+        int n=d==1?1:d==2?2:d==3?3:d==4?4:d==5?5:6;
+        for(int k=0;k<n;k++){int p=P[d][k];discAA(x+28+(p%3)*28,y+28+(p/3)*28,10,BLACK);}
+        if(yzHold[i])text(x+30,y+122,"HELD",F_INFO,ACCENT,0x0841);}
+      char b[80];snprintf(b,sizeof b,"Round %d/13   Rolls left %d",yzRound,yzRolls);
+      text(70,330,b,F_INFO,INK,0x0841);
+      text(70,370,"Tap dice to hold. Roll / Score buttons below.",F_INFO,DIM,0x0841); break; }
+    case GAME_HANGMAN: {
+      lineAA(120,470,120,110,INK,7);lineAA(120,110,300,110,INK,7);lineAA(300,110,300,160,INK,5);
+      if(hmWrong>0)ringAA(300,196,36,INK,6);
+      if(hmWrong>1)lineAA(300,232,300,340,INK,7);
+      if(hmWrong>2)lineAA(300,260,248,310,INK,6);
+      if(hmWrong>3)lineAA(300,260,352,310,INK,6);
+      if(hmWrong>4)lineAA(300,340,258,420,INK,6);
+      if(hmWrong>5)lineAA(300,340,342,420,INK,6);
+      if(hmWrong>6){lineAA(286,184,296,194,0xF800,4);lineAA(304,184,314,194,0xF800,4);}
+      String spaced;for(size_t i=0;i<hmShown.length();i++){spaced+=hmShown[i];spaced+=' ';}
+      text(430,130,spaced.c_str(),F_TITLE,INK,0x0841);
+      for(int i=0;i<26;i++){int x=430+(i%7)*78,y=200+(i/7)*72;
+        roundRect(x,y,68,60,10,hmUsed[i]?PLATE:FACE);
+        char b[2]={(char)('A'+i),0};
+        text(x+24,y+16,b,F_BTN,hmUsed[i]?DIM:INK,hmUsed[i]?PLATE:FACE);}
+      break; }
+    case GAME_FLAPPY: {
+      for(int i=0;i<3;i++){fill(flPipeX[i],64,64,flGapY[i]-78-64,0x07E0,false);
+        fill(flPipeX[i],flGapY[i]+78,64,500-(flGapY[i]+78),0x07E0,false);}
+      discAA(190,flY,20,0xFFE0);discAA(198,flY-6,5,BLACK);
+      lineAA(208,flY+2,232,flY+8,0xFD20,6);
+      text(748,420,"Tap / Flap button",F_INFO,DIM,0x0841); break; }
+    case GAME_BOMBER: {
+      for(int y=0;y<BM_H;y++)for(int x=0;x<BM_W;x++){int px=44+x*48,py=64+y*40;
+        uint8_t c=bmCell[y*BM_W+x];
+        if(c==1)roundRect(px+1,py+1,46,38,5,0x8B45);
+        else if(c==2)roundRect(px+3,py+3,42,34,5,0xFD20);
+        else fill(px,py,47,39,PLATE,false);}
+      if(bmBombX>=0)discAA(44+bmBombX*48+24,64+bmBombY*40+20,15,BLACK);
+      for(int i=0;i<3;i++)if(bmEOn[i])discAA(44+bmEX[i]*48+24,64+bmEY[i]*40+20,15,0xF800);
+      discAA(44+bmX*48+24,64+bmY*40+20,15,0x07FF);
+      drawPad(); text(748,452,"Bomb button drops",F_INFO,DIM,0x0841); break; }
+    case GAME_DOODLE: {
+      for(int i=0;i<8;i++)roundRect(dhPX[i]-52,dhPY[i],104,14,6,0x07E0);
+      discAA(dhPlayerX,dhY-16,19,0xF81F);discAA(dhPlayerX+7,dhY-22,4,BLACK);
+      drawPad(); text(748,420,"Pad left/right",F_INFO,DIM,0x0841);
+      text(748,452,"or hold finger",F_INFO,DIM,0x0841); break; }
+    default: break;
+  }
+}
+
 // ---------- common ----------
 static void resetGame() {
   gOver = gWon = gPaused = false; gScore = 0; gMsg = "";
@@ -296,6 +1010,30 @@ static void resetGame() {
     case GAME_MINES: msReset(); break;
     case GAME_MEMORY: mpReset(); break;
     case GAME_CALLSIGN: ccStreak = 0; ccNewRound(); break;
+    case GAME_MAZE: mzReset(); break;
+    case GAME_ASTEROIDS: asReset(); break;
+    case GAME_DELVE: dvReset(); break;
+    case GAME_INVADERS: ivReset(); break;
+    case GAME_PONG: pgReset(); break;
+    case GAME_SIMON: smReset(); break;
+    case GAME_TETRIS: tbReset(); break;
+    case GAME_FROGGER: fgReset(); break;
+    case GAME_MISSILE: mcReset(); break;
+    case GAME_BLACKJACK: bjReset(); break;
+    case GAME_LANDER: llReset(); break;
+    case GAME_LIGHTS: loReset(); break;
+    case GAME_CONNECT4: c4Reset(); break;
+    case GAME_WHACK: whReset(); break;
+    case GAME_CENTIPEDE: ctReset(); break;
+    case GAME_GALAGA: gdReset(); break;
+    case GAME_SOKOBAN: skReset(); break;
+    case GAME_REVERSI: rvReset(); break;
+    case GAME_TICTAC: ttReset(); break;
+    case GAME_YAHTZEE: yzReset(); break;
+    case GAME_HANGMAN: hmReset(); break;
+    case GAME_FLAPPY: flReset(); break;
+    case GAME_BOMBER: bmReset(); break;
+    case GAME_DOODLE: dhReset(); break;
   }
 }
 void gameOpen(int kind) {
@@ -307,7 +1045,7 @@ void gameOpen(int kind) {
   gameDraw();
 }
 void gameClose() {
-  if (gKind == GAME_CALLSIGN) spkToneStop();   // unconditional: no Morse left playing
+  if (gKind == GAME_CALLSIGN || gKind == GAME_SIMON) spkToneStop();   // unconditional: no Morse left playing
   gKind = -1;
 }
 bool gameIsOpen() { return gKind >= 0; }
@@ -328,6 +1066,15 @@ static void drawHeader() {
     snprintf(b, sizeof b, "Pairs %d/12   Moves %d   Score %d", mpMatched, mpMoves, gScore);
   else if (gKind == GAME_CALLSIGN)
     snprintf(b, sizeof b, "Score %d   Streak %d   Best %d", gScore, ccStreak, gBest[gKind]);
+  else if (gKind == GAME_MAZE)
+    snprintf(b, sizeof b, "Score %d   Lives %d   Level %d   Best %d", gScore, mzLives, mzLevel, gBest[gKind]);
+  else if (gKind == GAME_DELVE)
+    snprintf(b, sizeof b, "HP %d   Depth %d   Gold %d   Score %d", dvHP, dvDepth, dvGold, gScore);
+  else if (gKind == GAME_ASTEROIDS || gKind == GAME_INVADERS || gKind == GAME_GALAGA)
+    snprintf(b, sizeof b, "Score %d   Lives %d   Best %d", gScore,
+             gKind == GAME_ASTEROIDS ? asLives : gKind == GAME_INVADERS ? ivLives : gdLives, gBest[gKind]);
+  else if (gKind == GAME_FROGGER)
+    snprintf(b, sizeof b, "Score %d   Frogs %d   Home %d/5", gScore, fgLives, fgHome);
   else
     snprintf(b, sizeof b, "Score %d   Best %d", gScore, gBest[gKind]);
   p4lcd::text(1000 - p4lcd::textW(b, F_INFO), 16, b, F_INFO, ACCENT, BLACK);
@@ -336,10 +1083,18 @@ static void drawHeader() {
   p4lcd::button(bRestart, "Restart", F_BTN, FACE, INK, EDGE);
   const char* aux = gKind == GAME_MINES ? (msFlagMode ? "Flag: ON" : "Flag: OFF")
                   : gKind == GAME_CALLSIGN ? "Play again"
+                  : gKind == GAME_ASTEROIDS || gKind == GAME_INVADERS || gKind == GAME_CENTIPEDE || gKind == GAME_GALAGA ? "Fire"
+                  : gKind == GAME_TETRIS ? "Drop"
+                  : gKind == GAME_BLACKJACK ? "Hit"
+                  : gKind == GAME_YAHTZEE ? "Roll"
+                  : gKind == GAME_FLAPPY ? "Flap"
+                  : gKind == GAME_BOMBER ? "Bomb"
                   : (gKind == GAME_SNAKE || gKind == GAME_BREAKOUT) ? (gPaused ? "Resume" : "Pause")
                   : "New game";
   p4lcd::button(bAux, aux, F_BTN, gKind == GAME_MINES && msFlagMode ? ACCENT : FACE,
                 gKind == GAME_MINES && msFlagMode ? BLACK : INK, EDGE);
+  if (gKind == GAME_BLACKJACK) p4lcd::button(bAux2, "Stand", F_BTN, FACE, INK, EDGE);
+  if (gKind == GAME_YAHTZEE) p4lcd::button(bAux2, "Score", F_BTN, FACE, INK, EDGE);
   p4lcd::button(bCloseG, "Close", F_BTN, FACE, INK, EDGE);
 }
 
@@ -448,32 +1203,66 @@ void gameDraw() {
                     ccChoice[i].c_str(), F_TITLE, INK, FACE, 2);
       }
       break; }
+    default: drawNewGame(); break;
   }
   drawHeader();
 }
 
 void gameTick() {
-  if (gKind < 0 || gOver || gPaused) return;
+  if (gKind < 0 || gPaused) return;
   uint32_t now = millis();
-  if (gKind == GAME_SNAKE && now >= snStepAt) {
-    int speed = 160 - gScore / 10 * 4;
-    if (speed < 70) speed = 70;
-    snStepAt = now + speed;
-    snStep();
-    gameDraw();
-  } else if (gKind == GAME_BREAKOUT && now - brFrameAt >= 16) {
-    brFrameAt = now;
-    int x, y;
-    if (p4lcd::touchPanel(x, y) && y > 64 && y < 510) brPaddleX = x;   // finger steers paddle
-    if (brPaddleX < 99) brPaddleX = 99;
-    if (brPaddleX > 925) brPaddleX = 925;
-    brStep();
-    brStep();   // 2 substeps: smooth ball at 60 fps tick
-    gameDraw();
-  } else if (gKind == GAME_MEMORY && mpFlipAt && now >= mpFlipAt) {
-    mpState[mpFirst] = mpState[mpSecond] = 0;
-    mpFirst = mpSecond = -1; mpFlipAt = 0;
-    gameDraw();
+  if (gKind == GAME_WHACK && !gOver) {
+    if (now > whEndAt) { gOver = true; gMsg = "Time! " + String(whHits) + " hits"; saveBest(); gameDraw(); }
+    else if (now > whNextAt) { whAt = rnd(12); whNextAt = now + max(380, 900 - whHits * 18); gameDraw(); }
+    return;
+  }
+  if (gOver) return;
+  switch (gKind) {
+    case GAME_SNAKE: if (now >= snStepAt) { int speed = 160 - gScore / 10 * 4;
+      if (speed < 70) speed = 70; snStepAt = now + speed; snStep(); gameDraw(); } break;
+    case GAME_BREAKOUT: if (now - brFrameAt >= 16) { brFrameAt = now; int x, y;
+      if (p4lcd::touchPanel(x, y) && y > 64 && y < 510) brPaddleX = x;
+      if (brPaddleX < 99) brPaddleX = 99; if (brPaddleX > 925) brPaddleX = 925;
+      brStep(); brStep(); gameDraw(); } break;
+    case GAME_MEMORY: if (mpFlipAt && now >= mpFlipAt) {
+      mpState[mpFirst] = mpState[mpSecond] = 0; mpFirst = mpSecond = -1; mpFlipAt = 0; gameDraw(); } break;
+    case GAME_MAZE: if (now >= mzStepAt) { mzStepAt = now + max(95, 170 - mzLevel * 12); mzStep(); gameDraw(); } break;
+    case GAME_ASTEROIDS: if (now - asFrameAt >= 16) { asFrameAt = now; asStep(); gameDraw(); } break;
+    case GAME_INVADERS: if (now - ivFrameAt >= 16) { ivFrameAt = now;
+      int x, y; if (p4lcd::touchPanel(x, y) && y > 400 && x < 760) ivPX = x;
+      ivStep(); gameDraw(); } break;
+    case GAME_PONG: if (now - pgFrameAt >= 16) { pgFrameAt = now; int x, y;
+      if (p4lcd::touchPanel(x, y) && x < 400 && y > 64 && y < 510) pgPY = y;
+      pgStep(); gameDraw(); } break;
+    case GAME_SIMON: if (!smInput && now >= smAt) {
+        if (smShow < smLen) { smTone(smSeq[smShow]); smShow++; smAt = now + 520; gameDraw(); }
+        else { smInput = true; smPos = 0; gMsg = "Your turn"; gameDraw(); } }
+      else if (!smInput && smShow > 0 && smShow <= smLen) { /* lit pad redrawn on step */ }
+      break;
+    case GAME_TETRIS: if (now >= tbStepAt) { tbStepAt = now + max(140, 520 - gScore / 25); tbDrop(false); gameDraw(); } break;
+    case GAME_FROGGER: if (now - fgFrameAt >= 140) { fgFrameAt = now; fgStep(); gameDraw(); } break;
+    case GAME_MISSILE: if (now - mcFrameAt >= 16) { mcFrameAt = now; mcStep(); gameDraw(); } break;
+    case GAME_LANDER: if (now - llFrameAt >= 16) { llFrameAt = now; llStep(); gameDraw(); } break;
+    case GAME_CENTIPEDE: if (now - ctFrameAt >= 16) { ctFrameAt = now;
+      int x, y; if (p4lcd::touchPanel(x, y) && y > 400 && x < 760) ctPX = constrain((x - 54) / 29, 0, 23);
+      if (now >= ctStepAt) { ctStepAt = now + 130; }
+      ctStep(); gameDraw(); } break;
+    case GAME_GALAGA: if (now - gdFrameAt >= 16) { gdFrameAt = now; int x, y;
+      if (p4lcd::touchPanel(x, y) && y > 400 && x < 760) gdPX = x;
+      gdStep(); gameDraw(); } break;
+    case GAME_FLAPPY: if (now - flFrameAt >= 16) { flFrameAt = now; flStep(); gameDraw(); } break;
+    case GAME_BOMBER: if (bmBombX >= 0 && now > bmBombAt) { bmBoom(); gameDraw(); }
+      else if (now - bmFrameAt >= 700) { bmFrameAt = now;
+        for (int i = 0; i < 3; i++) if (bmEOn[i]) { int d = rnd(4);
+          int nx = bmEX[i] + (d == 1 ? -1 : d == 2 ? 1 : 0), ny = bmEY[i] + (d == 0 ? -1 : d == 3 ? 1 : 0);
+          if (nx >= 0 && ny >= 0 && nx < BM_W && ny < BM_H && !bmCell[ny * BM_W + nx]) { bmEX[i] = nx; bmEY[i] = ny; }
+          if (bmEX[i] == bmX && bmEY[i] == bmY) { if (--bmLives <= 0) { gOver = true; gMsg = "Caught - Restart"; saveBest(); }
+            else { bmX = 0; bmY = 0; gMsg = String(bmLives) + " lives left"; } } }
+        gameDraw(); } break;
+    case GAME_DOODLE: if (now - dhFrameAt >= 16) { dhFrameAt = now; float steer = 0; int x, y;
+      if (p4lcd::touchPanel(x, y) && x < 760) steer = (x - dhPlayerX) * 0.12f;
+      dhStep(steer); gameDraw(); } break;
+    default: break;
   }
 }
 
@@ -482,7 +1271,12 @@ int gameHit(int x, int y) {
   if (p4lcd::inBtn(bCloseG, x, y)) return 1;
   if (p4lcd::inBtn(bRestart, x, y)) return 2;
   if (p4lcd::inBtn(bAux, x, y)) return 3;
-  if (gKind == GAME_SNAKE || gKind == GAME_2048)
+  if ((gKind == GAME_BLACKJACK || gKind == GAME_YAHTZEE) && p4lcd::inBtn(bAux2, x, y)) return 20;
+  gTapX = x; gTapY = y;
+  if (gKind == GAME_SNAKE || gKind == GAME_2048 || gKind == GAME_MAZE || gKind == GAME_ASTEROIDS ||
+      gKind == GAME_DELVE || gKind == GAME_INVADERS || gKind == GAME_PONG || gKind == GAME_TETRIS ||
+      gKind == GAME_FROGGER || gKind == GAME_LANDER || gKind == GAME_CENTIPEDE || gKind == GAME_GALAGA ||
+      gKind == GAME_SOKOBAN || gKind == GAME_BOMBER || gKind == GAME_DOODLE)
     for (int i = 0; i < 4; i++) if (p4lcd::inBtn(padBtn[i], x, y)) return 10 + i;
   if (gKind == GAME_MINES && x >= MS_X && y >= MS_Y) {
     int cx = (x - MS_X) / MS_CELL, cy = (y - MS_Y) / MS_CELL;
@@ -497,36 +1291,115 @@ int gameHit(int x, int y) {
       p4lcd::Btn b = {24 + (i % 2) * 492, 180 + (i / 2) * 130, 468, 110};
       if (p4lcd::inBtn(b, x, y)) return 100 + i;
     }
+  if (gKind == GAME_SIMON && x >= 170 && x < 810 && y >= 84 && y < 484)
+    return 100 + ((y - 84) / 200) * 2 + ((x - 170) / 230 > 1 ? 1 : (x - 170) / 230);
+  if (gKind == GAME_LIGHTS && x >= 210 && x < 650 && y >= 74 && y < 494)
+    return 100 + ((y - 74) / 84) * 5 + (x - 210) / 88;
+  if (gKind == GAME_CONNECT4 && x >= 120 && x < 680 && y >= 70 && y < 490)
+    return 100 + (x - 120) / 80;
+  if (gKind == GAME_WHACK && x >= 90 && x < 730 && y >= 84 && y < 498)
+    return 100 + ((y - 84) / 138) * 4 + (x - 90) / 160;
+  if (gKind == GAME_REVERSI && x >= 150 && x < 590 && y >= 66 && y < 506)
+    return 100 + ((y - 66) / 55) * 8 + (x - 150) / 55;
+  if (gKind == GAME_TICTAC && x >= 230 && x < 650 && y >= 74 && y < 494)
+    return 100 + ((y - 74) / 140) * 3 + (x - 230) / 140;
+  if (gKind == GAME_YAHTZEE && x >= 70 && x < 730 && y >= 150 && y < 262)
+    return 100 + (x - 70) / 132;
+  if (gKind == GAME_HANGMAN && x >= 430 && x < 976 && y >= 200 && y < 488) {
+    int i = ((y - 200) / 72) * 7 + (x - 430) / 78; if (i < 26) return 100 + i; }
+  if ((gKind == GAME_MISSILE || gKind == GAME_FLAPPY) && x < 760 && y > 60 && y < 510) return 100;
   return -1;
 }
 
 void gameAct(int code) {
   if (gKind < 0) return;
   if (code == 2) { spkToneStop(); resetGame(); gameDraw(); return; }
+  if (code == 20) {
+    if (gKind == GAME_BLACKJACK && !bjStand) bjFinish();
+    else if (gKind == GAME_BLACKJACK) bjDeal();
+    else if (gKind == GAME_YAHTZEE) yzScore();
+    gameDraw(); return;
+  }
   if (code == 3) {
-    if (gKind == GAME_MINES) msFlagMode = !msFlagMode;
-    else if (gKind == GAME_CALLSIGN) ccPlay();
-    else if (gKind == GAME_SNAKE || gKind == GAME_BREAKOUT) gPaused = !gPaused;
-    else { resetGame(); }
+    switch (gKind) {
+      case GAME_MINES: msFlagMode = !msFlagMode; break;
+      case GAME_CALLSIGN: ccPlay(); break;
+      case GAME_ASTEROIDS: asFire(); break;
+      case GAME_INVADERS: ivFire(); break;
+      case GAME_CENTIPEDE: for (auto& sh : ctShot) if (!sh.on) { sh = {54.0f + ctPX * 29 + 14, 64.0f + 14 * 29, 0, -14, 60, true}; break; } break;
+      case GAME_GALAGA: for (auto& sh : gdShot) if (!sh.on) { sh = {gdPX, 438, 0, -10, 60, true}; break; } break;
+      case GAME_TETRIS: tbDrop(true); break;
+      case GAME_BLACKJACK: if (!bjStand) { bjP[bjNP++] = bjDeck[bjAt++];
+          if (bjVal(bjP, bjNP) > 21) bjFinish(); } else bjDeal(); break;
+      case GAME_YAHTZEE: yzRoll(); break;
+      case GAME_FLAPPY: flVY = -8.5f; break;
+      case GAME_BOMBER: if (bmBombX < 0) { bmBombX = bmX; bmBombY = bmY; bmBombAt = millis() + 1800; } break;
+      case GAME_SNAKE: case GAME_BREAKOUT: gPaused = !gPaused; break;
+      default: resetGame(); break;
+    }
     gameDraw(); return;
   }
   if (gOver) return;
   if (code >= 10 && code <= 13) {
-    int dir = code - 10;
-    if (gKind == GAME_SNAKE) {
-      static const int OPP[4] = {3, 2, 1, 0};
-      if (dir != OPP[snDir]) snNextDir = dir;
-    } else if (gKind == GAME_2048) {
-      if (t2Move(dir)) gameDraw();
+    int dir = code - 10;   // 0 up 1 left 2 right 3 down
+    static const int DX[4] = {0, -1, 1, 0}, DY[4] = {-1, 0, 0, 1};
+    switch (gKind) {
+      case GAME_SNAKE: { static const int OPP[4] = {3, 2, 1, 0};
+        if (dir != OPP[snDir]) snNextDir = dir; } break;
+      case GAME_2048: if (t2Move(dir)) gameDraw(); break;
+      case GAME_MAZE: mzWant = dir; break;
+      case GAME_ASTEROIDS:
+        if (dir == 1) asAng -= 0.35f; else if (dir == 2) asAng += 0.35f;
+        else if (dir == 0) { asVX += cosf(asAng) * 0.55f; asVY += sinf(asAng) * 0.55f; }
+        else asFire();
+        break;
+      case GAME_DELVE: dvMove(DX[dir], DY[dir]); gameDraw(); break;
+      case GAME_INVADERS: ivPX += DX[dir] * 42; if (ivPX < 50) ivPX = 50; if (ivPX > 710) ivPX = 710;
+        if (dir == 0) ivFire(); gameDraw(); break;
+      case GAME_PONG: pgPY += DY[dir] * 42; if (pgPY < 110) pgPY = 110; if (pgPY > 460) pgPY = 460; gameDraw(); break;
+      case GAME_TETRIS:
+        if (dir == 1 && !tbHit(tbX - 1, tbY, tbRot)) tbX--;
+        else if (dir == 2 && !tbHit(tbX + 1, tbY, tbRot)) tbX++;
+        else if (dir == 0 && !tbHit(tbX, tbY, (tbRot + 1) % 4)) tbRot = (tbRot + 1) % 4;
+        else if (dir == 3) tbDrop(false);
+        gameDraw(); break;
+      case GAME_FROGGER: fgMove(DX[dir], DY[dir]); gameDraw(); break;
+      case GAME_LANDER:
+        if (llFuel > 0) { llFuel -= 2;
+          if (dir == 0) llVY -= 0.55f; else if (dir == 1) llVX -= 0.35f;
+          else if (dir == 2) llVX += 0.35f; else llVY += 0.3f; }
+        break;
+      case GAME_CENTIPEDE: ctPX += DX[dir]; if (ctPX < 0) ctPX = 0; if (ctPX > 23) ctPX = 23;
+        if (dir == 0) gameAct(3); gameDraw(); break;
+      case GAME_GALAGA: gdPX += DX[dir] * 42; if (gdPX < 50) gdPX = 50; if (gdPX > 710) gdPX = 710;
+        if (dir == 0) gameAct(3); gameDraw(); break;
+      case GAME_SOKOBAN: skMove(DX[dir], DY[dir]); gameDraw(); break;
+      case GAME_BOMBER: bmMove(DX[dir], DY[dir]); gameDraw(); break;
+      case GAME_DOODLE: dhPlayerX += DX[dir] * 42; break;
+      default: break;
     }
     return;
   }
   if (code >= 100) {
     int cell = code - 100;
-    if (gKind == GAME_MINES && cell < MS_W * MS_H) msTap(cell);
-    else if (gKind == GAME_MEMORY && cell < 24) mpTap(cell);
-    else if (gKind == GAME_CALLSIGN && cell < 4) ccTap(cell);
+    switch (gKind) {
+      case GAME_MINES: if (cell < MS_W * MS_H) msTap(cell); break;
+      case GAME_MEMORY: if (cell < 24) mpTap(cell); break;
+      case GAME_CALLSIGN: if (cell < 4) ccTap(cell); break;
+      case GAME_SIMON: if (cell < 4) smTap(cell); break;
+      case GAME_LIGHTS: if (cell < 25) loTap(cell); break;
+      case GAME_CONNECT4: if (cell < 7) c4Tap(cell); break;
+      case GAME_WHACK: if (cell < 12) whTap(cell); break;
+      case GAME_REVERSI: if (cell < 64) rvTap(cell); break;
+      case GAME_TICTAC: if (cell < 9) ttTap(cell); break;
+      case GAME_YAHTZEE: if (cell < 5) yzHold[cell] = !yzHold[cell]; break;
+      case GAME_HANGMAN: if (cell < 26) hmTap(cell); break;
+      case GAME_MISSILE: mcLaunch(gTapX, gTapY); break;
+      case GAME_FLAPPY: flVY = -8.5f; break;
+      default: break;
+    }
     gameDraw();
   }
 }
+
 #endif
