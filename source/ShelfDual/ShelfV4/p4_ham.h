@@ -9,11 +9,51 @@
 #include <vector>
 
 enum HamKind { HAM_CLOCK = 0, HAM_DX, HAM_POTA, HAM_APRS, HAM_SAT, HAM_KINDS };
-void hamStart(int kind);                       // fetch (no-op if busy/fresh)
+void hamStart(int kind, bool force = false);   // fetch (no-op if busy; fresh <60 s unless force)
 bool hamBusy(int kind);
 uint32_t hamVersion(int kind);                 // bumps when lines change
 std::vector<String> hamLines(int kind);        // copy of current lines
 String hamStatus(int kind);                    // "updated 12:03 UTC" / error
+
+// Structured data for the graphical Ham Clock / DX table screens.
+struct HamBand { String band; String cond; int level; };  // level 0 Poor, 1 Fair, 2 Good, 3 Excellent
+std::vector<HamBand> hamBandOutlook();                    // empty until first successful fetch
+struct HamSpot { String dx; String freq; String de; String info; };  // freq in kHz, as spotted
+std::vector<HamSpot> hamDxSpots();                        // newest first
+
+// APRS stations heard near the weather location (newest first), with the
+// map tiles under them: CARTO/OpenStreetMap PNG tiles at zoom 9, cached on
+// the SD card in /Maps (same approach as the weather radar basemap).
+struct AprsStation { String call; float lat; float lon; float distKm; int bearing; String comment; };
+std::vector<AprsStation> aprsStations();
+bool aprsMapInfo(int* zoom, double* originWorldX, double* originWorldY, float* centerLat, float* centerLon);
+bool aprsMapTile(int i, const uint8_t** buf, size_t* len, int* tileX, int* tileY);  // i in 0..7
+
+// ISS position + world map tiles (zoom 2, SD-cached in /Maps like APRS).
+struct IssPos { bool valid; float lat; float lon; float altKm; float velKmh; String visibility; };
+IssPos issPosition();
+bool issMapInfo(int* zoom, double* originWorldX, double* originWorldY);
+bool issMapTile(int i, const uint8_t** buf, size_t* len, int* tileX, int* tileY);  // i in 0..7
+
+// DX cluster telnet node (Settings, Accounts). Empty host = DXSummit only;
+// with a host set, telnet is tried first and DXSummit is the fallback.
+String dxCfgHost(); int dxCfgPort(); String dxCfgCall();
+void dxCfgSetHost(const String& v); void dxCfgSetPort(int v); void dxCfgSetCall(const String& v);
+
+// Internet radio directory (Radio Browser API, keyless): hundreds of MP3
+// stations by category tag or name search, fetched in a task.
+struct RadioStation { String name; String url; String info; };  // info: country/bitrate
+void radioFetchTag(const String& tag);       // "" = most popular
+void radioFetchSearch(const String& name);
+bool radioBusy();
+uint32_t radioVersion();
+std::vector<RadioStation> radioStations();
+String radioStatus();
+// Common channels file: radio/channels.json in the GitHub repo, downloaded
+// to the SD card at /Radio/channels.json (editable there). Empty until loaded.
+std::vector<RadioStation> radioChannels();
+void radioLoadChannels();      // from SD if present (quick, no network)
+void radioUpdateChannels();    // download from GitHub to SD, then load (task)
 
 // Logbook: ADIF on the card at /Logbook/log.adi
 int logCount();

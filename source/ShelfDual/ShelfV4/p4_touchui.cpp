@@ -384,26 +384,80 @@ static const Station STATIONS[] = {
 static const int NST = sizeof(STATIONS) / sizeof(STATIONS[0]);
 static bool radioOpen = false, kiwiOpen = false;
 static int radioTop = 0;
+static uint32_t radioShownVer = 0;
+static int radioCat = 0;   // 0 = built-in SWL list, then Radio Browser categories
+static String radioSearchTerm;
+struct RadioCat { const char* name; const char* tag; };   // tag "" = most popular
+static const RadioCat RADIO_CATS[] = {
+  {"Channels (SD/GitHub)", nullptr}, {"Popular", ""}, {"News", "news"}, {"Talk", "talk"},
+  {"Sports", "sports"}, {"Classical", "classical"}, {"Jazz", "jazz"}, {"Rock", "rock"},
+  {"Pop", "pop"}, {"Country", "country"}, {"Oldies", "oldies"}, {"Christian", "christian"},
+  {"Public Radio", "public radio"}, {"Dance", "dance"}, {"Metal", "metal"}, {"Blues", "blues"},
+};
+static const int NRADIOCATS = sizeof(RADIO_CATS) / sizeof(RADIO_CATS[0]);
+static const Btn radioSearchBtn = {24, 516, 200, 64}, radioCatBtn = {240, 516, 300, 64},
+                 radioUpdateBtn = {556, 516, 200, 64};
+static int radioCount() {
+  if (radioCat == 0 && !radioSearchTerm.length()) {
+    int n = (int)radioChannels().size();
+    return n ? n : NST;   // SD/GitHub channels file, else built-in list
+  }
+  return (int)radioStations().size();
+}
 static const Btn bStop2 = { 860, 384, 140, 70 }, bKiwi = { 860, 304, 140, 70 };
 static void drawRadio() {
   p4lcd::Batch batch;   // compose in shadow, present once (no flicker)
+  p4lcd::mirrorOn = false;
   p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK);
-  p4lcd::text(24, 14, "SWL Channels", F_TITLE, INK, BLACK);
+  p4lcd::text(24, 14, "Internet Radio", F_TITLE, INK, BLACK);
+  auto stations = radioStations();
+  auto channels = radioChannels();
+  bool builtin = radioCat == 0 && !radioSearchTerm.length() && channels.empty();
+  bool chanFile = radioCat == 0 && !radioSearchTerm.length() && !channels.empty();
+  int total = builtin ? NST : chanFile ? (int)channels.size() : (int)stations.size();
+  if (radioTop >= total && total > 0) radioTop = (total - 1) / 6 * 6;
+  String sub = radioSearchTerm.length() ? "Search: " + radioSearchTerm
+                                        : String(RADIO_CATS[radioCat].name);
+  sub += "  -  " + String(total) + " stations";
+  if (radioBusy()) sub += "  -  fetching...";
+  else if (!builtin && radioStatus().length()) sub += "  -  " + radioStatus();
+  p4lcd::text(340, 22, sub.c_str(), F_INFO, DIM, BLACK, 1, 660);
   for (int i = 0; i < 6; i++) {
     Btn b = rowBtn(i);
     int idx = radioTop + i;
     p4lcd::fill(b.x, b.y, b.w, b.h, EDGE, false);
     p4lcd::fill(b.x + 2, b.y + 2, b.w - 4, b.h - 4, FACE);
-    if (idx < NST) p4lcd::text(b.x + 16, b.y + 12, STATIONS[idx].name, F_BTN, INK, FACE, 1, b.w - 32);
+    if (idx < total) {
+      String name = builtin ? String(STATIONS[idx].name) : chanFile ? channels[idx].name : stations[idx].name;
+      String info = builtin ? String() : chanFile ? channels[idx].info : stations[idx].info;
+      bool cur = spkActive() && name == spkTitle();
+      if (cur) p4lcd::fill(b.x + 2, b.y + 2, b.w - 4, b.h - 4, ACCENT);
+      p4lcd::text(b.x + 16, b.y + 12, name.c_str(), F_BTN, cur ? BLACK : INK, cur ? ACCENT : FACE, 1, b.w - 180);
+      if (info.length())
+        p4lcd::text(b.x + b.w - 16 - p4lcd::textW(info.c_str(), F_INFO), b.y + 16, info.c_str(),
+                    F_INFO, cur ? BLACK : DIM, cur ? ACCENT : FACE, 1, 160);
+    } else if (i == 0 && !radioBusy()) {
+      p4lcd::text(b.x + 16, b.y + 12, builtin ? "No stations" : "No stations found - try Search or another category",
+                  F_BTN, WARN, FACE, 1, b.w - 32);
+    }
   }
-  if (spkActive()) p4lcd::text(24, 392, (String("Now playing: ") + spkTitle()).c_str(), F_INFO, ACCENT, BLACK, 1, 816);
-  p4lcd::text(24, 420, "Direct streams only. WebSDR: no third-party clients sanctioned -", F_INFO, DIM, BLACK);
-  p4lcd::text(24, 452, "use websdr.org in a browser. KiwiSDR is the separate SDR app.", F_INFO, DIM, BLACK);
-  p4lcd::text(24, 492, "Scanner: Broadcastify terms likewise; use their app/site.", F_INFO, DIM, BLACK);
-  p4lcd::button(bUp, "Up", F_BTN, FACE, INK, EDGE);
-  p4lcd::button(bDown, "Down", F_BTN, FACE, INK, EDGE);
-  p4lcd::button(bClose, "Close", F_BTN, FACE, INK, EDGE);
+  if (spkActive()) p4lcd::text(24, 424, (String("Now playing: ") + spkTitle()).c_str(), F_INFO, ACCENT, BLACK, 1, 816);
+  char pg[64];
+  snprintf(pg, sizeof pg, "Page %d of %d", total ? radioTop / 6 + 1 : 1, total ? (total + 5) / 6 : 1);
+  p4lcd::text(24, 456, pg, F_INFO, DIM, BLACK);
+  p4lcd::text(200, 456, "Hundreds of MP3 stations via Radio Browser (keyless).", F_INFO, DIM, BLACK, 1, 600);
+  p4lcd::text(24, 484, "Update Channels: fetches the latest list from GitHub, deletes inactive/invalid, saves to SD.",
+              u8g2_font_helvR14_tf, DIM, BLACK, 1, 816);
+  p4lcd::button(bUp, "Prev page", F_BTN, FACE, INK, EDGE);
+  p4lcd::button(bDown, "Next page", F_BTN, FACE, INK, EDGE);
+  p4lcd::button(bKiwi, "KiwiSDR", F_BTN, FACE, INK, EDGE);
   p4lcd::button(bStop2, "Stop", F_BTN, FACE, INK, EDGE);
+  p4lcd::button(radioSearchBtn, "Search", F_BTN, ACCENT, BLACK, EDGE);
+  p4lcd::button(radioCatBtn, (String("Category: ") + (radioSearchTerm.length() ? "Search" : RADIO_CATS[radioCat].name) + "  >").c_str(),
+                F_BTN, FACE, INK, EDGE);
+  p4lcd::button(radioUpdateBtn, "Update Channels", F_BTN, ACCENT, BLACK, EDGE);
+  p4lcd::button(bClose, "Close", F_BTN, FACE, INK, EDGE);
+  radioShownVer = radioVersion();
 }
 
 // ---- KiwiSDR via PC relay (config at /websdr)
@@ -1168,7 +1222,7 @@ static int setPage = 0;   // 0 menu, 1 Network, 2 Display, 3 Audio, 4 Accounts, 
 static const char* SET_CATS[6] = {"Network / Wi-Fi", "Display / Theme / Visualizer", "Audio / Speaker",
                                   "Accounts", "News / Weather alerts", "System"};
 static const char* SET_SUBS[6] = {"Wi-Fi name, password, hotspot", "Theme, screen saver, photo frame, books",
-                                  "Speaker on/off and volume", "eQSL login, KiwiSDR callsign",
+                                  "Speaker on/off and volume", "eQSL login, KiwiSDR + DX cluster callsigns",
                                   "Weather alert alarm, news categories", "Firmware update, Reboot, Reset, Master Reset"};
 static uint32_t resetArmAt = 0, rebootArmAt = 0, updArmAt = 0;
 static String kbBuf, kbTitle; static int kbField = 0;   // 0 ssid, 1 pass, 2 eqsl call, 3 eqsl pass, 4/5 books, 6 kiwi call, 7 song search, 8 eqsl QTH nickname
@@ -1189,7 +1243,8 @@ static const Btn sbMute={24,64,476,64}, sbVolDn={524,64,228,64}, sbVolUp={768,64
 // Accounts
 static const Btn sbEqCall={24,64,476,64}, sbEqPass={524,64,476,64},
                  sbEqQth={24,144,476,64}, sbKiwiCall={524,144,476,64},
-                 sbEqFrame={24,224,476,64}, sbEqDl={524,224,232,64}, sbEqRedl={768,224,232,64};
+                 sbEqFrame={24,224,476,64}, sbEqDl={524,224,232,64}, sbEqRedl={768,224,232,64},
+                 sbDxHost={24,304,476,64}, sbDxPort={524,304,228,64}, sbDxCall={768,304,232,64};
 static uint32_t eqRedlArmAt = 0;   // tap-again confirm for re-download-all
 // News / Weather
 static const Btn sbWxAlert={24,64,976,64}, sbNewsCats={24,144,976,64}, sbWxZip={24,224,976,64};
@@ -1256,9 +1311,13 @@ static void drawSettings() {
       p4lcd::button(sbEqDl,eqslDownloading()?"Stop eQSL dl":"Download eQSL",F_BTN,FACE,INK,EDGE);
       { bool rArm = eqRedlArmAt && millis() - eqRedlArmAt < 8000;
         p4lcd::button(sbEqRedl,eqslDownloading()?"...":(rArm?"Tap again: RE-DL ALL":"Re-download all"),F_BTN,rArm?WARN:FACE,rArm?BLACK:INK,EDGE); }
-      p4lcd::text(24,324,eqslStatus().c_str(),F_INFO,DIM,BLACK,1,976);
-      p4lcd::text(24,360,"QTH nickname: only if several eQSL accounts share your callsign.",F_INFO,DIM,BLACK,1,976);
-      p4lcd::text(24,396,"The Kiwi callsign is how this Shelf identifies to a KiwiSDR.",F_INFO,DIM,BLACK,1,976);
+      { String h = dxCfgHost();
+        row(sbDxHost,"DX host: "+(h.length()?h:String("(blank = DXSummit)")));
+        row(sbDxPort,"Port: "+String(dxCfgPort()));
+        row(sbDxCall,"Call: "+dxCfgCall()); }
+      p4lcd::text(24,384,eqslStatus().c_str(),F_INFO,DIM,BLACK,1,976);
+      p4lcd::text(24,420,"DX cluster telnet node for DX Spots; blank host uses DXSummit (also the fallback).",F_INFO,DIM,BLACK,1,976);
+      p4lcd::text(24,456,"QTH nickname only if several eQSL accounts share your callsign.",F_INFO,DIM,BLACK,1,976);
       break; }
     case 5: {                                           // News / Weather alerts
       Preferences pr; bool al = true;
@@ -1657,6 +1716,8 @@ static void drawLauncher() {
 // ---- Ham Tools screens: live feed lines (p4_ham.cpp), Refresh + Close to Ham Tools
 static const char* HAM_TITLES[] = {"Ham Clock / Propagation", "DX Spots", "POTA / SOTA", "APRS Nearby", "Satellite"};
 static const Btn hamRefresh = {24, 516, 200, 64};
+static const Btn hamModeBtn = {640, 516, 200, 64};   // APRS/Satellite Map/List toggle
+static bool hamMapMode = false;
 static uint32_t hamShownVer = 0;
 static void drawHam() {
   if (hamOpen < 0) return;
@@ -1670,15 +1731,133 @@ static void drawHam() {
   snprintf(clk, sizeof clk, "%02d:%02d local   %02d:%02d UTC", lt.tm_hour, lt.tm_min, ut.tm_hour, ut.tm_min);
   p4lcd::text(620, 16, clk, F_INFO, ACCENT, BLACK);
   String st = hamBusy(hamOpen) ? "fetching..." : hamStatus(hamOpen);
+  if (hamOpen == HAM_DX && !hamBusy(hamOpen)) st += "  -  auto-updates every minute";
+  if ((hamOpen == HAM_APRS || hamOpen == HAM_SAT) && !hamBusy(hamOpen)) st += "  -  auto-updates while open";
   p4lcd::text(24, 52, st.c_str(), u8g2_font_6x10_tf, DIM, BLACK);
   auto lines = hamLines(hamOpen);
   if (lines.empty())
     p4lcd::text(24, 100, hamBusy(hamOpen) ? "Fetching live data..." : "No data yet - tap Refresh.", F_INFO, WARN, BLACK);
-  for (size_t i = 0; i < lines.size() && i < 19; i++) {
-    String s = lines[i]; if (s.length() > 82) s = s.substring(0, 82);
-    p4lcd::text(24, 84 + (int)i * 22, s.c_str(), u8g2_font_helvR14_tf, INK, BLACK, 1, 976);
+  else if (hamOpen == HAM_CLOCK && !hamBandOutlook().empty()) {
+    // Graphical band conditions: green Good/Excellent, yellow Fair, red Poor,
+    // with a 4-segment bar per band (from the SFI/Kp outlook estimate).
+    int y = 84;
+    for (size_t i = 0; i < lines.size() && lines[i].length(); i++, y += 24)
+      p4lcd::text(24, y, lines[i].c_str(), F_INFO, INK, BLACK, 1, 976);
+    p4lcd::text(24, y + 6, "Band outlook (estimate, daytime)", F_BTN, ACCENT, BLACK);
+    auto outlook = hamBandOutlook();
+    const uint16_t COL[4] = {0xF800, 0xFFE0, 0x07E0, 0x05E0};   // red, yellow, green, bright green
+    int ty = y + 42;
+    for (size_t i = 0; i < outlook.size() && i < 9; i++) {
+      int tx = 24 + (int)(i % 3) * 328, tyy = ty + (int)(i / 3) * 102;
+      uint16_t c = COL[outlook[i].level < 0 ? 0 : outlook[i].level > 3 ? 3 : outlook[i].level];
+      p4lcd::fill(tx, tyy, 320, 94, c);
+      p4lcd::text(tx + 16, tyy + 10, outlook[i].band.c_str(), F_TITLE, 0x0000, c);
+      p4lcd::text(tx + 16, tyy + 44, outlook[i].cond.c_str(), F_BTN, 0x0000, c, 1, 288);
+      for (int seg = 0; seg < 4; seg++)   // level bar: Poor 1 .. Excellent 4
+        p4lcd::fill(tx + 196 + seg * 28, tyy + 14, 22, 16, seg <= outlook[i].level ? 0x0000 : 0x2104, false);
+    }
+    p4lcd::text(24, ty + 310, "Green = Good/Excellent   Yellow = Fair   Red = Poor      Source: NOAA SWPC",
+                u8g2_font_helvR14_tf, DIM, BLACK, 1, 976);
+  } else if (hamOpen == HAM_DX && !hamDxSpots().empty()) {
+    // DX table: fixed graphics columns (DX / freq right-aligned / spotter / info)
+    const int CX_DX = 24, CX_FREQ = 224, CX_DE = 404, CX_INFO = 604;
+    p4lcd::fill(16, 80, 992, 26, PLATE);
+    p4lcd::text(CX_DX, 84, "DX", u8g2_font_helvB14_tf, ACCENT, PLATE);
+    p4lcd::text(CX_FREQ + 140 - p4lcd::textW("Freq kHz", u8g2_font_helvB14_tf), 84, "Freq kHz", u8g2_font_helvB14_tf, ACCENT, PLATE);
+    p4lcd::text(CX_DE, 84, "Spotter", u8g2_font_helvB14_tf, ACCENT, PLATE);
+    p4lcd::text(CX_INFO, 84, "Info", u8g2_font_helvB14_tf, ACCENT, PLATE);
+    auto spots = hamDxSpots();
+    for (size_t i = 0; i < spots.size() && i < 18; i++) {
+      int ry = 110 + (int)i * 22;
+      uint16_t bg = i % 2 ? PLATE : BLACK;
+      if (i % 2) p4lcd::fill(16, ry - 2, 992, 22, PLATE, false);
+      p4lcd::text(CX_DX, ry, spots[i].dx.c_str(), u8g2_font_helvB14_tf, INK, bg, 1, 190);
+      p4lcd::text(CX_FREQ + 140 - p4lcd::textW(spots[i].freq.c_str(), u8g2_font_helvB14_tf), ry,
+                  spots[i].freq.c_str(), u8g2_font_helvB14_tf, ACCENT, bg, 1, 140);
+      p4lcd::text(CX_DE, ry, spots[i].de.c_str(), u8g2_font_helvR14_tf, DIM, bg, 1, 190);
+      p4lcd::text(CX_INFO, ry, spots[i].info.c_str(), u8g2_font_helvR14_tf, INK, bg, 1, 396);
+    }
+  } else if ((hamOpen == HAM_APRS || hamOpen == HAM_SAT) && hamMapMode) {
+    // Map mode: SD-cached CARTO/OpenStreetMap tiles (zoom 9) + station dots.
+    int zoom; double ox, oy; float clat, clon;
+    bool haveMap = hamOpen == HAM_APRS ? aprsMapInfo(&zoom, &ox, &oy, &clat, &clon)
+                                       : issMapInfo(&zoom, &ox, &oy);
+    if (haveMap) {
+      for (int i = 0; i < 8; i++) {
+        const uint8_t* buf; size_t len; int tx, ty;
+        bool haveTile = hamOpen == HAM_APRS ? aprsMapTile(i, &buf, &len, &tx, &ty)
+                                            : issMapTile(i, &buf, &len, &tx, &ty);
+        if (haveTile)
+          drawPngTile(buf, len, 24 + (int)(tx * 256 - ox), 84 + (int)(ty * 256 - oy), 1);
+      }
+      // Mask tile overflow outside the 976x420 viewport, restore header.
+      p4lcd::fill(0, 0, p4lcd::W, 84, BLACK, false);
+      p4lcd::fill(0, 504, p4lcd::W, p4lcd::H - 504, BLACK, false);
+      p4lcd::fill(0, 84, 24, 420, BLACK, false);
+      p4lcd::fill(1000, 84, 24, 420, BLACK, false);
+      p4lcd::text(24, 12, HAM_TITLES[hamOpen], F_TITLE, INK, BLACK);
+      p4lcd::text(620, 16, clk, F_INFO, ACCENT, BLACK);
+      p4lcd::text(24, 52, st.c_str(), u8g2_font_6x10_tf, DIM, BLACK);
+      auto stations = hamOpen == HAM_APRS ? aprsStations() : std::vector<AprsStation>();
+      if (hamOpen == HAM_SAT) {
+        IssPos iss = issPosition();
+        if (iss.valid) stations.push_back({"ISS", iss.lat, iss.lon, 0, 0, ""});
+      }
+      int onMap = 0;
+      for (auto& a : stations) {
+        double wx = (a.lon + 180.0) / 360.0 * (256 << zoom);
+        double r = a.lat * M_PI / 180.0;
+        double wy = (1.0 - log(tan(r) + 1.0 / cos(r)) / M_PI) / 2.0 * (256 << zoom);
+        int sx = 24 + (int)(wx - ox), sy = 84 + (int)(wy - oy);
+        if (sx < 30 || sx > 994 || sy < 90 || sy > 498) continue;
+        onMap++;
+        p4lcd::discAA(sx, sy, 6, 0xF800);
+        p4lcd::ringAA(sx, sy, 6, 0xFFFF, 2);
+        int lx = sx + 10; if (lx > 880) lx = sx - 10 - p4lcd::textW(a.call.c_str(), u8g2_font_helvB14_tf);
+        p4lcd::text(lx, sy - 8, a.call.c_str(), u8g2_font_helvB14_tf, 0x0000, 0xFFFF, 1, 120);
+      }
+      if (hamOpen == HAM_APRS) { p4lcd::discAA(512, 294, 6, WARN); p4lcd::ringAA(512, 294, 12, WARN, 2); }   // you
+      char b[192];
+      if (hamOpen == HAM_SAT) {
+        IssPos iss = issPosition();
+        snprintf(b, sizeof b, "ISS lat %.2f lon %.2f  alt %.0f km  %.0f km/h  %s  -  OpenStreetMap / CARTO, tiles cached on SD in /Maps",
+                 iss.lat, iss.lon, iss.altKm, iss.velKmh, iss.visibility.c_str());
+      } else {
+        snprintf(b, sizeof b, "%d stations, %d on map  -  OpenStreetMap / CARTO, tiles cached on SD in /Maps",
+                 (int)stations.size(), onMap);
+      }
+      p4lcd::text(24, 508, b, u8g2_font_6x10_tf, DIM, BLACK);
+    } else {
+      p4lcd::text(24, 100, "Map tiles loading (cached on SD in /Maps)...", F_INFO, WARN, BLACK);
+    }
+  } else if (hamOpen == HAM_APRS && !aprsStations().empty()) {
+    // List mode: fixed graphics columns (call / distance / bearing / comment)
+    p4lcd::fill(16, 80, 992, 26, PLATE);
+    p4lcd::text(24, 84, "Station", u8g2_font_helvB14_tf, ACCENT, PLATE);
+    p4lcd::text(364 - p4lcd::textW("Distance", u8g2_font_helvB14_tf), 84, "Distance", u8g2_font_helvB14_tf, ACCENT, PLATE);
+    p4lcd::text(404, 84, "Bearing", u8g2_font_helvB14_tf, ACCENT, PLATE);
+    p4lcd::text(524, 84, "Comment", u8g2_font_helvB14_tf, ACCENT, PLATE);
+    auto stations = aprsStations();
+    for (size_t i = 0; i < stations.size() && i < 18; i++) {
+      int ry = 110 + (int)i * 22;
+      uint16_t bg = i % 2 ? PLATE : BLACK;
+      if (i % 2) p4lcd::fill(16, ry - 2, 992, 22, PLATE, false);
+      p4lcd::text(24, ry, stations[i].call.c_str(), u8g2_font_helvB14_tf, INK, bg, 1, 190);
+      char b[32]; snprintf(b, sizeof b, "%.1f km", stations[i].distKm);
+      p4lcd::text(364 - p4lcd::textW(b, u8g2_font_helvB14_tf), ry, b, u8g2_font_helvB14_tf, ACCENT, bg);
+      snprintf(b, sizeof b, "%d deg", stations[i].bearing);
+      p4lcd::text(404, ry, b, u8g2_font_helvR14_tf, DIM, bg, 1, 110);
+      p4lcd::text(524, ry, stations[i].comment.c_str(), u8g2_font_helvR14_tf, INK, bg, 1, 476);
+    }
+  } else {
+    for (size_t i = 0; i < lines.size() && i < 19; i++) {
+      String t = lines[i]; if (t.length() > 82) t = t.substring(0, 82);
+      p4lcd::text(24, 84 + (int)i * 22, t.c_str(), u8g2_font_helvR14_tf, INK, BLACK, 1, 976);
+    }
   }
   p4lcd::button(hamRefresh, "Refresh", F_BTN, FACE, INK, EDGE);
+  if (hamOpen == HAM_APRS || hamOpen == HAM_SAT)
+    p4lcd::button(hamModeBtn, hamMapMode ? "List" : "Map", F_BTN, ACCENT, BLACK, EDGE);
   p4lcd::button(bClose, "Close", F_BTN, FACE, INK, EDGE);
   hamShownVer = hamVersion(hamOpen);
 }
@@ -2222,7 +2401,7 @@ static bool fingerOnPage = false, swallow = false;
 //   New singletons: use 28-99. (ID_RADIO/ID_BOOKS keep their values even
 //   though Radio/Books left the front page: Books is still a Settings
 //   control, and renumbering the 100s would churn every ID after them.)
-enum { ID_SETCAT = 20, ID_SETBACK = 26, ID_PHOTOSLIDE = 27, ID_EQQTH = 28, ID_UPDCHECK = 29, ID_UPDINSTALL = 30, ID_EQREDL = 31, ID_WXZIP = 32, ID_HAMREF = 33, ID_LOGBAND = 34, ID_LOGMODE = 35, ID_LOGADD = 36, ID_MORSEMODE = 40, ID_MORSEPLAY = 41, ID_MORSENEXT = 42, ID_MORSEREVEAL = 43, ID_MORSEWPM = 44, ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_RADIO, ID_MUTE, ID_SAVER, ID_SET, ID_SSID, ID_PASS, ID_SAVE, ID_FORGET, ID_THEME, ID_FRAME, ID_HOT, ID_EQCALL, ID_EQPASS, ID_EQFRAME, ID_EQDL, ID_KIWI, ID_KSTATION, ID_KMODE, ID_KBW, ID_KPLAY, ID_BOOKS, ID_RPREV, ID_RNEXT, ID_RREAD, ID_APPS, ID_WXNOAA, ID_WXRADAR, ID_WXSTOP, ID_WXALERT, ID_NEWSCATS, ID_KCALL, ID_SAVERPICK, ID_RESET, ID_DIGI, ID_DIGIBAND, ID_DIGICLEAR, ID_KBAND, ID_MASTER, ID_MASTERYES, ID_MASTERNO, ID_REBOOT = 149, ID_DIGIMODE = 160, ID_KF = 150, ID_ROW = 200, ID_BROW = 300, ID_APP = 400, ID_MROW = 500, ID_SONGCHIP = 600, ID_AZ = 610 };
+enum { ID_SETCAT = 20, ID_SETBACK = 26, ID_PHOTOSLIDE = 27, ID_EQQTH = 28, ID_UPDCHECK = 29, ID_UPDINSTALL = 30, ID_EQREDL = 31, ID_WXZIP = 32, ID_HAMREF = 33, ID_LOGBAND = 34, ID_LOGMODE = 35, ID_LOGADD = 36, ID_MORSEMODE = 40, ID_MORSEPLAY = 41, ID_MORSENEXT = 42, ID_MORSEREVEAL = 43, ID_MORSEWPM = 44, ID_DXHOST = 45, ID_DXPORT = 46, ID_DXCALL = 47, ID_APRSMODE = 48, ID_RADIOSEARCH = 49, ID_RADIOCAT = 50, ID_RADIOUPDATE = 51, ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_RADIO, ID_MUTE, ID_SAVER, ID_SET, ID_SSID, ID_PASS, ID_SAVE, ID_FORGET, ID_THEME, ID_FRAME, ID_HOT, ID_EQCALL, ID_EQPASS, ID_EQFRAME, ID_EQDL, ID_KIWI, ID_KSTATION, ID_KMODE, ID_KBW, ID_KPLAY, ID_BOOKS, ID_RPREV, ID_RNEXT, ID_RREAD, ID_APPS, ID_WXNOAA, ID_WXRADAR, ID_WXSTOP, ID_WXALERT, ID_NEWSCATS, ID_KCALL, ID_SAVERPICK, ID_RESET, ID_DIGI, ID_DIGIBAND, ID_DIGICLEAR, ID_KBAND, ID_MASTER, ID_MASTERYES, ID_MASTERNO, ID_REBOOT = 149, ID_DIGIMODE = 160, ID_KF = 150, ID_ROW = 200, ID_BROW = 300, ID_APP = 400, ID_MROW = 500, ID_SONGCHIP = 600, ID_AZ = 610 };
 // ID audit guards: every range must stay disjoint from its neighbours, so a
 // future ID inserted in the 100s (shifting the rest) fails the build instead
 // of silently aliasing another control (Download eQSL vs Master Reset).
@@ -2286,7 +2465,10 @@ static int hit(int x, int y) {
     if (p4lcd::inBtn(bUp, x, y)) return ID_UP;
     if (p4lcd::inBtn(bDown, x, y)) return ID_DOWN;
     if (p4lcd::inBtn(bKiwi, x, y)) return ID_KIWI;
-    for (int r = 0; r < 6 && radioTop + r < NST; r++) if (p4lcd::inBtn(rowBtn(r), x, y)) return ID_ROW + r;
+    if (p4lcd::inBtn(radioSearchBtn, x, y)) return ID_RADIOSEARCH;
+    if (p4lcd::inBtn(radioCatBtn, x, y)) return ID_RADIOCAT;
+    if (p4lcd::inBtn(radioUpdateBtn, x, y)) return ID_RADIOUPDATE;
+    for (int r = 0; r < 6 && radioTop + r < radioCount(); r++) if (p4lcd::inBtn(rowBtn(r), x, y)) return ID_ROW + r;
     return -1;
   }
   if (listOpen) {
@@ -2342,6 +2524,7 @@ static int hit(int x, int y) {
   if (hamOpen >= 0) {
     if (p4lcd::inBtn(bClose, x, y)) return ID_CLOSE;
     if (p4lcd::inBtn(hamRefresh, x, y)) return ID_HAMREF;
+    if ((hamOpen == HAM_APRS || hamOpen == HAM_SAT) && p4lcd::inBtn(hamModeBtn, x, y)) return ID_APRSMODE;
     return -1;
   }
   if (logOpen) {
@@ -2407,6 +2590,9 @@ static int hit(int x, int y) {
         if (p4lcd::inBtn(sbEqFrame,x,y)) return ID_EQFRAME;
         if (p4lcd::inBtn(sbEqDl,x,y)) return ID_EQDL;
         if (p4lcd::inBtn(sbEqRedl,x,y)) return ID_EQREDL;
+        if (p4lcd::inBtn(sbDxHost,x,y)) return ID_DXHOST;
+        if (p4lcd::inBtn(sbDxPort,x,y)) return ID_DXPORT;
+        if (p4lcd::inBtn(sbDxCall,x,y)) return ID_DXCALL;
         break;
       case 5:
         if (p4lcd::inBtn(sbWxAlert,x,y)) return ID_WXALERT;
@@ -2484,7 +2670,7 @@ static const char* idName(int id) {
     case ID_SET: return "Settings"; case ID_THEME: return "Theme"; case ID_FRAME: return "Photo Frame";
     case ID_SSID: return "Wi-Fi name"; case ID_PASS: return "Wi-Fi pass"; case ID_SAVE: return "Save Wi-Fi"; case ID_FORGET: return "Forget Wi-Fi"; case ID_HOT: return "Hotspot"; case ID_EQCALL: return "eQSL call"; case ID_EQPASS: return "eQSL pass"; case ID_EQQTH: return "eQSL QTH nickname"; case ID_EQFRAME: return "eQSL Frame"; case ID_EQDL: return "Download eQSL"; case ID_EQREDL: return "Re-download eQSL"; case ID_BOOKS: return "Books"; case ID_KIWI: return "KiwiSDR"; case ID_KSTATION: return "Kiwi station"; case ID_KMODE: return "Kiwi mode"; case ID_KBW: return "Kiwi BW"; case ID_KPLAY: return "Kiwi play"; case ID_MUTE: return "Speaker on/off";
     case ID_RESET: return "Reset"; case ID_KCALL: return "Kiwi callsign"; case ID_SAVERPICK: return "Saver picker"; case ID_MASTER: return "Master Reset"; case ID_MASTERYES: return "Master confirm"; case ID_MASTERNO: return "Master cancel"; case ID_REBOOT: return "Reboot"; case ID_KBAND: return "Kiwi band"; case ID_DIGI: return "Digi"; case ID_DIGIBAND: return "Digi band"; case ID_DIGICLEAR: return "Digi clear";
-    case ID_SETBACK: return "Settings back"; case ID_UPDCHECK: return "Check for update"; case ID_UPDINSTALL: return "Install update"; case ID_WXALERT: return "Wx alert alarm"; case ID_NEWSCATS: return "News categories"; case ID_WXZIP: return "Weather ZIP code";
+    case ID_SETBACK: return "Settings back"; case ID_UPDCHECK: return "Check for update"; case ID_UPDINSTALL: return "Install update"; case ID_WXALERT: return "Wx alert alarm"; case ID_NEWSCATS: return "News categories"; case ID_WXZIP: return "Weather ZIP code"; case ID_DXHOST: return "DX cluster host"; case ID_DXPORT: return "DX cluster port"; case ID_DXCALL: return "DX cluster callsign"; case ID_APRSMODE: return "Map/List"; case ID_RADIOSEARCH: return "Radio search"; case ID_RADIOCAT: return "Radio category"; case ID_RADIOUPDATE: return "Update Channels";
     case ID_UP: return "List Up"; case ID_DOWN: return "List Down";
     case ID_ALL: return "Play all"; case ID_SHUFALL: return "Shuffle all"; case ID_CLOSE: return "Close";
     default: return id >= ID_SONGCHIP && id < ID_SONGCHIP + 4 ? "Songs view" : id >= ID_AZ && id < ID_AZ + 9 ? "A-Z jump" : id >= ID_MROW && id <= ID_MROW + 20 ? "Media row" : id >= ID_APP && id < ID_APP + NAPPS ? "App tile" : id >= ID_BROW && id <= ID_BROW + 22 ? "Book row" : id >= ID_ROW && id < ID_ROW + ROWS ? "Row" : id >= ID_KF && id < ID_KF + 6 ? "Kiwi freq" : "none";
@@ -2505,7 +2691,8 @@ static void act(int id) {
     case M_VUP: spkSetVol(spkVol() + 5); break;
     case M_SHUF: spkSetShuffle(!spkShuffle()); break;
     case ID_APPS: appsOpen = true; appMenu = 0; drawLauncher(); return;
-    case ID_HAMREF: if (hamOpen >= 0) { hamStart(hamOpen); drawHam(); } return;
+    case ID_HAMREF: if (hamOpen >= 0) { hamStart(hamOpen, true); drawHam(); } return;
+    case ID_APRSMODE: hamMapMode = !hamMapMode; drawHam(); return;
     case ID_LOGBAND: logBand = (logBand + 1) % 13; drawLog(); return;
     case ID_LOGMODE: logMode = (logMode + 1) % 8; drawLog(); return;
     case ID_LOGADD: kbField = 10; kbBuf = ""; kbTitle = "Log QSO - callsign"; kbSym = true; kbOpen = true; drawKeyboard(); return;
@@ -2549,6 +2736,9 @@ static void act(int id) {
       }
       resetArmAt = millis(); drawSettings(); return;
     case ID_KCALL: kbField=6; kbBuf=kiwiCfg("call","AC9HP"); kbTitle="KiwiSDR callsign"; kbSym=false; kbOpen=true; drawKeyboard(); return;
+    case ID_DXHOST: kbField=11; kbBuf=dxCfgHost(); kbTitle="DX cluster host (blank = DXSummit)"; kbSym=false; kbOpen=true; drawKeyboard(); return;
+    case ID_DXPORT: kbField=12; kbBuf=String(dxCfgPort()); kbTitle="DX cluster port"; kbSym=true; kbOpen=true; drawKeyboard(); return;
+    case ID_DXCALL: kbField=13; kbBuf=dxCfgCall(); kbTitle="DX cluster callsign"; kbSym=false; kbOpen=true; drawKeyboard(); return;
     case ID_SAVERPICK: { int sp=saverPick()+1; if (sp>=NSAVER) sp=-1;
       Preferences pr; if (pr.begin("shelfui",false)) { pr.putInt("saver",sp); pr.end(); } drawSettings(); return; }
     case ID_DIGI: digiOpen=true; digiSetActive(true); digiSyncFromKiwi();
@@ -2567,13 +2757,19 @@ static void act(int id) {
     case ID_HOLD: shelfUiToggleHold(); break;
     case ID_WEB: shelfUiStatusPage(); break;
     case ID_OFF: screenSleep(); break;
-    case ID_RADIO: radioOpen = true; { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn = false; } drawRadio(); return;
+    case ID_RADIO: radioOpen = true; radioLoadChannels(); { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn = false; } drawRadio(); return;
+    case ID_RADIOSEARCH: kbField = 14; kbBuf = radioSearchTerm; kbTitle = "Search internet radio stations"; kbSym = false; kbOpen = true; drawKeyboard(); return;
+    case ID_RADIOCAT: radioSearchTerm = ""; radioCat = (radioCat + 1) % NRADIOCATS; radioTop = 0;
+      if (RADIO_CATS[radioCat].tag) radioFetchTag(RADIO_CATS[radioCat].tag);
+      else radioLoadChannels();
+      drawRadio(); return;
+    case ID_RADIOUPDATE: radioSearchTerm = ""; radioCat = 0; radioTop = 0; radioUpdateChannels(); drawRadio(); return;
     case ID_MUTE: spkSetMuted(!spkMuted()); if (setOpen) drawSettings(); else drawViz(); return;
     case ID_UP: if (mediaOpen) { mediaTop = std::max(0, mediaTop - 7); drawMedia(); return; }
                 if (radioOpen) { radioTop = std::max(0, radioTop - 6); drawRadio(); return; }
                 if (listTop > 0) { listTop = std::max(0, listTop - ROWS); drawList(); return; } break;
     case ID_DOWN: if (mediaOpen) { if (mediaTop + 7 < (int)mediaFiles.size()) mediaTop += 7; drawMedia(); return; }
-                  if (radioOpen) { radioTop = std::min(std::max(0, NST - 6), radioTop + 6); drawRadio(); return; }
+                  if (radioOpen) { int t = radioCount(); if (radioTop + 6 < t) radioTop += 6; drawRadio(); return; }
                   { int total = (songView == 1 || songView == 2) ? (int)songCats.size() : (int)songs.size();
                     if (listTop + ROWS < total) { listTop += ROWS; drawList(); return; } } break;
     case ID_SET: { Preferences pr; if(pr.begin("shelf",true)){ setSsid=pr.getString("ssid",""); setPass=pr.getString("pass",""); pr.end(); }
@@ -2699,8 +2895,15 @@ static void act(int id) {
             readerOpen = true; drawReader(); }
         } return; }
       if (id >= ID_ROW && id < ID_ROW + ROWS && radioOpen) { int idx = radioTop + id - ID_ROW;
-        spkPlayUrl(STATIONS[idx].url, STATIONS[idx].name);
-        drawRadio(); return; }   // stay in SWL; Close exits manually
+        if (radioCat == 0 && !radioSearchTerm.length()) {
+          auto channels = radioChannels();
+          if (!channels.empty()) { if (idx < (int)channels.size()) spkPlayUrl(channels[idx].url, channels[idx].name); }
+          else if (idx < NST) spkPlayUrl(STATIONS[idx].url, STATIONS[idx].name);
+        } else {
+          auto stations = radioStations();
+          if (idx < (int)stations.size()) spkPlayUrl(stations[idx].url, stations[idx].name);
+        }
+        drawRadio(); return; }   // stay in Radio; Close exits manually
       if (id >= ID_SONGCHIP && id < ID_SONGCHIP + 4) {
         int chip = id - ID_SONGCHIP;
         if (chip == 3) { kbField = 7; kbBuf = songSearch; kbTitle = "Search songs (artist, album or title)";
@@ -2740,26 +2943,44 @@ static void act(int id) {
 // Full redraw (called periodically from loop): recovers the picture if the
 // frame buffer was cleared/corrupted or the mirror cache went stale, which
 // otherwise leaves a black screen with the backlight on.
-void p4UiRedraw() {
-  esp_rom_printf("[shelf touch %lu ms] periodic redraw, list %d screenOn %d\n",
-                 (unsigned long)millis(), (int)listOpen, (int)screenIsOn());
-  if (frameOpen || mediaView) return;
+// Draw whichever screen is actually on top, in the same priority hit()
+// routes touches. Child screens keep appsOpen/setOpen set underneath them,
+// so testing the launcher (or Settings) before a child paints the menu over
+// the child while touches still go to the child: its tiles look live but
+// only the child's Close/Refresh spots respond (3.6.55 POTA/SOTA "lockup":
+// the 30 s periodic redraw fell through to drawLauncher() over Ham Tools,
+// which was missing here along with Logbook/Morse/Daily/Master Reset).
+// Every redraw/return path must go through this one list; when a screen is
+// added, add it here and to hit() together.
+static void drawTopScreen() {
+  if (frameOpen || mediaView) return;   // photo/video owns the panel; tick repaints it
+  if (masterStep) { drawMasterReset(); return; }
   if (kbOpen) { drawKeyboard(); return; }
+  if (saverOpen) { drawSaver(); return; }   // visualizer overlays the app under it
   if (readerOpen) { drawReader(); return; }
   if (booksOpen) { drawBooks(); return; }
-  if (newsCatsOpen) { drawNewsCats(); return; }
-  if (newsOpen) { drawNews(); return; }
-  if (wxOpen) { drawWeather(); return; }
-  if (voiceOpen) { drawVoice(); return; }
-  if (mediaOpen && !mediaView) { drawMedia(); return; }
   if (digiOpen) { drawDigi(); return; }
   if (kiwiOpen) { drawKiwi(); return; }
   if (radioOpen) { drawRadio(); return; }
   if (listOpen) { drawList(); return; }
-  if (saverOpen) { drawSaver(); return; }
-  if (setOpen) { drawSettings(); return; }
+  if (newsCatsOpen) { drawNewsCats(); return; }
+  if (newsOpen) { drawNews(); return; }
+  if (wxOpen) { drawWeather(); return; }
+  if (voiceOpen) { drawVoice(); return; }
+  if (dailyOpen) { drawDaily(); return; }
+  if (hamOpen >= 0) { drawHam(); return; }
+  if (logOpen) { drawLog(); return; }
+  if (morseOpen) { drawMorse(); return; }
+  if (mediaOpen) { drawMedia(); return; }
+  if (setOpen) { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn = false; drawSettings(); return; }
   if (appsOpen) { drawLauncher(); return; }
+  { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn = true; }
   drawMain();
+}
+void p4UiRedraw() {
+  esp_rom_printf("[shelf touch %lu ms] periodic redraw, list %d screenOn %d\n",
+                 (unsigned long)millis(), (int)listOpen, (int)screenIsOn());
+  drawTopScreen();
 }
 
 static void drawSplash() {   // AC9HP in gold Audiowide (RigDeck splash), audiowave bars
@@ -2786,7 +3007,7 @@ static void drawSplash() {   // AC9HP in gold Audiowide (RigDeck splash), audiow
   }   // present before the pause
   delay(2000);
 }
-// Startup touch calibration: "Touch in 10 seconds to calibrate" with a
+// Startup touch calibration: "Touch in 3 seconds to calibrate" with a
 // countdown; no touch = skip (existing calibration kept). A touch opens
 // the 3-target setup (same targets/keys as TidyOS Pro: NVS "p4board"
 // tcal/tsw/tx0/tx1/ty0/ty1), saved on success and loaded at once.
@@ -2810,13 +3031,13 @@ static void touchCalibrateStartup() {
   if (!p4lcd::gtAddr) return;
   // offer screen with countdown
   uint32_t t0 = millis(); int shownSec = -1; bool touched = false;
-  while (millis() - t0 < 10000) {
-    int left = 10 - (int)((millis() - t0) / 1000);
+  while (millis() - t0 < 3000) {
+    int left = 3 - (int)((millis() - t0) / 1000);
     if (left != shownSec) {
       shownSec = left;
       p4lcd::Batch batch;
       p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK);
-      const char* h = "Touch in 10 seconds to calibrate";
+      const char* h = "Touch in 3 seconds to calibrate";
       p4lcd::text((p4lcd::W - p4lcd::textW(h, F_TITLE)) / 2, 220, h, F_TITLE, INK, BLACK);
       char b[48]; snprintf(b, sizeof b, "Skipping in %d...", left);
       p4lcd::text((p4lcd::W - p4lcd::textW(b, F_INFO)) / 2, 300, b, F_INFO, DIM, BLACK);
@@ -2941,6 +3162,7 @@ static bool autoVizEligible() {
   if (masterStep || kbOpen || digiOpen) return false;          // never digi
   if (readerOpen || booksOpen || kiwiOpen || radioOpen || listOpen || wxOpen) return true;
   if (setOpen || newsCatsOpen || newsOpen || voiceOpen || mediaOpen || appsOpen) return false;
+  if (hamOpen >= 0 || logOpen || morseOpen || dailyOpen) return false;   // reading/training/entry screens, not audio apps
   return true;                                                  // main screen
 }
 static void autoVizTick() {
@@ -2966,21 +3188,7 @@ static void closeSaverToApp() {
   autoVizSuppressCurrent();
   vizPhotoFree();
   screenWake(); p4lcd::backlight(100);
-  if (readerOpen) { drawReader(); return; }
-  if (booksOpen) { drawBooks(); return; }
-  if (digiOpen) { drawDigi(); return; }
-  if (kiwiOpen) { drawKiwi(); return; }
-  if (radioOpen) { drawRadio(); return; }
-  if (listOpen) { drawList(); return; }
-  if (wxOpen) { drawWeather(); return; }
-  if (newsCatsOpen) { drawNewsCats(); return; }
-  if (newsOpen) { drawNews(); return; }
-  if (voiceOpen) { drawVoice(); return; }
-  if (mediaOpen && !mediaView) { drawMedia(); return; }
-  if (setOpen) { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn = false; drawSettings(); return; }
-  if (appsOpen) { drawLauncher(); return; }
-  { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn = true; }
-  drawMain();
+  drawTopScreen();   // saverOpen is false now, so this repaints the app under it
 }
 
 // Called every few ms from the button code. True while a finger that went down on the screen pages
@@ -3006,6 +3214,11 @@ bool p4UiTick() {
     }
   }
   if (hamOpen >= 0 && (hamVersion(hamOpen) != hamShownVer)) drawHam();
+  if (radioOpen && radioVersion() != radioShownVer) drawRadio();
+  if (hamOpen == HAM_DX || hamOpen == HAM_APRS || hamOpen == HAM_SAT) {   // auto-update while open
+    static uint32_t lastHamAuto = 0;
+    if (millis() - lastHamAuto >= 5000) { lastHamAuto = millis(); hamStart(hamOpen); }
+  }
   if (morseOpen && morseMode == 5) {   // flush key decoder gaps into text
     static size_t keyLen = 0;
     morseKey.tick(millis());
@@ -3066,7 +3279,16 @@ bool p4UiTick() {
         else if (k == -7) kbSym = !kbSym;
         else if (k == -4) { if (kbBuf.length()) kbBuf.remove(kbBuf.length()-1); }
         else if (k == -5) { kbOpen=false; swallow=true;
-                            if (kbField==6) { String c=kbBuf; c.trim(); c.toUpperCase();
+                            if (kbField==14) { radioSearchTerm = kbBuf; radioSearchTerm.trim(); radioTop = 0;
+                              if (radioSearchTerm.length()) radioFetchSearch(radioSearchTerm);
+                              else if (RADIO_CATS[radioCat].tag) radioFetchTag(RADIO_CATS[radioCat].tag);
+                              drawRadio(); }
+                            else if (kbField==11) { String h=kbBuf; h.trim(); h.replace(" ",""); dxCfgSetHost(h); drawSettings(); }
+                            else if (kbField==12) { int port=kbBuf.toInt(); if (port>0 && port<65536) dxCfgSetPort(port); drawSettings(); }
+                            else if (kbField==13) { String c=kbBuf; c.trim(); c.toUpperCase();
+                              String clean; for (size_t i=0;i<c.length();i++) if (isalnum((uint8_t)c[i])||c[i]=='-'||c[i]=='/') clean+=c[i];
+                              if (clean.length()) dxCfgSetCall(clean); drawSettings(); }
+                            else if (kbField==6) { String c=kbBuf; c.trim(); c.toUpperCase();
                               String clean; for (size_t i=0;i<c.length();i++) if (isalnum((uint8_t)c[i])||c[i]=='-'||c[i]=='/') clean+=c[i];
                               if (clean.length()) kiwiCfgSet("call", clean); drawSettings(); }
                             else if (kbField==9) { if (!wxSetZip(kbBuf)) Serial.println("[shelf] weather ZIP rejected (need 5 digits)");
@@ -3092,6 +3314,7 @@ bool p4UiTick() {
                                    drawSettings(); } }
         else if (k == -6) { kbOpen=false; swallow=true;
                             if (kbField==7) drawList();
+                            else if (kbField==14) drawRadio();
                             else if (kbField==10) drawLog();
                             else if (kbField==4||kbField==5) drawBooks(); else drawSettings(); }
         else if (k > 0 && kbBuf.length() < 63) { kbBuf += (char)k; if (kbShift && k >= 'A' && k <= 'Z') kbShift = false; }  // shift = next letter only
@@ -3183,5 +3406,5 @@ bool p4UiTick() {
   }
   return fingerOnPage && !swallow;
 }
-bool p4UiListOpen() { return hamOpen >= 0 || logOpen || morseOpen || masterStep || listOpen || radioOpen || setOpen || kbOpen || booksOpen || readerOpen || kiwiOpen || digiOpen || saverOpen || frameOpen || appsOpen || mediaOpen || voiceOpen || wxOpen || newsOpen || newsCatsOpen; }
+bool p4UiListOpen() { return hamOpen >= 0 || logOpen || morseOpen || masterStep || listOpen || radioOpen || setOpen || kbOpen || booksOpen || readerOpen || kiwiOpen || digiOpen || saverOpen || frameOpen || appsOpen || mediaOpen || voiceOpen || wxOpen || newsOpen || newsCatsOpen || dailyOpen; }
 #endif

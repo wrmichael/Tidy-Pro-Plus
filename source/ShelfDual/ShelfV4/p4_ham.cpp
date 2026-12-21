@@ -7,6 +7,8 @@
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 #include <mutex>
+#include <Preferences.h>
+#include <math.h>
 
 static std::vector<String> s_lines[HAM_KINDS];
 static String s_status[HAM_KINDS];
@@ -14,6 +16,8 @@ static volatile bool s_busy[HAM_KINDS] = {};
 static volatile uint32_t s_ver[HAM_KINDS] = {};
 static uint32_t s_at[HAM_KINDS] = {};
 static std::mutex s_mx;
+static std::vector<HamBand> s_outlook;
+static std::vector<HamSpot> s_spots;   // newest first, telnet spots kept between fetches
 
 static void publish(int kind, std::vector<String> lines, const String& status) {
   std::lock_guard<std::mutex> lk(s_mx);
@@ -74,49 +78,162 @@ static void fetchClock() {
     const char* g = kp < 4 ? "quiet" : kp < 5 ? "unsettled" : kp < 6 ? "G1 storm" : kp < 7 ? "G2 storm" : "major storm";
     snprintf(b, sizeof b, "Planetary K index: %.1f (%s)", kp, g); L.push_back(b);
   }
-  if (L.empty()) { publish(HAM_CLOCK, {"Could not reach NOAA SWPC.", "Check Wi-Fi and try Refresh."}, "fetch failed"); return; }
-  // Rough HF outlook from SFI/Kp (rule of thumb, labelled as estimate)
-  auto cond = [&](double needSfi) -> const char* {
-    if (kp >= 6) return "Poor (storm)";
-    if (sfi >= needSfi + 40 && kp < 3) return "Excellent";
-    if (sfi >= needSfi && kp < 4) return "Good";
-    if (sfi >= needSfi - 30 && kp < 5) return "Fair";
-    return "Poor";
+  if (L.empty()) {
+    { std::lock_guard<std::mutex> lk(s_mx); s_outlook.clear(); }
+    publish(HAM_CLOCK, {"Could not reach NOAA SWPC.", "Check Wi-Fi and try Refresh."}, "fetch failed"); return;
+  }
+  // Rough HF outlook from SFI/Kp (rule of thumb, labelled as estimate).
+  // level drives the green/yellow/red tiles in the touch UI.
+  auto cond = [&](double needSfi, int& level) -> const char* {
+    if (kp >= 6) { level = 0; return "Poor (storm)"; }
+    if (sfi >= needSfi + 40 && kp < 3) { level = 3; return "Excellent"; }
+    if (sfi >= needSfi && kp < 4) { level = 2; return "Good"; }
+    if (sfi >= needSfi - 30 && kp < 5) { level = 1; return "Fair"; }
+    level = 0; return "Poor";
   };
   L.push_back("");
   L.push_back("Band outlook (estimate, daytime):");
   struct { const char* band; double need; } bands[] = {
     {"80m", 60}, {"40m", 70}, {"30m", 80}, {"20m", 90}, {"17m", 110},
     {"15m", 130}, {"12m", 150}, {"10m", 170}, {"6m", 220}};
-  for (auto& bd : bands) { snprintf(b, sizeof b, "  %-4s %s", bd.band, cond(bd.need)); L.push_back(b); }
+  std::vector<HamBand> outlook;
+  for (auto& bd : bands) {
+    int level; const char* c = cond(bd.need, level);
+    outlook.push_back({bd.band, c, level});
+    snprintf(b, sizeof b, "  %-4s %s", bd.band, c); L.push_back(b);
+  }
+  { std::lock_guard<std::mutex> lk(s_mx); s_outlook = outlook; }
   L.push_back("");
   L.push_back("Source: NOAA Space Weather Prediction Center");
   publish(HAM_CLOCK, L, stamp());
 }
 
-// ---- DX spots: DXSummit
+// ---- DX spots: telnet DX cluster (if configured) with DXSummit fallback
+String dxCfgHost() { Preferences p; String v; if (p.begin("dxcluster", true)) { v = p.getString("host", ""); p.end(); } return v; }
+int dxCfgPort() { Preferences p; int v = 7300; if (p.begin("dxcluster", true)) { v = p.getInt("port", 7300); p.end(); } return v > 0 && v < 65536 ? v : 7300; }
+String dxCfgCall() { Preferences p; String v = "AC9HP"; if (p.begin("dxcluster", true)) { v = p.getString("call", "AC9HP"); p.end(); } return v.length() ? v : String("AC9HP"); }
+void dxCfgSetHost(const String& v) { Preferences p; if (p.begin("dxcluster", false)) { p.putString("host", v); p.end(); } }
+void dxCfgSetPort(int v) { Preferences p; if (p.begin("dxcluster", false)) { p.putInt("port", v); p.end(); } }
+void dxCfgSetCall(const String& v) { Preferences p; if (p.begin("dxcluster", false)) { p.putString("call", v); p.end(); } }
+
+// "DX de W1AW:     14025.0  DL1ABC      CW up 1                1234Z"
+static bool parseDxLine(const String& line, HamSpot& sp) {
+  if (!line.startsWith("DX de ")) return false;
+  int colon = line.indexOf(':', 6);
+  if (colon < 0) return false;
+  sp.de = line.substring(6, colon); sp.de.trim();
+  String rest = line.substring(colon + 1); rest.trim();
+  int sp1 = rest.indexOf(' ');
+  if (sp1 < 0) return false;
+  sp.freq = rest.substring(0, sp1);
+  rest = rest.substring(sp1); rest.trim();
+  int sp2 = rest.indexOf(' ');
+  sp.dx = sp2 < 0 ? rest : rest.substring(0, sp2);
+  sp.info = sp2 < 0 ? "" : rest.substring(sp2);
+  sp.info.trim();
+  // strip the trailing HHMMZ time token
+  int last = sp.info.lastIndexOf(' ');
+  String tail = last < 0 ? sp.info : sp.info.substring(last + 1);
+  if (tail.length() == 5 && tail[4] == 'Z' && isdigit((uint8_t)tail[0]))
+    sp.info = last < 0 ? "" : sp.info.substring(0, last);
+  sp.info.trim();
+  return sp.dx.length() && sp.freq.length();
+}
+
+static WiFiClient s_dxClient;          // kept open between fetches (auto-refresh)
+static bool s_dxLoggedIn = false;
+static String s_dxPartial;
+// Read whatever the node has sent for up to waitMs; returns spots added.
+// Stops early once minSpots have arrived and the stream goes quiet.
+static int dxRead(uint32_t waitMs, int minSpots) {
+  int added = 0;
+  uint32_t t0 = millis(), lastData = millis();
+  while (millis() - t0 < waitMs && s_dxClient.connected()) {
+    bool any = false;
+    while (s_dxClient.available()) {
+      any = true; lastData = millis();
+      char ch = (char)s_dxClient.read();
+      if (ch == '\n') {
+        String line = s_dxPartial; s_dxPartial = ""; line.trim();
+        HamSpot sp;
+        if (parseDxLine(line, sp)) {
+          std::lock_guard<std::mutex> lk(s_mx);
+          s_spots.insert(s_spots.begin(), sp);
+          if (s_spots.size() > 18) s_spots.resize(18);
+          added++;
+        }
+      } else if (ch != '\r' && s_dxPartial.length() < 300) s_dxPartial += ch;
+    }
+    if (added >= minSpots && millis() - lastData > 1200) break;
+    if (!any) delay(40);
+  }
+  return added;
+}
+// Connect + log in + ask for recent spots. False = use the fallback.
+static bool dxTelnetFetch() {
+  String host = dxCfgHost();
+  if (!host.length()) return false;
+  if (!s_dxClient.connected()) {
+    s_dxLoggedIn = false; s_dxPartial = "";
+    Serial.printf("[ham] DX cluster telnet %s:%d as %s\n", host.c_str(), dxCfgPort(), dxCfgCall().c_str());
+    if (!s_dxClient.connect(host.c_str(), dxCfgPort(), 8000)) {
+      Serial.println("[ham] DX cluster connect failed");
+      return false;
+    }
+    // Wait for a login prompt (or just send the callsign after a pause).
+    uint32_t t0 = millis(); String seen;
+    while (millis() - t0 < 4000 && s_dxClient.connected()) {
+      while (s_dxClient.available()) { char ch = (char)s_dxClient.read(); if (seen.length() < 600) seen += ch; }
+      String low = seen; low.toLowerCase();
+      if (low.indexOf("login") >= 0 || low.indexOf("callsign") >= 0 || low.indexOf("enter your call") >= 0) break;
+      if (millis() - t0 > 1500 && seen.length()) break;
+      delay(40);
+    }
+    s_dxClient.print(dxCfgCall() + "\r\n");
+    delay(600);
+    s_dxClient.print("sh/dx 20\r\n");   // recent spots (DXSpider / AR-Cluster)
+    s_dxLoggedIn = true;
+  }
+  int added = dxRead(12000, 10);
+  std::lock_guard<std::mutex> lk(s_mx);
+  Serial.printf("[ham] DX cluster: +%d spots, %u shown\n", added, (unsigned)s_spots.size());
+  return !s_spots.empty();
+}
+
 static void fetchDx() {
+  String host = dxCfgHost();
+  if (host.length() && dxTelnetFetch()) {
+    std::vector<String> L;
+    { std::lock_guard<std::mutex> lk(s_mx);
+      for (auto& sp : s_spots) L.push_back(sp.dx + " " + sp.freq + " de " + sp.de + " " + sp.info); }
+    publish(HAM_DX, L, stamp() + " via " + host);
+    return;
+  }
   JsonDocument j(&psAlloc);
   if (!getJson("https://www.dxsummit.fi/api/v1/spots?limit=40", j) || !j.is<JsonArray>()) {
     publish(HAM_DX, {"Could not reach DXSummit.", "Check Wi-Fi and try Refresh."}, "fetch failed");
     return;
   }
   std::vector<String> L;
+  std::vector<HamSpot> spots;
   char b[160];
   for (JsonVariantConst s : j.as<JsonArrayConst>()) {
-    String dx = field(s, {"dx_call", "dxCall", "dx", "callsign"});
-    String de = field(s, {"de_call", "deCall", "spotter"});
-    String fr = field(s, {"frequency", "freq"});
-    String info = field(s, {"info", "comment", "comments"});
-    if (dx.isEmpty()) continue;
-    snprintf(b, sizeof b, "%-12s %9s  de %-10s %s", dx.c_str(), fr.c_str(), de.c_str(), info.c_str());
+    HamSpot sp;
+    sp.dx = field(s, {"dx_call", "dxCall", "dx", "callsign"});
+    sp.de = field(s, {"de_call", "deCall", "spotter"});
+    sp.freq = field(s, {"frequency", "freq"});
+    sp.info = field(s, {"info", "comment", "comments"});
+    if (sp.dx.isEmpty()) continue;
+    spots.push_back(sp);
+    snprintf(b, sizeof b, "%-12s %9s  de %-10s %s", sp.dx.c_str(), sp.freq.c_str(), sp.de.c_str(), sp.info.c_str());
     L.push_back(b);
     if (L.size() >= 18) break;
   }
+  { std::lock_guard<std::mutex> lk(s_mx); s_spots = spots; }
   if (L.empty()) L.push_back("No spots returned.");
   L.push_back("");
   L.push_back("Source: DXSummit (dxsummit.fi)");
-  publish(HAM_DX, L, stamp());
+  publish(HAM_DX, L, host.length() ? stamp() + " (telnet failed, DXSummit)" : stamp());
 }
 
 // ---- POTA + SOTA activators
@@ -165,63 +282,263 @@ static void fetchPota() {
   publish(HAM_POTA, L, stamp());
 }
 
-// ---- APRS: read-only APRS-IS feed filtered near the weather location
+// ---- APRS: read-only APRS-IS feed filtered near the weather location.
+// APRS-IS sends no backlog: a station only appears when it next beacons, so
+// the old 14 s / 80 km listen usually heard nothing. Now: 150 km radius,
+// a 30 s first listen, stations published as they arrive, the connection
+// kept open between fetches, and auto-refresh while the screen is open
+// (touch UI), so the list/map keep filling in.
+static std::vector<AprsStation> s_aprs;        // newest first, deduped by call
+static float s_aprsLat = 0, s_aprsLon = 0;     // filter centre of the live connection
+static WiFiClient s_aprsClient;
+static String s_aprsPartial;
+// Map tiles (zoom 9, 4x2 around the centre), SD-cached in /Maps
+static uint8_t* s_mapPng[8] = {0};
+static size_t s_mapLen[8] = {0};
+static int s_mapTx[8] = {0}, s_mapTy[8] = {0};
+static double s_mapOriginX = 0, s_mapOriginY = 0;   // viewport origin, world px at zoom 9
+static bool s_mapReady = false;
+static const int APRS_MAP_Z = 9, APRS_MAP_W = 976, APRS_MAP_H = 420;
+
+static double mercX(double lon, int z) { return (lon + 180.0) / 360.0 * (256 << z); }
+static double mercY(double lat, int z) {
+  double r = lat * M_PI / 180.0;
+  return (1.0 - log(tan(r) + 1.0 / cos(r)) / M_PI) / 2.0 * (256 << z);
+}
+static bool downloadPng(const String& url, uint8_t** out, size_t* outLen) {
+  HTTPClient http; http.setTimeout(12000);
+  http.setUserAgent("TheShelf/1.22 (personal board; AC9HP)");
+  WiFiClientSecure tls; tls.setInsecure(); tls.setHandshakeTimeout(15);
+  if (!http.begin(tls, url)) return false;
+  int code = http.GET();
+  int total = http.getSize();
+  if (code != 200 || total <= 0 || total > 512 * 1024) { http.end(); return false; }
+  uint8_t* b = (uint8_t*)heap_caps_malloc(total, MALLOC_CAP_SPIRAM);
+  if (!b) { http.end(); return false; }
+  WiFiClient* st = http.getStreamPtr();
+  int got = 0; uint32_t t0 = millis();
+  while (got < total && millis() - t0 < 15000) {
+    int a = st->available();
+    if (a > 0) { int r = st->read(b + got, std::min(total - got, a)); if (r > 0) { got += r; t0 = millis(); } }
+    else delay(5);
+  }
+  http.end();
+  if (got != total || memcmp(b, "\x89PNG", 4)) { free(b); return false; }
+  *out = b; *outLen = total; return true;
+}
+// Load a 4x2 tile set covering the viewport origin (world px at zoom z),
+// SD-cached in /Maps/base_<z>_<x>_<y>.png (downloaded on a miss).
+static int loadTiles(int z, double ox, double oy, uint8_t** png, size_t* len, int* txs, int* tys) {
+  int tx0 = (int)floor(ox / 256), ty0 = (int)floor(oy / 256);
+  int got = 0;
+  for (int i = 0; i < 8; i++) {
+    int tx = tx0 + i % 4, ty = ty0 + i / 4;
+    if (png[i] && txs[i] == tx && tys[i] == ty) { got++; continue; }
+    if (png[i]) { free(png[i]); png[i] = nullptr; len[i] = 0; }
+    txs[i] = tx; tys[i] = ty;
+    char cachePath[64];
+    snprintf(cachePath, sizeof cachePath, "/Maps/base_%d_%d_%d.png", z, tx, ty);
+    uint8_t* b = nullptr; size_t n = 0;
+    if (store && store->exists(cachePath)) {
+      File cf = store->open(cachePath, FILE_READ);
+      if (cf) {
+        size_t sz = cf.size();
+        if (sz > 1000 && sz < 512 * 1024) {
+          b = (uint8_t*)heap_caps_malloc(sz, MALLOC_CAP_SPIRAM);
+          if (b && cf.read(b, sz) == sz && !memcmp(b, "\x89PNG", 4)) n = sz;
+          else { free(b); b = nullptr; }
+        }
+        cf.close();
+      }
+      if (!b) store->remove(cachePath);   // bad cache
+    }
+    if (!b) {
+      char url[160];
+      snprintf(url, sizeof url, "https://basemaps.cartocdn.com/light_all/%d/%d/%d.png", z, tx, ty);
+      if (downloadPng(url, &b, &n) && store) {
+        mkdirs("/Maps");
+        File cf = store->open(cachePath, FILE_WRITE);
+        if (cf) { size_t w = cf.write(b, n); cf.close(); if (w != n) store->remove(cachePath); }
+      }
+    }
+    if (b) { png[i] = b; len[i] = n; got++; }
+  }
+  return got;
+}
+static void aprsLoadMap(float lat, float lon) {
+  s_aprsLat = lat; s_aprsLon = lon;
+  double cx = mercX(lon, APRS_MAP_Z), cy = mercY(lat, APRS_MAP_Z);
+  double ox = cx - APRS_MAP_W / 2, oy = cy - APRS_MAP_H / 2;
+  if (s_mapReady && fabs(ox - s_mapOriginX) < 1 && fabs(oy - s_mapOriginY) < 1) return;
+  s_mapOriginX = ox; s_mapOriginY = oy;
+  int got = loadTiles(APRS_MAP_Z, ox, oy, s_mapPng, s_mapLen, s_mapTx, s_mapTy);
+  s_mapReady = got > 0;
+  Serial.printf("[aprs] map tiles %d/8 (zoom %d, SD cache /Maps)\n", got, APRS_MAP_Z);
+}
+// Uncompressed position at info[at]: DDMM.mmN<tbl>DDDMM.mmW<sym>comment
+static bool parseAprsPos(const String& info, int at, float& lat, float& lon, String& comment) {
+  if ((int)info.length() < at + 19) return false;
+  String la = info.substring(at, at + 8), lo = info.substring(at + 9, at + 18);
+  if (!isdigit((uint8_t)la[0]) || !isdigit((uint8_t)lo[0])) {
+    // Compressed position: <tbl>YYYYXXXX<sym>... base-91
+    if ((int)info.length() < at + 13) return false;
+    auto b91 = [&](int p) {
+      long v = 0;
+      for (int i = 0; i < 4; i++) { char c = info[p + i]; if (c < 33 || c > 124) return -1L; v = v * 91 + (c - 33); }
+      return v;
+    };
+    long y = b91(at + 1), x = b91(at + 5);
+    if (x < 0 || y < 0) return false;
+    lat = 90.0f - (float)(y / 380926.0);
+    lon = -180.0f + (float)(x / 190463.0);
+    comment = info.substring(at + 13);
+    return lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180;
+  }
+  lat = la.substring(0, 2).toFloat() + la.substring(2, 7).toFloat() / 60.0f;
+  if (la[7] == 'S') lat = -lat; else if (la[7] != 'N') return false;
+  lon = lo.substring(0, 3).toFloat() + lo.substring(3, 8).toFloat() / 60.0f;
+  if (lo[8] == 'W') lon = -lon; else if (lo[8] != 'E') return false;
+  comment = info.substring(at + 19);
+  return true;
+}
+static void aprsPublish(float lat, float lon, const String& status) {
+  std::vector<String> L;
+  { std::lock_guard<std::mutex> lk(s_mx);
+    for (auto& a : s_aprs) {
+      char b[180];
+      snprintf(b, sizeof b, "%-12s %6.1f km %3d deg  %s", a.call.c_str(), a.distKm, a.bearing, a.comment.c_str());
+      L.push_back(b);
+    } }
+  if (L.empty()) L.push_back("Listening on APRS-IS - stations appear as they beacon...");
+  char b[128];
+  snprintf(b, sizeof b, "APRS-IS within 150 km of %.2f, %.2f (read-only)", lat, lon);
+  L.push_back(""); L.push_back(b);
+  publish(HAM_APRS, L, status);
+}
 static void fetchAprs() {
   float lat, lon;
-  if (!wxLocation(lat, lon)) {
-    publish(HAM_APRS, {"APRS needs your location.", "Set the weather ZIP in Settings,", "News/Weather, then Refresh."}, "no location");
-    return;
+  bool haveLoc = wxLocation(lat, lon);
+  if (!haveLoc) { lat = 39.77f; lon = -86.16f; }   // Indianapolis fallback, like radar
+  aprsLoadMap(lat, lon);
+  if (s_aprsClient.connected() && (fabs(lat - s_aprsLat) > 0.5f || fabs(lon - s_aprsLon) > 0.5f)) {
+    s_aprsClient.stop();   // filter centre moved: reconnect with the new filter
   }
-  WiFiClient c;
-  if (!c.connect("rotate.aprs2.net", 14580, 10000)) {
-    publish(HAM_APRS, {"Could not connect to APRS-IS.", "Check Wi-Fi and try Refresh."}, "connect failed");
-    return;
-  }
-  char login[160];
-  snprintf(login, sizeof login, "user N0CALL pass -1 vers TheShelf 1.22 filter r/%.2f/%.2f/80\r\n", lat, lon);
-  c.print(login);
-  std::vector<String> L;
-  uint32_t until = millis() + 14000;
-  String line;
-  while (millis() < until && L.size() < 16) {
-    while (c.available()) {
-      char ch = c.read();
-      if (ch == '\n') {
-        line.trim();
-        int gt = line.indexOf('>');
-        if (gt > 0 && !line.startsWith("#")) {
-          String call = line.substring(0, gt);
-          int colon = line.indexOf(':', gt);
-          String body = colon > 0 ? line.substring(colon + 1) : "";
-          if (body.length() > 46) body = body.substring(0, 46);
-          L.push_back(call + "  " + body);
-        }
-        line = "";
-        if (L.size() >= 16) break;
-      } else if (ch != '\r' && line.length() < 300) line += ch;
+  if (!s_aprsClient.connected()) {
+    s_aprsPartial = "";
+    if (!s_aprsClient.connect("rotate.aprs2.net", 14580, 10000)) {
+      publish(HAM_APRS, {"Could not connect to APRS-IS.", "Check Wi-Fi and try Refresh."}, "connect failed");
+      return;
     }
-    delay(50);
+    char login[192];
+    snprintf(login, sizeof login, "user %s pass -1 vers TheShelf 1.22 filter r/%.2f/%.2f/150\r\n",
+             dxCfgCall().c_str(), lat, lon);
+    s_aprsClient.print(login);
+    s_aprsLat = lat; s_aprsLon = lon;
+    Serial.printf("[aprs] connected, filter r/%.2f/%.2f/150%s\n", lat, lon, haveLoc ? "" : " (fallback location)");
   }
-  c.stop();
-  if (L.empty()) L.push_back("No APRS stations heard nearby in 14 s.");
-  L.push_back("");
-  char b[96];
-  snprintf(b, sizeof b, "APRS-IS within 80 km of %.2f, %.2f (read-only)", lat, lon);
-  L.push_back(b);
-  publish(HAM_APRS, L, stamp());
+  aprsPublish(lat, lon, "listening...");
+  int raw = 0, added = 0;
+  uint32_t until = millis() + 30000, lastPub = millis();
+  while (millis() < until && s_aprsClient.connected()) {
+    bool any = false;
+    while (s_aprsClient.available()) {
+      any = true;
+      char ch = (char)s_aprsClient.read();
+      if (ch == '\n') {
+        String line = s_aprsPartial; s_aprsPartial = ""; line.trim();
+        int gt = line.indexOf('>');
+        int colon = gt > 0 ? line.indexOf(':', gt) : -1;
+        if (gt > 0 && colon > 0 && !line.startsWith("#")) {
+          raw++;
+          String call = line.substring(0, gt);
+          String info = line.substring(colon + 1);
+          float la, lo; String comment;
+          int at = -1;
+          if (info.length() && (info[0] == '!' || info[0] == '=')) at = 1;
+          else if (info.length() > 8 && (info[0] == '/' || info[0] == '@')) at = 8;      // timestamped
+          else if (info.length() > 18 && info[0] == ';') { call = info.substring(1, 10); call.trim(); at = 18; }  // object
+          else if (info.length() && info[0] == ')') {                                    // item
+            int bang = info.indexOf('!'); int under = info.indexOf('_');
+            int p = bang > 0 && (under < 0 || bang < under) ? bang : under;
+            if (p > 1) { call = info.substring(1, p); at = p + 1; }
+          }
+          if (at >= 0 && parseAprsPos(info, at, la, lo, comment)) {
+            comment.trim();
+            if (comment.length() > 60) comment = comment.substring(0, 60);
+            double dLat = (la - lat) * M_PI / 180.0, dLon = (lo - lon) * M_PI / 180.0;
+            double a = sin(dLat / 2) * sin(dLat / 2) +
+                       cos(lat * M_PI / 180.0) * cos(la * M_PI / 180.0) * sin(dLon / 2) * sin(dLon / 2);
+            float dist = (float)(6371.0 * 2 * atan2(sqrt(a), sqrt(1 - a)));
+            double y = sin(dLon) * cos(la * M_PI / 180.0);
+            double x = cos(lat * M_PI / 180.0) * sin(la * M_PI / 180.0) -
+                       sin(lat * M_PI / 180.0) * cos(la * M_PI / 180.0) * cos(dLon);
+            int brg = (int)(atan2(y, x) * 180.0 / M_PI + 360.0) % 360;
+            std::lock_guard<std::mutex> lk(s_mx);
+            for (size_t i = 0; i < s_aprs.size(); i++)
+              if (s_aprs[i].call == call) { s_aprs.erase(s_aprs.begin() + i); break; }
+            s_aprs.insert(s_aprs.begin(), {call, la, lo, dist, brg, comment});
+            if (s_aprs.size() > 32) s_aprs.resize(32);
+            added++;
+          }
+        }
+      } else if (ch != '\r' && s_aprsPartial.length() < 400) s_aprsPartial += ch;
+    }
+    if (added && millis() - lastPub > 2000) { lastPub = millis(); aprsPublish(lat, lon, "listening..."); }
+    { std::lock_guard<std::mutex> lk(s_mx); if (s_aprs.size() >= 24 && added >= 8) break; }
+    if (!any) delay(40);
+  }
+  Serial.printf("[aprs] %d packets, %d positions this listen\n", raw, added);
+  aprsPublish(lat, lon, stamp() + (haveLoc ? "" : " (fallback location - set weather ZIP)"));
 }
 
-// ---- Satellite: ISS live position + common amateur satellite frequencies
+// ---- Satellite: ISS live position + common amateur satellite frequencies.
+// Hardened (3.6.56, "Satellites crashed"): every JSON field is type-checked
+// before use (the old code cast j["visibility"] straight to const char*),
+// the ham task stack is bigger for TLS, and a failed fetch keeps the last
+// known position instead of publishing garbage.
+static IssPos s_iss = {false, 0, 0, 0, 0, ""};
+static uint8_t* s_issPng[8] = {0};
+static size_t s_issLen[8] = {0};
+static int s_issTx[8] = {0}, s_issTy[8] = {0};
+static bool s_issMapReady = false;
+static const int ISS_MAP_Z = 2;
+static const double ISS_ORIGIN_X = 24, ISS_ORIGIN_Y = 256;   // world 1024px, viewport 976x420
+static void issLoadMap() {
+  if (s_issMapReady) return;
+  int got = loadTiles(ISS_MAP_Z, ISS_ORIGIN_X, ISS_ORIGIN_Y, s_issPng, s_issLen, s_issTx, s_issTy);
+  s_issMapReady = got > 0;
+  Serial.printf("[sat] ISS map tiles %d/8 (zoom %d, SD cache /Maps)\n", got, ISS_MAP_Z);
+}
 static void fetchSat() {
+  issLoadMap();
   std::vector<String> L;
   JsonDocument j(&psAlloc);
   char b[160];
-  if (getJson("https://api.wheretheiss.at/v1/satellites/25544", j)) {
-    snprintf(b, sizeof b, "ISS: lat %.2f  lon %.2f", j["latitude"] | 0.0, j["longitude"] | 0.0);
+  bool ok = false;
+  if (getJson("https://api.wheretheiss.at/v1/satellites/25544", j) && j.is<JsonObject>()) {
+    JsonVariantConst la = j["latitude"], lo = j["longitude"];
+    if (la.is<double>() && lo.is<double>()) {
+      IssPos p;
+      p.valid = true;
+      p.lat = (float)la.as<double>(); p.lon = (float)lo.as<double>();
+      p.altKm = j["altitude"].is<double>() ? (float)j["altitude"].as<double>() : 0;
+      p.velKmh = j["velocity"].is<double>() ? (float)j["velocity"].as<double>() : 0;
+      p.visibility = j["visibility"].is<const char*>() ? String(j["visibility"].as<const char*>()) : String("?");
+      if (p.lat >= -90 && p.lat <= 90 && p.lon >= -180 && p.lon <= 180) {
+        std::lock_guard<std::mutex> lk(s_mx);
+        s_iss = p;
+        ok = true;
+      }
+    }
+  }
+  IssPos iss;
+  { std::lock_guard<std::mutex> lk(s_mx); iss = s_iss; }
+  if (iss.valid) {
+    snprintf(b, sizeof b, "ISS: lat %.2f  lon %.2f%s", iss.lat, iss.lon, ok ? "" : "  (last known)");
     L.push_back(b);
-    snprintf(b, sizeof b, "     alt %.0f km  velocity %.0f km/h", j["altitude"] | 0.0, j["velocity"] | 0.0);
+    snprintf(b, sizeof b, "     alt %.0f km  velocity %.0f km/h", iss.altKm, iss.velKmh);
     L.push_back(b);
-    snprintf(b, sizeof b, "     visibility: %s", (const char*)(j["visibility"] | "?"));
+    snprintf(b, sizeof b, "     visibility: %s", iss.visibility.c_str());
     L.push_back(b);
   } else L.push_back("ISS position unavailable (fetch failed).");
   L.push_back("");
@@ -236,11 +553,11 @@ static void fetchSat() {
     "  RS-44           435.640 / 145.965 SSB/CW",
     "  IO-117 (GreenCube) 435.310 packet",
   };
-  for (auto s : sats) L.push_back(s);
+  for (auto t : sats) L.push_back(t);
   L.push_back("");
-  L.push_back("Pass prediction needs TLE tracking -");
-  L.push_back("use your phone app for AOS/LOS times.");
-  publish(HAM_SAT, L, stamp());
+  L.push_back("Tap Map for the ISS position on the world map.");
+  L.push_back("Pass prediction needs TLE tracking - use your phone app for AOS/LOS.");
+  publish(HAM_SAT, L, ok ? stamp() : "fetch failed");
 }
 
 static void hamTask(void* arg) {
@@ -255,11 +572,11 @@ static void hamTask(void* arg) {
   s_busy[kind] = false;
   vTaskDelete(nullptr);
 }
-void hamStart(int kind) {
+void hamStart(int kind, bool force) {
   if (kind < 0 || kind >= HAM_KINDS || s_busy[kind] || !staOK) return;
-  if (s_at[kind] && millis() - s_at[kind] < 60000) return;   // fresh enough
+  if (!force && s_at[kind] && millis() - s_at[kind] < 60000) return;   // fresh enough
   s_busy[kind] = true;
-  if (xTaskCreatePinnedToCore(hamTask, "ham", 16384, (void*)(intptr_t)kind, 1, nullptr, 1) != pdPASS)
+  if (xTaskCreatePinnedToCore(hamTask, "ham", 24576, (void*)(intptr_t)kind, 1, nullptr, 1) != pdPASS)
     s_busy[kind] = false;
 }
 bool hamBusy(int kind) { return kind >= 0 && kind < HAM_KINDS && s_busy[kind]; }
@@ -272,6 +589,245 @@ String hamStatus(int kind) {
   std::lock_guard<std::mutex> lk(s_mx);
   return (kind >= 0 && kind < HAM_KINDS) ? s_status[kind] : String();
 }
+std::vector<HamBand> hamBandOutlook() { std::lock_guard<std::mutex> lk(s_mx); return s_outlook; }
+std::vector<HamSpot> hamDxSpots() { std::lock_guard<std::mutex> lk(s_mx); return s_spots; }
+std::vector<AprsStation> aprsStations() { std::lock_guard<std::mutex> lk(s_mx); return s_aprs; }
+bool aprsMapInfo(int* zoom, double* ox, double* oy, float* clat, float* clon) {
+  if (!s_mapReady) return false;
+  *zoom = APRS_MAP_Z; *ox = s_mapOriginX; *oy = s_mapOriginY; *clat = s_aprsLat; *clon = s_aprsLon;
+  return true;
+}
+bool aprsMapTile(int i, const uint8_t** buf, size_t* len, int* tx, int* ty) {
+  if (i < 0 || i >= 8 || !s_mapPng[i]) return false;
+  *buf = s_mapPng[i]; *len = s_mapLen[i]; *tx = s_mapTx[i]; *ty = s_mapTy[i];
+  return true;
+}
+IssPos issPosition() { std::lock_guard<std::mutex> lk(s_mx); return s_iss; }
+bool issMapInfo(int* zoom, double* ox, double* oy) {
+  if (!s_issMapReady) return false;
+  *zoom = ISS_MAP_Z; *ox = ISS_ORIGIN_X; *oy = ISS_ORIGIN_Y;
+  return true;
+}
+bool issMapTile(int i, const uint8_t** buf, size_t* len, int* tx, int* ty) {
+  if (i < 0 || i >= 8 || !s_issPng[i]) return false;
+  *buf = s_issPng[i]; *len = s_issLen[i]; *tx = s_issTx[i]; *ty = s_issTy[i];
+  return true;
+}
+
+// ---- Internet radio directory: Radio Browser (radio-browser.info, keyless).
+// MP3 streams only (what the speaker decoder plays), most-clicked first,
+// up to 300 stations per category/search. Mirror fallback de1 -> de2 -> nl1.
+static std::vector<RadioStation> s_radio;
+static String s_radioStatus;
+static volatile bool s_radioBusy = false;
+static volatile uint32_t s_radioVer = 0;
+static String s_radioQuery;   // "tag:news" / "name:bbc" / "" popular
+static String urlEncode(const String& v) {
+  String out;
+  for (size_t i = 0; i < v.length(); i++) {
+    char c = v[i];
+    if (isalnum((uint8_t)c) || c == '-' || c == '_' || c == '.' || c == '~') out += c;
+    else { char b[4]; snprintf(b, sizeof b, "%%%02X", (uint8_t)c); out += b; }
+  }
+  return out;
+}
+static void radioTask(void*) {
+  String q = s_radioQuery;
+  String path = "/json/stations/search?limit=300&order=clickcount&reverse=true&hidebroken=true&codec=MP3&bitrateMin=24";
+  if (q.startsWith("tag:")) path += "&tag=" + urlEncode(q.substring(4));
+  else if (q.startsWith("name:")) path += "&name=" + urlEncode(q.substring(5));
+  const char* mirrors[] = {"de1.api.radio-browser.info", "de2.api.radio-browser.info", "nl1.api.radio-browser.info"};
+  std::vector<RadioStation> out;
+  for (auto host : mirrors) {
+    JsonDocument f;
+    f[0]["name"] = true; f[0]["url_resolved"] = true; f[0]["url"] = true;
+    f[0]["bitrate"] = true; f[0]["country"] = true; f[0]["codec"] = true;
+    JsonDocument j(&psAlloc);
+    if (!getJson(String("https://") + host + path, j, &f) || !j.is<JsonArray>()) continue;
+    for (JsonVariantConst st : j.as<JsonArrayConst>()) {
+      RadioStation r;
+      r.name = field(st, {"name"});
+      r.url = field(st, {"url_resolved", "url"});
+      r.name.trim();
+      if (!r.name.length() || !r.url.startsWith("http")) continue;
+      bool dup = false;
+      for (auto& e : out) if (e.name == r.name && e.url == r.url) { dup = true; break; }
+      if (dup) continue;
+      int br = st["bitrate"] | 0;
+      r.info = field(st, {"country"});
+      if (br > 0) r.info += (r.info.length() ? "  " : "") + String(br) + "k";
+      out.push_back(r);
+      if (out.size() >= 300) break;
+    }
+    if (!out.empty()) break;
+  }
+  {
+    std::lock_guard<std::mutex> lk(s_mx);
+    if (!out.empty()) s_radio = out;
+    s_radioStatus = out.empty() ? "Radio Browser fetch failed - showing built-in list"
+                                : String((int)out.size()) + " stations (Radio Browser)";
+    s_radioVer++;
+  }
+  Serial.printf("[radio] %s -> %u stations\n", q.c_str(), (unsigned)out.size());
+  s_radioBusy = false;
+  vTaskDelete(nullptr);
+}
+static void radioStart(const String& q) {
+  if (s_radioBusy || !staOK) return;
+  s_radioQuery = q;
+  s_radioBusy = true;
+  if (xTaskCreatePinnedToCore(radioTask, "radio", 24576, nullptr, 1, nullptr, 1) != pdPASS)
+    s_radioBusy = false;
+}
+void radioFetchTag(const String& tag) { radioStart(tag.length() ? "tag:" + tag : String("")); }
+void radioFetchSearch(const String& name) { radioStart("name:" + name); }
+bool radioBusy() { return s_radioBusy; }
+uint32_t radioVersion() { return s_radioVer; }
+std::vector<RadioStation> radioStations() { std::lock_guard<std::mutex> lk(s_mx); return s_radio; }
+String radioStatus() { std::lock_guard<std::mutex> lk(s_mx); return s_radioStatus; }
+
+// ---- Common channels file: radio/channels.json in the GitHub repo,
+// downloaded to SD /Radio/channels.json. Edit it on the card or in the repo
+// (Update list button re-downloads). Format: [{"name","url","info"},...]
+static std::vector<RadioStation> s_channels;
+static bool parseChannelsText(const String& text, std::vector<RadioStation>& out) {
+  JsonDocument f;
+  f[0]["name"] = true; f[0]["url"] = true; f[0]["info"] = true;
+  JsonDocument j(&psAlloc);
+  if (deserializeJson(j, text, DeserializationOption::Filter(f)) || !j.is<JsonArray>()) return false;
+  out.clear();
+  for (JsonVariantConst st : j.as<JsonArrayConst>()) {
+    RadioStation r;
+    r.name = field(st, {"name"}); r.url = field(st, {"url"}); r.info = field(st, {"info"});
+    r.name.trim(); r.url.trim();
+    if (!r.name.length() || !r.url.startsWith("http")) continue;   // invalid entry
+    bool dup = false;
+    for (auto& e : out) if (e.url == r.url) { dup = true; break; }
+    if (!dup) out.push_back(r);
+    if (out.size() >= 300) break;
+  }
+  return !out.empty();
+}
+static bool parseChannels(const String& text) {
+  std::vector<RadioStation> out;
+  if (!parseChannelsText(text, out)) return false;
+  std::lock_guard<std::mutex> lk(s_mx);
+  s_channels = out;
+  s_radioStatus = String((int)out.size()) + " channels from SD /Radio/channels.json";
+  s_radioVer++;
+  return true;
+}
+void radioLoadChannels() {
+  if (!store || !store->exists("/Radio/channels.json")) return;
+  File cf = store->open("/Radio/channels.json", FILE_READ);
+  if (!cf) return;
+  String text;
+  while (cf.available() && text.length() < 262144) text += (char)cf.read();
+  cf.close();
+  if (parseChannels(text)) Serial.printf("[radio] channels loaded from SD (%u bytes)\n", (unsigned)text.length());
+}
+// Is this stream alive? Raw GET (Range) and check the status line only;
+// never downloads the stream itself. 200/206 = active.
+static bool probeStream(const String& url) {
+  bool https = url.startsWith("https://");
+  String rest = url.substring(https ? 8 : 7);
+  int slash = rest.indexOf('/');
+  String hostPort = slash < 0 ? rest : rest.substring(0, slash);
+  String path = slash < 0 ? "/" : rest.substring(slash);
+  int colon = hostPort.lastIndexOf(':');
+  String host = colon > 0 ? hostPort.substring(0, colon) : hostPort;
+  int port = colon > 0 ? hostPort.substring(colon + 1).toInt() : (https ? 443 : 80);
+  if (!host.length() || port <= 0) return false;
+  WiFiClient plain;
+  WiFiClientSecure tls;
+  WiFiClient* c = https ? (WiFiClient*)&tls : &plain;
+  if (https) { tls.setInsecure(); tls.setHandshakeTimeout(8); }
+  if (!c->connect(host.c_str(), port, 6000)) return false;
+  c->printf("GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: TheShelf/1.22 (personal board; AC9HP)\r\nRange: bytes=0-1023\r\nIcy-MetaData: 0\r\nConnection: close\r\n\r\n",
+            path.c_str(), host.c_str());
+  uint32_t t0 = millis();
+  String status;
+  while (millis() - t0 < 6000 && c->connected()) {
+    while (c->available()) {
+      char ch = (char)c->read();
+      if (ch == '\n') { c->stop(); return status.indexOf(" 200") > 0 || status.indexOf(" 206") > 0; }
+      if (status.length() < 80) status += ch;
+    }
+    delay(20);
+  }
+  c->stop();
+  return false;
+}
+static String channelsJson(const std::vector<RadioStation>& v) {
+  auto esc = [](const String& t) {
+    String o;
+    for (size_t i = 0; i < t.length(); i++) {
+      char c = t[i];
+      if (c == '"' || c == '\\') { o += '\\'; o += c; }
+      else if ((uint8_t)c < 0x20) o += ' ';
+      else o += c;
+    }
+    return o;
+  };
+  String out = "[\n";
+  for (size_t i = 0; i < v.size(); i++) {
+    out += "  {\"name\": \"" + esc(v[i].name) + "\", \"url\": \"" + esc(v[i].url) +
+           "\", \"info\": \"" + esc(v[i].info) + "\"}";
+    out += i + 1 < v.size() ? ",\n" : "\n";
+  }
+  return out + "]\n";
+}
+static void channelsTask(void*) {
+  // Fetch the latest list from GitHub, delete inactive/invalid channels
+  // (bad entries, duplicates, streams that don't answer), save the pruned
+  // list to SD, and show it.
+  const char* url = "https://raw.githubusercontent.com/wrmichael/Tidy-Pro-Plus/main/radio/channels.json";
+  HTTPClient http; http.setTimeout(15000);
+  http.setUserAgent("TheShelf/1.22 (personal board; AC9HP)");
+  WiFiClientSecure tls; tls.setInsecure(); tls.setHandshakeTimeout(15);
+  String text;
+  if (http.begin(tls, url) && http.GET() == 200) text = http.getString();
+  http.end();
+  std::vector<RadioStation> fetched;
+  bool ok = text.length() > 2 && parseChannelsText(text, fetched);
+  int removed = 0;
+  if (ok) {
+    std::vector<RadioStation> alive;
+    for (auto& r : fetched) {
+      bool up = probeStream(r.url);
+      Serial.printf("[radio] channel %s %s\n", r.name.c_str(), up ? "active" : "INACTIVE - removed");
+      if (up) alive.push_back(r); else removed++;
+    }
+    if (!alive.empty()) {
+      fetched = alive;
+      if (store) {
+        mkdirs("/Radio");
+        File cf = store->open("/Radio/channels.json", FILE_WRITE);
+        if (cf) { cf.print(channelsJson(fetched)); cf.close(); }
+      }
+      std::lock_guard<std::mutex> lk(s_mx);
+      s_channels = fetched;
+      s_radioStatus = String((int)fetched.size()) + " channels from GitHub" +
+                      (removed ? ", " + String(removed) + " inactive removed" : "") + " (saved to SD)";
+      s_radioVer++;
+    } else ok = false;   // everything dead: keep the old list rather than none
+  }
+  if (!ok) {
+    std::lock_guard<std::mutex> lk(s_mx);
+    s_radioStatus = "Channels update failed - keeping SD/built-in list";
+    s_radioVer++;
+  }
+  Serial.printf("[radio] channels update %s, %d removed\n", ok ? "ok" : "FAILED", removed);
+  s_radioBusy = false;
+  vTaskDelete(nullptr);
+}
+void radioUpdateChannels() {
+  if (s_radioBusy || !staOK) return;
+  s_radioBusy = true;
+  if (xTaskCreatePinnedToCore(channelsTask, "channels", 24576, nullptr, 1, nullptr, 1) != pdPASS)
+    s_radioBusy = false;
+}
+std::vector<RadioStation> radioChannels() { std::lock_guard<std::mutex> lk(s_mx); return s_channels; }
 
 // ---- Logbook (ADIF on the card)
 static const char* LOG_PATH = "/Logbook/log.adi";

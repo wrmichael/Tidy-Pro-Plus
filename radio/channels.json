@@ -1,0 +1,15 @@
+[
+  {"name": "BBC World Service", "url": "https://stream.live.vc.bbcmedia.co.uk/bbc_world_service", "info": "News"},
+  {"name": "SomaFM Groove Salad", "url": "https://ice1.somafm.com/groovesalad-128-mp3", "info": "Ambient"},
+  {"name": "SomaFM Drone Zone", "url": "https://ice1.somafm.com/dronezone-128-mp3", "info": "Ambient"},
+  {"name": "SomaFM Lush", "url": "https://ice1.somafm.com/lush-128-mp3", "info": "Chill"},
+  {"name": "SomaFM Secret Agent", "url": "https://ice1.somafm.com/secretagent-128-mp3", "info": "Lounge"},
+  {"name": "SomaFM Sonic Universe", "url": "https://ice1.somafm.com/sonicuniverse-128-mp3", "info": "Jazz"},
+  {"name": "SomaFM Illinois St Lounge", "url": "https://ice1.somafm.com/illstreet-128-mp3", "info": "Lounge"},
+  {"name": "SomaFM Deep Space One", "url": "https://ice1.somafm.com/deepspaceone-128-mp3", "info": "Ambient"},
+  {"name": "SomaFM Mission Control", "url": "https://ice1.somafm.com/missioncontrol-128-mp3", "info": "Space"},
+  {"name": "SomaFM Fluid", "url": "https://ice1.somafm.com/fluid-128-mp3", "info": "Chill"},
+  {"name": "SomaFM ThistleRadio", "url": "https://ice1.somafm.com/thistle-128-mp3", "info": "Celtic"},
+  {"name": "SomaFM Metal Detector", "url": "https://ice1.somafm.com/metal-128-mp3", "info": "Metal"},
+  {"name": "SomaFM Left Coast 70s", "url": "https://ice1.somafm.com/seventies-128-mp3", "info": "70s"}
+]
