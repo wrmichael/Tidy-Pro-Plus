@@ -8,3 +8,8 @@ ac9hp-cube.viz
 lava-flow.viz
 voice-scope.viz
 voice-pulse.viz
+aurora-ribbons.viz
+spectrum-wave.viz
+particle-flow.viz
+radial-spectrum.viz
+voice-wave.viz

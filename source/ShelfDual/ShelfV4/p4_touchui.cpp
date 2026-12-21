@@ -406,6 +406,93 @@ static int radioCount() {
   return (int)radioStations().size();
 }
 static const Btn bStop2 = { 860, 384, 140, 70 }, bKiwi = { 860, 304, 140, 70 };
+static void vizLoadSettings();   // defined with the visualizer state below
+static int vizMeterStyle = 0;    // 0 cream, 1 black, 2 green glow (NVS shelfui/meterstyle)
+// Old AM/FM receiver-style analog meter: backlit dial, dB scale, needle with
+// spring ballistics (overshoot/settle). Dial face cached; only needle redraws.
+static float meterPos = 0, meterVel = 0; static uint32_t meterLastMs = 0;
+static uint16_t* meterCache = nullptr; static String meterCacheKey;
+static const Btn meterBox = { 24, 414, 812, 96 };
+static void drawRadioMeter() {
+  if (!p4lcd::fb) return;
+  static bool meterLoaded = false; if (!meterLoaded) { meterLoaded = true; vizLoadSettings(); }
+  p4lcd::Batch batch;
+  String title = spkActive() ? spkTitle() : String("");
+  char key[96]; snprintf(key, sizeof key, "%d|%s|%d", vizMeterStyle, title.c_str(), (int)spkActive());
+  if (!meterCache) meterCache = (uint16_t*)heap_caps_malloc((size_t)meterBox.w * meterBox.h * 2,
+                                                            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (meterCache && meterCacheKey != key) {
+    meterCacheKey = key;
+    // dial face by style: 0 cream backlit, 1 black/white, 2 green glow
+    uint16_t faceTop = vizMeterStyle == 0 ? p4lcd::rgb(250, 238, 205)
+                     : vizMeterStyle == 1 ? p4lcd::rgb(28, 28, 34) : p4lcd::rgb(8, 34, 22);
+    uint16_t faceBot = vizMeterStyle == 0 ? p4lcd::rgb(232, 205, 150)
+                     : vizMeterStyle == 1 ? p4lcd::rgb(12, 12, 16) : p4lcd::rgb(4, 20, 14);
+    uint16_t ink = vizMeterStyle == 0 ? p4lcd::rgb(40, 30, 18)
+                 : vizMeterStyle == 1 ? 0xFFFF : p4lcd::rgb(120, 255, 170);
+    p4lcd::gradV(meterBox.x, meterBox.y, meterBox.w, meterBox.h, faceTop, faceBot);
+    p4lcd::fill(meterBox.x, meterBox.y, meterBox.w, 3, EDGE, false);
+    p4lcd::fill(meterBox.x, meterBox.y + meterBox.h - 3, meterBox.w, 3, EDGE, false);
+    int px = meterBox.x + meterBox.w / 2, py = meterBox.y + meterBox.h - 8;
+    const char* labs[7] = {"-20", "-10", "-7", "-5", "-3", "0", "+3"};
+    for (int i = 0; i <= 24; i++) {   // arc ticks, red zone past 0 dB
+      float u = i / 24.0f, a = (-50 + u * 100) * 0.0174533f;
+      float r1 = 76, r0 = i % 4 == 0 ? 62 : 68;
+      uint16_t c = u > 0.83f ? 0xF800 : ink;
+      p4lcd::lineAA(px + sinf(a) * r0, py - cosf(a) * r0, px + sinf(a) * r1, py - cosf(a) * r1,
+                    c, i % 4 == 0 ? 2.5f : 1.5f);
+      if (i % 4 == 0) {
+        const char* lb = labs[i / 4];
+        p4lcd::text(px + (int)(sinf(a) * 50) - p4lcd::textW(lb, u8g2_font_helvR14_tf) / 2,
+                    py - (int)(cosf(a) * 50) - 8, lb, u8g2_font_helvR14_tf, c,
+                    vizMeterStyle == 0 ? p4lcd::rgb(246, 228, 185) : faceTop);
+      }
+    }
+    p4lcd::text(meterBox.x + 18, meterBox.y + 10, "SIGNAL", F_INFO, ink,
+                vizMeterStyle == 0 ? p4lcd::rgb(248, 234, 195) : faceTop);
+    p4lcd::text(meterBox.x + 18, meterBox.y + 40, title.length() ? title.c_str() : "tune a station",
+                F_INFO, ink, vizMeterStyle == 0 ? p4lcd::rgb(244, 224, 178) : faceTop, 1, 300);
+    if (spkActive()) {   // stereo lamp
+      p4lcd::discAA(meterBox.x + meterBox.w - 120, meterBox.y + 22, 7, 0xF800);
+      p4lcd::text(meterBox.x + meterBox.w - 104, meterBox.y + 12, "STEREO", F_INFO, ink,
+                  vizMeterStyle == 0 ? p4lcd::rgb(248, 234, 195) : faceTop);
+    }
+    // tuning strip along the bottom, like a slide-rule dial
+    for (int i = 0; i <= 40; i++) {
+      int x = meterBox.x + 30 + i * (meterBox.w - 60) / 40;
+      p4lcd::fill(x, meterBox.y + meterBox.h - 16, 2, i % 5 == 0 ? 10 : 6, ink, false);
+    }
+    p4lcd::text(meterBox.x + 30, meterBox.y + meterBox.h - 34, "88", u8g2_font_helvR14_tf, ink, faceBot);
+    p4lcd::text(meterBox.x + meterBox.w - 62, meterBox.y + meterBox.h - 34, "108 MHz",
+                u8g2_font_helvR14_tf, ink, faceBot);
+    for (int j = 0; j < meterBox.h; j++)
+      memcpy(meterCache + (size_t)j * meterBox.w,
+             p4lcd::fb + (size_t)(meterBox.y + j) * p4lcd::W + meterBox.x, meterBox.w * 2);
+  }
+  if (meterCache)
+    for (int j = 0; j < meterBox.h; j++)
+      memcpy(p4lcd::fb + (size_t)(meterBox.y + j) * p4lcd::W + meterBox.x,
+             meterCache + (size_t)j * meterBox.w, meterBox.w * 2);
+  // needle ballistics: spring + damping gives the analog overshoot/settle
+  uint32_t now = millis();
+  float dt = meterLastMs ? (now - meterLastMs) / 1000.0f : 0.033f;
+  if (dt > 0.1f) dt = 0.1f;
+  meterLastMs = now;
+  uint8_t lv[16]; spkVizLevels(lv);
+  int avg = 0, mx = 0; for (int i = 0; i < 16; i++) { avg += lv[i]; if (lv[i] > mx) mx = lv[i]; }
+  float target = spkActive() && !spkPaused() ? (avg / 16 * 0.6f + mx * 0.4f) / 255.0f : 0;
+  target = powf(target, 0.65f); if (target > 1.04f) target = 1.04f;
+  meterVel += ((target - meterPos) * 110.0f - meterVel * 9.5f) * dt;
+  meterPos += meterVel * dt;
+  if (meterPos < -0.03f) { meterPos = -0.03f; meterVel = 0; }
+  int px = meterBox.x + meterBox.w / 2, py = meterBox.y + meterBox.h - 8;
+  float a = (-50 + meterPos * 100) * 0.0174533f;
+  uint16_t needle = vizMeterStyle == 2 ? p4lcd::rgb(160, 255, 190) : 0xF800;
+  p4lcd::lineAA(px - sinf(a) * 14, py + cosf(a) * 14, px + sinf(a) * 80, py - cosf(a) * 80, needle, 3);
+  p4lcd::discAA(px, py, 9, 0x39E7);
+  p4lcd::discAA(px, py, 5, 0xFFFF);
+  p4lcd::flush(meterBox.x, meterBox.y, meterBox.w, meterBox.h);
+}
 static void drawRadio() {
   p4lcd::Batch batch;   // compose in shadow, present once (no flicker)
   p4lcd::mirrorOn = false;
@@ -442,13 +529,10 @@ static void drawRadio() {
                   F_BTN, WARN, FACE, 1, b.w - 32);
     }
   }
-  if (spkActive()) p4lcd::text(24, 424, (String("Now playing: ") + spkTitle()).c_str(), F_INFO, ACCENT, BLACK, 1, 816);
+  drawRadioMeter();   // analog SIGNAL dial (needle animates in p4UiTick)
   char pg[64];
   snprintf(pg, sizeof pg, "Page %d of %d", total ? radioTop / 6 + 1 : 1, total ? (total + 5) / 6 : 1);
-  p4lcd::text(24, 456, pg, F_INFO, DIM, BLACK);
-  p4lcd::text(200, 456, "Hundreds of MP3 stations via Radio Browser (keyless).", F_INFO, DIM, BLACK, 1, 600);
-  p4lcd::text(24, 484, "Update Channels: fetches the latest list from GitHub, deletes inactive/invalid, saves to SD.",
-              u8g2_font_helvR14_tf, DIM, BLACK, 1, 816);
+  p4lcd::text(860, 424, pg, u8g2_font_helvR14_tf, DIM, BLACK, 1, 140);
   p4lcd::button(bUp, "Prev page", F_BTN, FACE, INK, EDGE);
   p4lcd::button(bDown, "Next page", F_BTN, FACE, INK, EDGE);
   p4lcd::button(bKiwi, "KiwiSDR", F_BTN, FACE, INK, EDGE);
@@ -677,9 +761,10 @@ static void drawDigi() {
 static bool saverOpen = false;
 static int saverPick() { Preferences pr; int v = -1; if (pr.begin("shelfui", true)) { v = pr.getInt("saver", -1); pr.end(); } return v; }
 static uint32_t saverOpenedAt = 0;
-static const char* SAVER_NAMES[] = {"Music Bars","3D Tunnel","Flowers","Vortex","Geometry","Plasma","Starfield","Lissajous","Radial Bars","Wave Ribbon","Kaleidoscope","Matrix Rain","AC9HP Cube","Lava Flow","Voice Scope","Voice Spectrum","Voice Pulse","Voice Particles"};
-static const int NSAVER = 18;
-static const int SAVER_VOICE0 = 14;   // modes >= this react to the room mic, not playback
+static const char* SAVER_NAMES[] = {"Music Bars","3D Tunnel","Flowers","Vortex","Geometry","Plasma","Starfield","Lissajous","Radial Bars","Wave Ribbon","Kaleidoscope","Matrix Rain","AC9HP Cube","Lava Flow","Voice Scope","Voice Spectrum","Voice Pulse","Voice Particles","Aurora Ribbons","Spectrum Wave","Particle Flow","Radial Spectrum","Voice Wave"};
+static const int NSAVER = 23;
+static const int SAVER_VOICE0 = 14;   // modes 14-17 + 22 react to the room mic, not playback
+static bool vizVoiceMode(int mode) { return (mode >= 14 && mode <= 17) || mode == 22; }
 // Downloadable visualizer presets: /Visualizers/*.viz on SD, key=value lines:
 //   name=Neon Tunnel / mode=tunnel|bars|flowers|vortex|geometry|plasma|stars|lissajous|radial|ribbon|kaleido|matrix|cube|lava
 //   palette=0..7  speed=0.2..3.0
@@ -708,7 +793,7 @@ static void vizScan() {
       else if (k == "palette") pr.pal = val.toInt() & 7;
       else if (k == "speed") { pr.speed = val.toFloat(); if (pr.speed < 0.2f) pr.speed = 0.2f; if (pr.speed > 3) pr.speed = 3; }
       else if (k == "mode") { val.toLowerCase();
-        const char* keys[NSAVER] = {"bars","tunnel","flowers","vortex","geometry","plasma","stars","lissajous","radial","ribbon","kaleido","matrix","cube","lava","vscope","vspectrum","vpulse","vparticles"};
+        const char* keys[NSAVER] = {"bars","tunnel","flowers","vortex","geometry","plasma","stars","lissajous","radial","ribbon","kaleido","matrix","cube","lava","vscope","vspectrum","vpulse","vparticles","aurora","wave","flow","radialspec","vwave"};
         for (int i = 0; i < NSAVER; i++) if (val == keys[i]) pr.mode = i; }
     }
     f.close();
@@ -836,8 +921,43 @@ static void vizPhotoToggle();                     // below drawSaver (it redraws
 // track change doesn't hit SD/network every song.
 static void drawSaver();
 static float vizMicLvl = 0; static int vizMicPeak = 0;   // voice visualizers, defined with drawSaver below
+// 3.6.63 smooth-animation state: eased levels, integrated time (the old
+// t = now * (0.7+lvl) jumped phase whenever the level changed), user
+// controls (RigDeck-style sliders/knob overlay) and fps accounting.
+static float vizGain = 1.0f, vizSpeedMul = 1.0f, vizSmooth = 0.5f;   // targets
+static float vizGainS = 1.0f, vizSpeedS = 1.0f, vizSmoothS = 0.5f;   // eased/shown
+static int vizPalUser = 0; static float vizKnobAng = 0;               // palette knob
+static bool vizCtlOpen = false; static int vizCtlDrag = -1;           // overlay + dragged control
+static bool vizShowGain = true, vizShowSpeed = true, vizShowSmooth = true, vizShowPal = true;
+static int vizPickCache = -2;                                         // saverPick() cached (was NVS read/frame)
+static float vizT = 0, vizLvlS = 0, vizLvS[16] = {0}, vizLvPeak[16] = {0};
+static uint32_t vizLastFrameMs = 0, vizFpsWindowAt = 0; static int vizFpsFrames = 0, vizFpsShown = 0;
+static float vizRenderMs = 0, vizPresentMs = 0; static int vizLastMode = -1;
+static void vizLoadSettings() {
+  Preferences pr; if (!pr.begin("shelfui", true)) return;
+  vizGain = vizGainS = pr.getFloat("vizgain", 1.0f);
+  vizSpeedMul = vizSpeedS = pr.getFloat("vizspeed", 1.0f);
+  vizSmooth = vizSmoothS = pr.getFloat("vizsmooth", 0.5f);
+  vizPalUser = pr.getInt("vizpal", 0) & 7;
+  vizShowGain = pr.getBool("vizshg", true); vizShowSpeed = pr.getBool("vizshs", true);
+  vizShowSmooth = pr.getBool("vizshm", true); vizShowPal = pr.getBool("vizshp", true);
+  vizMeterStyle = pr.getInt("meterstyle", 0) % 3;
+  pr.end();
+  vizKnobAng = vizPalUser * 0.785f;
+}
+static void vizSaveSettings() {
+  Preferences pr; if (!pr.begin("shelfui", false)) return;
+  pr.putFloat("vizgain", vizGain); pr.putFloat("vizspeed", vizSpeedMul);
+  pr.putFloat("vizsmooth", vizSmooth); pr.putInt("vizpal", vizPalUser);
+  pr.putBool("vizshg", vizShowGain); pr.putBool("vizshs", vizShowSpeed);
+  pr.putBool("vizshm", vizShowSmooth); pr.putBool("vizshp", vizShowPal);
+  pr.putInt("meterstyle", vizMeterStyle);
+  pr.end();
+}
 static void openSaver(bool manual = false) {
   saverOpen = true; saverOpenedAt = 0; vizIndex = -1;
+  vizLoadSettings(); vizPickCache = saverPick();
+  vizLastFrameMs = 0; vizFpsWindowAt = 0; vizFpsFrames = 0; vizLastMode = -1;
   spkMicBegin();   // voice visualizers (modes 14-17) react to the room
   vizMicLvl = 0; vizMicPeak = 0;
   vizScan();
@@ -858,7 +978,7 @@ static int16_t vizMicBuf[512];
 // vizMicPeak 0..100 (-1 = mic not answering), vizMicLvl smoothed 0..1 (declared above openSaver)
 static float vizMicBand[20] = {0};  // Goertzel band levels 0..1 (Voice Spectrum)
 static bool vizMicOnset = false;
-static void vizMicPoll() {
+static void vizMicPoll(bool bands = true) {
   int peak = 0;
   int n = spkMicSamples(vizMicBuf, 512, &peak);
   if (n < 0) { vizMicPeak = -1; vizMicLvl *= 0.9f; vizMicOnset = false; return; }
@@ -866,66 +986,217 @@ static void vizMicPoll() {
   float target = peak / 100.0f;
   vizMicOnset = target > vizMicLvl + 0.28f && target > 0.35f;
   vizMicLvl += (target - vizMicLvl) * (target > vizMicLvl ? 0.65f : 0.12f);
-  if (n >= 256) {   // 20 log bands 90 Hz..6 kHz, Goertzel on the newest 512
+  if (bands && n >= 256) {   // 20 log bands 90 Hz..6 kHz, Goertzel on the newest 512
+    // Window + coefficients precomputed once (was 10k cosf + 20 powf per frame).
+    static float coeff[20], win[512]; static bool init = false;
+    if (!init) { init = true;
+      for (int b = 0; b < 20; b++) {
+        float freq = 90.0f * powf(6000.0f / 90.0f, b / 19.0f);
+        coeff[b] = 2.0f * cosf(2.0f * (float)M_PI * freq / 44100.0f);
+      }
+      for (int i = 0; i < 512; i++) win[i] = 0.5f - 0.5f * cosf(2.0f * (float)M_PI * i / 512);
+    }
+    int start = n > 512 ? n - 512 : 0, cnt = n - start;
     for (int b = 0; b < 20; b++) {
-      float freq = 90.0f * powf(6000.0f / 90.0f, b / 19.0f);
-      float w = 2.0f * (float)M_PI * freq / 44100.0f;
-      float cw = cosf(w), coeff = 2.0f * cw, s0 = 0, s1 = 0, s2 = 0;
-      int start = n > 512 ? n - 512 : 0, cnt = n - start;
-      for (int i = start; i < n; i++) {
-        float win = 0.5f - 0.5f * cosf(2.0f * (float)M_PI * (i - start) / cnt);
-        s0 = vizMicBuf[i] * win + coeff * s1 - s2;
+      float s0 = 0, s1 = 0, s2 = 0;
+      for (int i = 0; i < cnt; i++) {
+        s0 = vizMicBuf[start + i] * win[i * 512 / cnt] + coeff[b] * s1 - s2;
         s2 = s1; s1 = s0;
       }
-      float power = s1 * s1 + s2 * s2 - coeff * s1 * s2;
+      float power = s1 * s1 + s2 * s2 - coeff[b] * s1 * s2;
       float mag = sqrtf(power > 0 ? power : 0) / (cnt * 90.0f);
       if (mag > 1) mag = 1;
       vizMicBand[b] += (mag - vizMicBand[b]) * (mag > vizMicBand[b] ? 0.7f : 0.18f);
     }
   }
 }
+// Smooth palette gradient (256-entry LUT rebuilt when palette offset changes):
+// hi-res modes sample this instead of banding through 8 flat colours.
+static uint16_t vizGrad[256]; static int vizGradPal = -99;
+static const uint16_t* vizGradient(int palOff) {
+  if (vizGradPal == palOff) return vizGrad;
+  vizGradPal = palOff;
+  static const uint16_t P[] = {0x07E8,0x2D7F,0xF81F,0xFD20,0x2FE8,0xFFE0,0xA2FF,0xF800};
+  for (int i = 0; i < 256; i++) {
+    float fi = i / 32.0f + palOff;
+    int i0 = ((int)fi % 8 + 8) % 8;
+    vizGrad[i] = p4lcd::blend565(P[(i0 + 1) % 8], P[i0], (int)((fi - (int)fi) * 255));
+  }
+  return vizGrad;
+}
+// Catmull-Rom interpolation of the 16 smoothed bands to a smooth curve value.
+static float vizBandAt(float u) {   // u 0..1 across the bands
+  float x = u * 15.0f; int i = (int)x; float f = x - i;
+  auto at = [](int k) { return vizLvS[k < 0 ? 0 : k > 15 ? 15 : k] / 255.0f; };
+  float p0 = at(i - 1), p1 = at(i), p2 = at(i + 1), p3 = at(i + 2);
+  float v = 0.5f * ((2 * p1) + (-p0 + p2) * f + (2 * p0 - 5 * p1 + 4 * p2 - p3) * f * f +
+                    (-p0 + 3 * p1 - 3 * p2 + p3) * f * f * f);
+  return v < 0 ? 0 : v > 1.15f ? 1.15f : v;
+}
 static uint16_t saverPal(int i, float lvl) { i += saverPalOff;
   static const uint16_t P[] = {0x07E8,0x2D7F,0xF81F,0xFD20,0x2FE8,0xFFE0,0xA2FF,0xF800};
   return P[((i % 8) + 8) % 8];
 }
+// RigDeck-style control overlay: eased sliders + palette knob over the effect.
+static const Btn bVizCtl = { 8, 8, 190, 48 };
+struct VizCtl { const char* label; float* target; float* shown; float lo, hi; bool* show; };
+static VizCtl vizCtls[3] = {
+  {"Sensitivity", &vizGain, &vizGainS, 0.2f, 2.5f, &vizShowGain},
+  {"Speed", &vizSpeedMul, &vizSpeedS, 0.2f, 2.5f, &vizShowSpeed},
+  {"Smoothing", &vizSmooth, &vizSmoothS, 0.0f, 1.0f, &vizShowSmooth},
+};
+static int vizCtlRows() { int n = 0; for (auto& c : vizCtls) if (*c.show) n++; return n; }
+static Btn vizCtlPanel() { return { 212, 150, 600, 84 + vizCtlRows() * 76 + (vizShowPal ? 0 : 0) }; }
+static void drawVizControls(float dt) {
+  // ease shown values toward targets (the smooth RigDeck feel)
+  float k = 1.0f - expf(-dt * 14.0f);
+  for (auto& c : vizCtls) *c.shown += (*c.target - *c.shown) * k;
+  float wantAng = vizPalUser * 0.785f;
+  float da = wantAng - vizKnobAng;
+  while (da > 3.14159f) da -= 6.28318f; while (da < -3.14159f) da += 6.28318f;
+  vizKnobAng += da * k;
+  if (!vizCtlOpen) return;
+  Btn pn = vizCtlPanel();
+  // translucent dark panel with rounded corners + accent edge
+  for (int y = pn.y; y < pn.y + pn.h; y++) {
+    if (y < 0 || y >= p4lcd::H) continue;
+    uint16_t* row = p4lcd::fb + (size_t)y * p4lcd::W;
+    for (int x = pn.x; x < pn.x + pn.w; x++) row[x] = p4lcd::blend565(0x1082, row[x], 215);
+  }
+  p4lcd::ringAA(pn.x + 14, pn.y + 14, 13, ACCENT, 2);
+  p4lcd::text(pn.x + 24, pn.y + 12, "Visualizer controls", F_BTN, INK, 0x1082);
+  p4lcd::text(pn.x + pn.w - 150, pn.y + 16, "tap outside: hide", u8g2_font_helvR14_tf, DIM, 0x1082);
+  int row = 0;
+  for (int i = 0; i < 3; i++) {
+    if (!*vizCtls[i].show) continue;
+    int y = pn.y + 66 + row * 76; row++;
+    int tx = pn.x + 190, tw = pn.w - 300;
+    p4lcd::text(pn.x + 24, y - 8, vizCtls[i].label, F_INFO, INK, 0x1082);
+    char vb[16]; snprintf(vb, sizeof vb, "%.2f", *vizCtls[i].target);
+    p4lcd::text(tx + tw + 16, y - 8, vb, F_INFO, ACCENT, 0x1082);
+    float u = (*vizCtls[i].shown - vizCtls[i].lo) / (vizCtls[i].hi - vizCtls[i].lo);
+    u = u < 0 ? 0 : u > 1 ? 1 : u;
+    p4lcd::roundRect(tx, y + 2, tw, 12, 6, 0x39E7);                       // track
+    if (u > 0.01f) p4lcd::roundRect(tx, y + 2, (int)(tw * u), 12, 6, ACCENT);  // fill
+    int hx = tx + (int)(tw * u);
+    p4lcd::discAA(hx, y + 8, 17, 0xFFFF);                                  // thumb + glow
+    p4lcd::discAA(hx, y + 8, 12, ACCENT);
+    p4lcd::discAA(hx - 4, y + 3, 4, 0xFFFF);
+  }
+  if (vizShowPal) {   // palette knob, right of the sliders
+    int kx = pn.x + pn.w - 62, ky = pn.y + 66 + (vizCtlRows() ? (vizCtlRows() - 1) * 38 : 0);
+    for (int i = 0; i < 8; i++) { float a = i * 0.785f - 2.356f;
+      p4lcd::discAA(kx + cosf(a) * 44, ky + sinf(a) * 44, i == vizPalUser ? 5 : 3,
+                    i == vizPalUser ? ACCENT : DIM); }
+    p4lcd::discAA(kx, ky, 34, 0x39E7);
+    p4lcd::discAA(kx, ky, 29, 0x2124);
+    float a = vizKnobAng - 2.356f;
+    p4lcd::lineAA(kx, ky, kx + cosf(a) * 26, ky + sinf(a) * 26, ACCENT, 5);
+    p4lcd::discAA(kx, ky, 7, 0xFFFF);
+    p4lcd::text(kx - 34, ky + 50, "Palette", u8g2_font_helvR14_tf, INK, 0x1082);
+  }
+  p4lcd::flush(pn.x, pn.y, pn.w, pn.h);
+}
+// Handle a touch in the controls overlay. Returns true if consumed.
+static bool vizCtlTouch(int x, int y, bool downEdge) {
+  if (!vizCtlOpen) {
+    if (downEdge && p4lcd::inBtn(bVizCtl, x, y)) { vizCtlOpen = true; return true; }
+    return false;
+  }
+  Btn pn = vizCtlPanel();
+  if (vizShowPal) {
+    int kx = pn.x + pn.w - 62, ky = pn.y + 66 + (vizCtlRows() ? (vizCtlRows() - 1) * 38 : 0);
+    int dx = x - kx, dy = y - ky;
+    if (dx * dx + dy * dy < 52 * 52) {
+      if (downEdge) { vizPalUser = (vizPalUser + 1) & 7; vizCtlDrag = 3; }
+      return true;
+    }
+  }
+  int row = 0;
+  for (int i = 0; i < 3; i++) {
+    if (!*vizCtls[i].show) continue;
+    int y0 = pn.y + 66 + row * 76; row++;
+    int tx = pn.x + 190, tw = pn.w - 300;
+    if (y > y0 - 26 && y < y0 + 42 && x > tx - 30 && x < tx + tw + 30) {
+      float u = (float)(x - tx) / tw; u = u < 0 ? 0 : u > 1 ? 1 : u;
+      *vizCtls[i].target = vizCtls[i].lo + u * (vizCtls[i].hi - vizCtls[i].lo);
+      vizCtlDrag = i;
+      return true;
+    }
+  }
+  if (downEdge && !p4lcd::inBtn(pn, x, y)) { vizCtlOpen = false; vizSaveSettings(); return true; }
+  return p4lcd::inBtn(pn, x, y);
+}
 static void drawSaver() {
+  uint32_t frameStart = millis();
   p4lcd::Batch batch;   // compose in shadow, present once (no flicker)
   vizPhotoMaybeLoad();  // inside the Batch: the photo decode never presents alone
   uint8_t lv[16]; spkVizLevels(lv);
   int avg = 0; for (int i = 0; i < 16; i++) avg += lv[i]; avg /= 16;
   uint32_t now = millis();
   if (!saverOpenedAt) saverOpenedAt = now;
+  float dt = vizLastFrameMs ? (now - vizLastFrameMs) / 1000.0f : 0.016f;
+  if (dt < 0.004f) dt = 0.004f; if (dt > 0.05f) dt = 0.05f;
+  vizLastFrameMs = now;
   // never blank: with no music (or silent levels) synthesize a gentle wave
   if (avg < 12) for (int i = 0; i < 16; i++) lv[i] = 90 + (int)(70 * sinf(now / 420.0f + i * 0.7f));
   float lvl = 0.35f + 0.65f * (avg / 255.0f);
-  int pick = saverPick();
+  int pick = vizPickCache;
   int total = vizTotal();
   int sel = vizIndex >= 0 ? vizIndex % total
         : pick >= 0 && pick < NSAVER ? pick : (int)((now - saverOpenedAt) / 18000) % total;
   int mode = sel < NSAVER ? sel : vizPresets[sel - NSAVER].mode;
-  if (mode >= SAVER_VOICE0) {          // voice modes: room mic drives levels
-    vizMicPoll();
+  if (vizVoiceMode(mode)) {            // voice modes: room mic drives levels
+    vizMicPoll(mode == 15 || mode == 16 || mode == 22);
     lvl = 0.15f + 0.85f * vizMicLvl;
     for (int i = 0; i < 16; i++)
       lv[i] = (uint8_t)(vizMicBand[i * 20 / 16] * 255);
   }
-  int palOff = sel < NSAVER ? 0 : vizPresets[sel - NSAVER].pal;
-  float spd = sel < NSAVER ? 1.0f : vizPresets[sel - NSAVER].speed;
-  float t = now / 1000.0f * (0.7f + lvl) * spd;
+  int palOff = (sel < NSAVER ? 0 : vizPresets[sel - NSAVER].pal) + vizPalUser;
+  float spd = (sel < NSAVER ? 1.0f : vizPresets[sel - NSAVER].speed) * vizSpeedS;
+  // Eased levels: fast attack, slow release; rate from the Smoothing slider.
+  float rel = 2.0f + (1.0f - vizSmoothS) * 10.0f;          // release /s
+  float kUp = 1.0f - expf(-dt * 30.0f), kDn = 1.0f - expf(-dt * rel);
+  for (int i = 0; i < 16; i++) {
+    float target = lv[i] * vizGainS; if (target > 255) target = 255;
+    vizLvS[i] += (target - vizLvS[i]) * (target > vizLvS[i] ? kUp : kDn);
+    if (vizLvS[i] > vizLvPeak[i]) vizLvPeak[i] = vizLvS[i];
+    else vizLvPeak[i] -= dt * 160.0f; if (vizLvPeak[i] < vizLvS[i]) vizLvPeak[i] = vizLvS[i];
+    lv[i] = (uint8_t)vizLvS[i];
+  }
+  float lvlT = lvl * vizGainS; if (lvlT > 1.3f) lvlT = 1.3f;
+  vizLvlS += (lvlT - vizLvlS) * (lvlT > vizLvlS ? kUp : kDn);
+  lvl = vizLvlS;
+  vizT += dt * (0.7f + lvl) * spd;    // integrated time: no phase jumps
+  float t = vizT;
   saverPalOff = palOff;
+  if (mode != vizLastMode) {
+    if (vizLastMode >= 0)
+      Serial.printf("[viz] mode %s fps %d render %.1fms present %.1fms\n",
+                    SAVER_NAMES[vizLastMode], vizFpsShown, vizRenderMs, vizPresentMs);
+    vizLastMode = mode; vizFpsWindowAt = now; vizFpsFrames = 0;
+  }
   const int CX = 512, CY = 280;
   if (vizPhotoEnabled() && vizBg && p4lcd::fb)
     memcpy(p4lcd::fb, vizBg, (size_t)p4lcd::W * p4lcd::H * 2);   // photo background
   else
     p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK, false);
   switch (mode) {
-    case 0: { // music bars + gold callsign
+    case 0: { // music bars: interpolated, gradient, falling peak caps + callsign
+      const uint16_t* grad = vizGradient(palOff);
       for (int i = 0; i < 64; i++) {
-        float base = lv[i * 16 / 64] / 255.0f;
-        float wave = 0.35f + 0.65f * base + 0.18f * sinf(now / 280.0f + i * 0.55f);
-        int h = 24 + (int)(340 * wave * wave); if (h > 420) h = 420;
-        p4lcd::fill(24 + i * 15, 470 - h, 11, h, saverPal(i / 8, lvl), false);
-        p4lcd::fill(24 + i * 15, 470 - h, 11, 4, 0xFFFF, false);   // peak cap
+        float base = vizBandAt(i / 63.0f);
+        float wave = 0.18f + 0.82f * base + 0.05f * sinf(t * 3.5f + i * 0.55f);
+        int h = 24 + (int)(400 * wave * wave); if (h > 440) h = 440;
+        int x = 24 + i * 15;
+        for (int y = 470 - h; y < 470; y += 4) {   // gradient column, 4px bands
+          int hh = 470 - y < 4 ? 470 - y : 4;
+          p4lcd::fill(x, y, 11, hh, grad[(i * 3 + (470 - y) / 3) & 255], false);
+        }
+        float pk = vizLvPeak[i * 16 / 64] / 255.0f;
+        int ph = 24 + (int)(400 * (0.18f + 0.82f * pk) * (0.18f + 0.82f * pk));
+        if (ph > 440) ph = 440;
+        p4lcd::fill(x, 470 - ph - 3, 11, 3, 0xFFFF, false);   // peak cap
       }
       p4lcd::flush(0, 40, p4lcd::W, 440);
       int tw = p4lcd::textW("AC9HP", F_TITLE, 3);
@@ -973,29 +1244,38 @@ static void drawSaver() {
         }
       }
       break; }
-    case 5: { // plasma: smooth sine interference, interpolated palette
-      const int CS = 4;
-      if (p4lcd::fb) for (int y = 0; y < 556 / CS; y++)
-        for (int x = 0; x < p4lcd::W / CS; x++) {
-          float v = sinf(x * 0.16f + t * 1.7f) + sinf(y * 0.21f - t * 1.3f)
-                  + sinf((x + y) * 0.09f + t) + sinf(sqrtf((x - 128) * (x - 128) + (y - 70) * (y - 70)) * 0.09f - t * 2.2f);
-          float fi = (v + 4) * 1.0f + lvl * 2 + saverPalOff;
-          int i0 = ((int)floorf(fi) % 8 + 8) % 8;
-          uint16_t pc = p4lcd::blend565(saverPal(i0 + 1, lvl), saverPal(i0, lvl),
-                                        (int)((fi - floorf(fi)) * 255));
-          if (vizPhotoEnabled() && vizBg)   // plasma is opaque: blend it over the photo
-            pc = p4lcd::blend565(pc, vizBg[(size_t)(y * CS + 2) * p4lcd::W + x * CS + 2], 150);
-          for (int j = 0; j < CS; j++) {
-            uint16_t* row = p4lcd::fb + (size_t)(y * CS + j) * p4lcd::W + x * CS;
-            row[0] = row[1] = row[2] = row[3] = pc;
-          }
+    case 5: { // plasma: sine interference via LUTs, 2px cells (hi-res)
+      static int8_t sinL[1024]; static uint8_t* distL = nullptr; static bool pinit = false;
+      if (!pinit) { pinit = true;
+        distL = (uint8_t*)heap_caps_malloc(512 * 278, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        for (int i = 0; i < 1024; i++) sinL[i] = (int8_t)(sinf(i * 6.28318f / 1024) * 127);
+        if (distL) for (int y = 0; y < 278; y++) for (int x = 0; x < 512; x++) {
+          float dx = x - 256, dy = y - 140;
+          distL[y * 512 + x] = (uint8_t)(sqrtf(dx * dx + dy * dy) * 0.9f);
         }
+      }
+      const uint16_t* grad = vizGradient(palOff);
+      bool photo = vizPhotoEnabled() && vizBg;
+      int ph1 = (int)(t * 277), ph2 = (int)(t * 212), ph3 = (int)(t * 163), ph4 = (int)(t * 358);
+      if (p4lcd::fb) for (int y = 0; y < 278; y++) {
+        uint16_t* row0 = p4lcd::fb + (size_t)(y * 2) * p4lcd::W;
+        uint16_t* row1 = row0 + p4lcd::W;
+        int sy = sinL[(y * 34 - ph2) & 1023];
+        for (int x = 0; x < 512; x++) {
+          int v = sinL[(x * 26 + ph1) & 1023] + sy + sinL[((x + y) * 15 + ph3) & 1023]
+                + sinL[((distL ? distL[y * 512 + x] : 0) * 4 - ph4) & 1023];   // -508..508
+          uint16_t pc = grad[((v >> 2) + 128 + (int)(lvl * 40)) & 255];
+          if (photo) pc = p4lcd::blend565(pc, vizBg[(size_t)(y * 2) * p4lcd::W + x * 2], 150);
+          row0[x * 2] = row0[x * 2 + 1] = pc;
+          row1[x * 2] = row1[x * 2 + 1] = pc;
+        }
+      }
       break; }
     case 6: { // starfield: stars rushing past, speed with the music
       static float sx[140], sy[140], sz[140]; static bool init = false;
       if (!init) { init = true; for (int i = 0; i < 140; i++) { sx[i] = (esp_random() % 2000 - 1000) / 1000.0f; sy[i] = (esp_random() % 2000 - 1000) / 1000.0f; sz[i] = (esp_random() % 1000) / 1000.0f + 0.05f; } }
       for (int i = 0; i < 140; i++) {
-        sz[i] -= 0.008f + lvl * 0.03f;
+        sz[i] -= dt * (0.25f + lvl * 0.9f);
         if (sz[i] < 0.05f) { sz[i] = 1.0f; sx[i] = (esp_random() % 2000 - 1000) / 1000.0f; sy[i] = (esp_random() % 2000 - 1000) / 1000.0f; }
         int x = CX + (int)(sx[i] / sz[i] * 300), y = CY + (int)(sy[i] / sz[i] * 300);
         if (x < 0 || x >= p4lcd::W || y < 0 || y >= p4lcd::H) continue;
@@ -1040,7 +1320,7 @@ static void drawSaver() {
       static float colY[64]; static bool minit = false;
       if (!minit) { minit = true; for (int i = 0; i < 64; i++) colY[i] = esp_random() % 600; }
       for (int i = 0; i < 64; i++) {
-        colY[i] += 2 + lvl * 9 + (i % 5);
+        colY[i] += dt * (60 + lvl * 270 + (i % 5) * 30);
         if (colY[i] > 640) colY[i] = -(esp_random() % 200);
         for (int j = 0; j < 12; j++) {
           int y = (int)colY[i] - j * 18; if (y < 0 || y > 556) continue;
@@ -1193,15 +1473,22 @@ static void drawSaver() {
       static const struct { float at; uint8_t r, g, b; } RAMP[] = {
         {0.00f, 12, 2, 26}, {0.32f, 92, 4, 44}, {0.52f, 196, 34, 2},
         {0.72f, 255, 112, 0}, {0.88f, 255, 198, 58}, {1.00f, 255, 252, 226}};
-      auto ramp = [&](float v) -> uint16_t {
-        if (v <= 0) return p4lcd::rgb(RAMP[0].r, RAMP[0].g, RAMP[0].b);
-        for (int i = 1; i < 6; i++) if (v <= RAMP[i].at) {
-          float k = (v - RAMP[i - 1].at) / (RAMP[i].at - RAMP[i - 1].at);
-          return p4lcd::rgb((int)(RAMP[i - 1].r + (RAMP[i].r - RAMP[i - 1].r) * k),
-                            (int)(RAMP[i - 1].g + (RAMP[i].g - RAMP[i - 1].g) * k),
-                            (int)(RAMP[i - 1].b + (RAMP[i].b - RAMP[i - 1].b) * k));
+      static uint16_t rampL[256]; static bool rinit = false;
+      if (!rinit) { rinit = true;
+        for (int n = 0; n < 256; n++) {
+          float v = n / 255.0f; uint16_t c = p4lcd::rgb(255, 252, 226);
+          for (int i = 1; i < 6; i++) if (v <= RAMP[i].at) {
+            float k = (v - RAMP[i - 1].at) / (RAMP[i].at - RAMP[i - 1].at);
+            c = p4lcd::rgb((int)(RAMP[i - 1].r + (RAMP[i].r - RAMP[i - 1].r) * k),
+                           (int)(RAMP[i - 1].g + (RAMP[i].g - RAMP[i - 1].g) * k),
+                           (int)(RAMP[i - 1].b + (RAMP[i].b - RAMP[i - 1].b) * k));
+            break;
+          }
+          rampL[n] = c;
         }
-        return p4lcd::rgb(255, 252, 226);
+      }
+      auto ramp = [&](float v) -> uint16_t {
+        int n = (int)(v * 255); return rampL[n < 0 ? 0 : n > 255 ? 255 : n];
       };
       const int CS = 4;
       if (p4lcd::fb) for (int y = 0; y < 556 / CS; y++) {
@@ -1227,31 +1514,36 @@ static void drawSaver() {
     case 14: { // Voice Scope: live mic waveform, glowing trace + level meter.
       for (int gy = 0; gy < 5; gy++)
         p4lcd::lineAA(32, 78 + gy * 100, 992, 78 + gy * 100, p4lcd::blend565(EDGE, BLACK, 90), 1.5f);
-      float px = 32, py = CY;
+      const uint16_t* grad = vizGradient(palOff);
+      float py = CY;
       for (int i = 0; i < 512; i++) {
-        float x = 32 + i * 960.0f / 511;
-        float y = CY - vizMicBuf[i] / 32768.0f * 230 * (1.0f + vizMicLvl);
+        int x = 32 + i * 960 / 511;
+        float y = CY - vizMicBuf[i] / 32768.0f * 230 * (1.0f + vizMicLvl) * vizGainS;
         if (y < 60) y = 60; if (y > 540) y = 540;
-        if (i) {
-          p4lcd::lineAA(px, py, x, y, p4lcd::blend565(saverPal(i / 64, lvl), BLACK, 110), 7);
-          p4lcd::lineAA(px, py, x, y, saverPal(i / 64, lvl), 3);
-        }
-        px = x; py = y;
+        int y0 = (int)(py < y ? py : y), y1 = (int)(py < y ? y : py);
+        uint16_t c = grad[(i / 2) & 255];
+        p4lcd::fill(x - 1, y0 - 3, 4, y1 - y0 + 7, p4lcd::blend565(c, BLACK, 70), false);  // glow
+        p4lcd::fill(x, y0, 2, y1 - y0 + 2, c, false);                                     // trace
+        py = y;
       }
+      p4lcd::flush(0, 40, p4lcd::W, 520);
       p4lcd::fill(32, 548, 960, 10, PLATE, false);
       p4lcd::fill(32, 548, (int)(960 * vizMicLvl), 10,
                   vizMicLvl > 0.85f ? (uint16_t)0xF800 : saverPal(2, lvl), false);
       break; }
     case 15: { // Voice Spectrum: 20 Goertzel bands from the mic, mirrored.
+      const uint16_t* grad = vizGradient(palOff);
       for (int b = 0; b < 20; b++) {
-        float v = vizMicBand[b];
+        float v = vizMicBand[b] * vizGainS; if (v > 1) v = 1;
         int h = 8 + (int)(v * 430);
         int x = 42 + b * 47;
-        for (int s = 0; s < h; s += 14)
-          p4lcd::roundRect(x, 540 - s - 11, 38, 11, 4,
-                           saverPal(b / 3, 0.25f + 0.75f * s / 440.0f));
-        p4lcd::discAA(x + 19, 540 - h - 16, 5, saverPal(b / 3 + 3, lvl));
+        for (int s = 0; s < h; s += 4) {
+          int hh = h - s < 4 ? h - s : 4;
+          p4lcd::fill(x, 540 - s - hh, 38, hh, grad[(b * 11 + s / 3) & 255], false);
+        }
+        p4lcd::discAA(x + 19, 540 - h - 14, 5, 0xFFFF);
       }
+      p4lcd::flush(0, 40, p4lcd::W, 520);
       break; }
     case 16: { // Voice Pulse: rings expand with voice level, burst on onset.
       static float ringR[6] = {0}, ringV[6] = {0};
@@ -1263,7 +1555,7 @@ static void drawSaver() {
       }
       for (int i = 0; i < 6; i++) {
         if (ringV[i] <= 0) continue;
-        ringR[i] += ringV[i] * 0.033f;
+        ringR[i] += ringV[i] * dt;
         ringV[i] *= 0.985f;
         int fade = 255 - (int)(ringR[i] * 0.42f);
         if (fade < 24 || ringR[i] > 560) { ringV[i] = 0; continue; }
@@ -1297,9 +1589,9 @@ static void drawSaver() {
           p.life = 1.6f + (esp_random() % 100) / 60.0f;
           p.hue = esp_random() % 8;
         }
-        p.life -= 0.033f;
-        p.x += (p.vx + 26 * sinf(t * 2.2f + p.y * 0.02f)) * 0.033f;
-        p.y += p.vy * 0.033f;
+        p.life -= dt;
+        p.x += (p.vx + 26 * sinf(t * 2.2f + p.y * 0.02f)) * dt;
+        p.y += p.vy * dt;
         p.vy *= 0.995f;
         if (p.y < 40) p.life = 0;
         if (p.life > 0) {
@@ -1310,6 +1602,150 @@ static void drawSaver() {
       }
       p4lcd::fill(32, 548, 960, 10, PLATE, false);
       p4lcd::fill(32, 548, (int)(960 * vizMicLvl), 10, saverPal(5, lvl), false);
+      break; }
+    case 18: { // Aurora Ribbons: layered glowing sine curtains, gradient alpha
+      const uint16_t* grad = vizGradient(palOff);
+      for (int i = 0; i < 90; i++) {   // starfield backdrop, gentle twinkle
+        int sx = (i * 197 + 61) % 1024, sy = (i * 131 + 37) % 500;
+        int tw = 60 + (int)(50 * sinf(t * 2 + i * 1.7f));
+        p4lcd::pxBlend(sx, sy, 0xFFFF, tw);
+        p4lcd::pxBlend(sx + 1, sy, 0xFFFF, tw / 2);
+      }
+      for (int rib = 0; rib < 4; rib++) {
+        uint16_t base = grad[(rib * 52 + (int)(t * 14)) & 255];
+        float amp = 46 + rib * 22 + lvl * 90;
+        float yBase = 150 + rib * 78;
+        for (int x = 0; x < 1024; x += 2) {
+          float u = x / 1024.0f;
+          float band = vizBandAt(u);
+          float yc = yBase + sinf(u * 6.28f * (1.1f + rib * 0.35f) + t * (0.9f + rib * 0.22f)) * amp
+                   + sinf(u * 17.0f - t * 1.7f + rib * 2.0f) * 16
+                   - band * 70;
+          int thick = 26 + (int)(band * 90) + rib * 8;
+          int y0 = (int)yc - thick / 3;
+          for (int j = 0; j < thick; j += 2) {   // vertical alpha falloff = glow
+            int y = y0 + j; if (y < 0 || y >= 556) continue;
+            float f = 1.0f - (float)j / thick;
+            int a = (int)(f * f * (120 + lvl * 110));
+            uint16_t* row = p4lcd::fb + (size_t)y * p4lcd::W + x;
+            uint16_t c = p4lcd::blend565(base, row[0], a > 255 ? 255 : a);
+            row[0] = c; row[1] = c;
+            if (y + 1 < 556) { uint16_t* r2 = row + p4lcd::W; r2[0] = c; r2[1] = c; }
+          }
+        }
+      }
+      p4lcd::flush(0, 0, p4lcd::W, 556);
+      break; }
+    case 19: { // Spectrum Wave: smooth filled curve, gradient + glowing edge
+      const uint16_t* grad = vizGradient(palOff);
+      const int base = 512;
+      float px = 0, py = base;
+      for (int x = 0; x < 1024; x += 2) {
+        float v = vizBandAt(x / 1023.0f);
+        float y = base - 30 - v * v * 400 - lvl * 26 * sinf(x * 0.01f + t * 3);
+        if (y < 56) y = 56;
+        int yi = (int)y;
+        for (int yy = yi; yy < base; yy += 4) {   // gradient fill under curve
+          int hh = base - yy < 4 ? base - yy : 4;
+          uint16_t c = grad[(x / 4 + (base - yy) / 3) & 255];
+          int a = 60 + (base - yy) * 180 / 460; if (a > 240) a = 240;
+          for (int j = 0; j < hh; j++) {
+            uint16_t* row = p4lcd::fb + (size_t)(yy + j) * p4lcd::W + x;
+            uint16_t cc = p4lcd::blend565(c, row[0], a);
+            row[0] = cc; row[1] = cc;
+          }
+        }
+        if (x) {
+          p4lcd::lineAA(px, py, x, y, p4lcd::blend565(grad[(x / 4) & 255], BLACK, 90), 9);  // glow
+          p4lcd::lineAA(px, py, x, y, 0xFFFF, 2.5f);                                        // edge
+        }
+        px = x; py = y;
+      }
+      p4lcd::fill(0, base, p4lcd::W, 3, EDGE, false);
+      p4lcd::flush(0, 40, p4lcd::W, 520);
+      break; }
+    case 20: { // Particle Flow: embers with fading trails, music-driven
+      struct FP { float x, y, vx, vy, life; uint8_t hue; float hx[7], hy[7]; };
+      static FP parts[200]; static bool seeded = false;
+      if (!seeded) { seeded = true; for (auto& q : parts) q.life = 0; }
+      const uint16_t* grad = vizGradient(palOff);
+      int emit = (int)(lvl * 14) + 2;
+      for (auto& q : parts) {
+        if (q.life <= 0) {
+          if (emit-- <= 0) continue;
+          q.x = 60 + (esp_random() % 904); q.y = 548;
+          q.vx = ((int)(esp_random() % 61) - 30) * 2.2f;
+          q.vy = -(70 + lvl * 300 + (esp_random() % 90));
+          q.life = 1.8f + (esp_random() % 100) / 55.0f;
+          q.hue = esp_random() % 256;
+          for (int k = 0; k < 7; k++) { q.hx[k] = q.x; q.hy[k] = q.y; }
+        }
+        for (int k = 6; k > 0; k--) { q.hx[k] = q.hx[k - 1]; q.hy[k] = q.hy[k - 1]; }
+        q.hx[0] = q.x; q.hy[0] = q.y;
+        q.life -= dt;
+        q.x += (q.vx + 34 * sinf(t * 2.4f + q.y * 0.018f + q.hue)) * dt;
+        q.y += q.vy * dt;
+        q.vy *= (1.0f - dt * 0.25f);
+        if (q.y < 36 || q.x < 8 || q.x > 1016) q.life = 0;
+        if (q.life <= 0) continue;
+        float fade = q.life > 1 ? 1 : q.life;
+        uint16_t c = grad[(q.hue + (int)(t * 30)) & 255];
+        for (int k = 6; k >= 1; k--)   // trail: shrinking, fading segments
+          p4lcd::lineAA(q.hx[k], q.hy[k], q.hx[k - 1], q.hy[k - 1],
+                        p4lcd::blend565(c, BLACK, (int)((7 - k) * 26 * fade)), 1.0f + (7 - k) * 0.55f);
+        p4lcd::discAA(q.x, q.y, 5 + lvl * 6 * fade, p4lcd::blend565(c, BLACK, 110));  // glow
+        p4lcd::discAA(q.x, q.y, 2.6f + lvl * 3 * fade, 0xFFFF);                        // core
+      }
+      break; }
+    case 21: { // Radial Spectrum: interpolated spokes, gradient, pulsing core
+      const uint16_t* grad = vizGradient(palOff);
+      for (int ring = 1; ring <= 3; ring++)
+        p4lcd::ringAA(CX, CY, ring * 82, p4lcd::blend565(EDGE, BLACK, 70), 1.5f);
+      for (int i = 0; i < 96; i++) {
+        float u = i / 96.0f;
+        float v = vizBandAt(u < 0.5f ? u * 2 : 2 - u * 2);   // mirror for symmetry
+        float a = u * 6.28318f + t * 0.22f;
+        float r0 = 64 + lvl * 26, r1 = r0 + 26 + v * v * 300;
+        float ca = cosf(a), sa = sinf(a);
+        for (int seg = 0; seg < 4; seg++) {   // gradient along the spoke
+          float ra = r0 + (r1 - r0) * seg / 4, rb = r0 + (r1 - r0) * (seg + 1) / 4;
+          p4lcd::lineAA(CX + ca * ra, CY + sa * ra * 0.78f, CX + ca * rb, CY + sa * rb * 0.78f,
+                        grad[(i * 2 + seg * 22) & 255], 6.5f - seg * 0.8f);
+        }
+        p4lcd::discAA(CX + ca * r1, CY + sa * r1 * 0.78f, 3.2f, 0xFFFF);
+      }
+      float core = 30 + lvl * 44 + 5 * sinf(t * 3.2f);
+      p4lcd::discAA(CX, CY, core * 1.5f, p4lcd::blend565(grad[(int)(t * 40) & 255], BLACK, 60));
+      p4lcd::discAA(CX, CY, core, grad[(int)(t * 40 + 60) & 255]);
+      p4lcd::discAA(CX, CY, core * 0.45f, 0xFFFF);
+      break; }
+    case 22: { // Voice Wave: mic waveform ribbon over Goertzel spectrum
+      const uint16_t* grad = vizGradient(palOff);
+      for (int b = 0; b < 20; b++) {   // spectrum underlay
+        float v = vizMicBand[b] * vizGainS; if (v > 1) v = 1;
+        int h = 6 + (int)(v * 190), x = 42 + b * 47;
+        for (int s = 0; s < h; s += 4) {
+          int hh = h - s < 4 ? h - s : 4;
+          p4lcd::fill(x, 548 - s - hh, 38, hh,
+                      p4lcd::blend565(grad[(b * 11 + s / 3) & 255], BLACK, 130), false);
+        }
+      }
+      float px = 32, py = 250;
+      for (int x = 32; x < 992; x += 4) {   // smoothed waveform ribbon
+        int i0 = (x - 32) * 511 / 960;
+        float acc = 0; for (int k = 0; k < 4; k++) acc += vizMicBuf[i0 + k < 512 ? i0 + k : 511];
+        float y = 250 - acc / 4 / 32768.0f * 190 * (1.0f + vizMicLvl) * vizGainS;
+        if (y < 56) y = 56; if (y > 470) y = 470;
+        if (x > 32) {
+          p4lcd::lineAA(px, py, x, y, p4lcd::blend565(grad[(x / 4) & 255], BLACK, 80), 11);
+          p4lcd::lineAA(px, py, x, y, grad[(x / 4 + 40) & 255], 4);
+          p4lcd::lineAA(px, py, x, y, 0xFFFF, 1.6f);
+        }
+        px = x; py = y;
+      }
+      p4lcd::fill(32, 548, 960, 10, PLATE, false);
+      p4lcd::fill(32, 548, (int)(960 * vizMicLvl), 10, saverPal(5, lvl), false);
+      p4lcd::flush(0, 40, p4lcd::W, 520);
       break; }
     default: { // lissajous ribbons
       for (int rib = 0; rib < 3; rib++) {
@@ -1324,22 +1760,58 @@ static void drawSaver() {
       }
       break; }
   }
-  String title = spkTitle();
   bool pon = vizPhotoEnabled();
-  String foot = String(sel < NSAVER ? SAVER_NAMES[mode] : vizPresets[sel - NSAVER].name.c_str()) +
-                "  (" + String(sel + 1) + "/" + String(total) + ")" +
-                (mode >= SAVER_VOICE0
-                   ? (vizMicPeak < 0 ? String("  -  mic not answering")
-                                     : String("  -  talk or clap - tap centre to exit"))
-                   : (title.length() ? "  -  " + title : "  -  tap centre to exit")) +
-                (pon && vizPhotoScanned && vizPhotoFiles.empty() ? "  -  no photos in Pictures" : "");
-  p4lcd::fill(0, 556, p4lcd::W, 44, BLACK, false); p4lcd::flush(0, 556, p4lcd::W, 44);
-  p4lcd::text((p4lcd::W - p4lcd::textW(foot.c_str(), F_INFO)) / 2, 564, foot.c_str(), F_INFO, DIM, BLACK, 1, 760);
-  p4lcd::button({8, 548, 84, 48}, "<", F_TITLE, FACE, INK, EDGE);       // prev visualizer
-  p4lcd::button({932, 548, 84, 48}, ">", F_TITLE, FACE, INK, EDGE);    // next visualizer
+  // Footer strip cached in PSRAM: AA text/buttons redraw only when the text
+  // changes (was: full footer + String allocs + spkTitle() every frame).
+  static uint16_t* footCache = nullptr; static String footShown; static int footSel = -1;
+  static uint32_t footCheckedAt = 0;
+  if (!footCache) footCache = (uint16_t*)heap_caps_malloc((size_t)p4lcd::W * 52 * 2,
+                                                          MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  bool footStale = sel != footSel || now - footCheckedAt > 1000;
+  if (footStale) {
+    footCheckedAt = now;
+    String title = spkTitle();
+    String foot = String(sel < NSAVER ? SAVER_NAMES[mode] : vizPresets[sel - NSAVER].name.c_str()) +
+                  "  (" + String(sel + 1) + "/" + String(total) + ")" +
+                  (vizVoiceMode(mode)
+                     ? (vizMicPeak < 0 ? String("  -  mic not answering")
+                                       : String("  -  talk or clap - tap centre to exit"))
+                     : (title.length() ? "  -  " + title : "  -  tap centre to exit")) +
+                  (pon && vizPhotoScanned && vizPhotoFiles.empty() ? "  -  no photos in Pictures" : "");
+    if (foot != footShown || sel != footSel) {
+      footShown = foot; footSel = sel;
+      p4lcd::fill(0, 548, p4lcd::W, 52, BLACK, false);
+      p4lcd::text((p4lcd::W - p4lcd::textW(foot.c_str(), F_INFO)) / 2, 564, foot.c_str(), F_INFO, DIM, BLACK, 1, 760);
+      p4lcd::button({8, 548, 84, 48}, "<", F_TITLE, FACE, INK, EDGE);
+      p4lcd::button({932, 548, 84, 48}, ">", F_TITLE, FACE, INK, EDGE);
+      if (footCache && p4lcd::fb)
+        memcpy(footCache, p4lcd::fb + (size_t)548 * p4lcd::W, (size_t)p4lcd::W * 52 * 2);
+    }
+  }
+  if (footCache && p4lcd::fb)
+    memcpy(p4lcd::fb + (size_t)548 * p4lcd::W, footCache, (size_t)p4lcd::W * 52 * 2);
   p4lcd::button(bVizPhoto, pon ? "Photos: ON" : "Photos: OFF", F_BTN,
                 pon ? ACCENT : FACE, pon ? BLACK : INK, EDGE);          // photo background toggle
+  p4lcd::button(bVizCtl, vizCtlOpen ? "Controls: ON" : "Controls", F_BTN,
+                vizCtlOpen ? ACCENT : FACE, vizCtlOpen ? BLACK : INK, EDGE);
+  drawVizControls(dt);   // eased sliders/knob overlay (dismissible)
+  // fps accounting: counter top-left + per-mode log line on switch/5 s
+  vizFpsFrames++;
+  if (now - vizFpsWindowAt >= 2000) {
+    vizFpsShown = vizFpsFrames * 1000 / (now - vizFpsWindowAt);
+    vizFpsWindowAt = now; vizFpsFrames = 0;
+    Serial.printf("[viz] %s %d fps render %.1fms present %.1fms\n",
+                  SAVER_NAMES[mode], vizFpsShown, vizRenderMs, vizPresentMs);
+  }
+  char fpsBuf[24]; snprintf(fpsBuf, sizeof fpsBuf, "%d fps", vizFpsShown);
+  p4lcd::text(14, 62, fpsBuf, u8g2_font_helvR14_tf, DIM, BLACK);
+  vizRenderMs = vizRenderMs * 0.9f + (millis() - frameStart) * 0.1f;
   p4lcd::flush(0, 0, p4lcd::W, p4lcd::H);   // whole frame presented once (batch)
+  // Present in blanking: wait for vsync so the copy doesn't tear mid-scan.
+  // (No-op until the first vsync callback lands; 20 ms timeout fallback.)
+  uint32_t presStart = millis();
+  p4lcd::waitVsync(20);
+  vizPresentMs = vizPresentMs * 0.9f + (millis() - presStart) * 0.1f;
 }
 static void vizPhotoToggle() {
   vizPhotoOn = !vizPhotoEnabled(); vizPhotoLoaded = true;
@@ -1374,6 +1846,9 @@ static const Btn sbSsid={24,64,976,56}, sbPass={24,136,976,56},
 // Display
 static const Btn sbTheme={24,64,476,64}, sbSaverPick={524,64,476,64},
                  sbFrame={24,144,476,64}, sbBooks={524,144,476,64};
+static const Btn sbVizStyle={24,224,976,64};
+static const Btn sbVizRow[6] = {{24,64,476,64},{524,64,476,64},{24,144,476,64},
+                                {524,144,476,64},{24,224,476,64},{524,224,476,64}};
 // Audio
 static const Btn sbMute={24,64,476,64}, sbVolDn={524,64,228,64}, sbVolUp={768,64,232,64};
 // Accounts
@@ -1407,7 +1882,7 @@ static void drawSettings() {
     p4lcd::button(sbBack,"Close",F_BTN,FACE,INK,EDGE);
     return;
   }
-  p4lcd::text(24,14,(String("Settings - ")+SET_CATS[setPage-1]).c_str(),F_TITLE,INK,BLACK,1,976);
+  p4lcd::text(24,14,(String("Settings - ")+(setPage == 7 ? "Visualizer / Meter style" : SET_CATS[setPage-1])).c_str(),F_TITLE,INK,BLACK,1,976);
   switch (setPage) {
     case 1: {                                           // Network / Wi-Fi
       String ip = WiFi.status()==WL_CONNECTED ? WiFi.localIP().toString() : String("not connected");
@@ -1426,8 +1901,23 @@ static void drawSettings() {
       p4lcd::button(sbSaverPick,(String("Visualizer: ")+(sp<0||sp>=NSAVER?"Cycle all":SAVER_NAMES[sp])+" >").c_str(),F_BTN,FACE,INK,EDGE);
       p4lcd::button(sbFrame,"Photo Frame",F_BTN,FACE,INK,EDGE);
       p4lcd::button(sbBooks,"Books (LibriVox/Gutenberg)",F_BTN,FACE,INK,EDGE);
-      p4lcd::text(24,244,"Theme and screen saver apply at once and are remembered.",F_INFO,DIM,BLACK,1,976);
-      p4lcd::text(24,280,"Photo Frame shows Pictures/Videos; tap the picture to come back here.",F_INFO,DIM,BLACK,1,976);
+      p4lcd::button(sbVizStyle,"Visualizer / Meter style  >",F_BTN,ACCENT,BLACK,EDGE);
+      p4lcd::text(24,308,"Theme and screen saver apply at once and are remembered.",F_INFO,DIM,BLACK,1,976);
+      p4lcd::text(24,344,"Photo Frame shows Pictures/Videos; tap the picture to come back here.",F_INFO,DIM,BLACK,1,976);
+      break; }
+    case 7: {                                           // Visualizer / Meter style
+      static const char* METERS[3] = {"Cream dial", "Black dial", "Green glow"};
+      auto tog = [&](const Btn& b, const char* label, bool on) {
+        p4lcd::button(b, (String(label) + (on ? ": ON" : ": OFF")).c_str(), F_BTN,
+                      on ? ACCENT : FACE, on ? BLACK : INK, EDGE); };
+      p4lcd::button(sbVizRow[0], (String("Palette: ") + (vizPalUser + 1) + " of 8  >").c_str(), F_BTN, FACE, INK, EDGE);
+      p4lcd::button(sbVizRow[1], (String("Meter style: ") + METERS[vizMeterStyle % 3] + "  >").c_str(), F_BTN, FACE, INK, EDGE);
+      tog(sbVizRow[2], "Show Sensitivity", vizShowGain);
+      tog(sbVizRow[3], "Show Speed", vizShowSpeed);
+      tog(sbVizRow[4], "Show Smoothing", vizShowSmooth);
+      tog(sbVizRow[5], "Show Palette knob", vizShowPal);
+      p4lcd::text(24,308,"Live preview (palette + meter style). Controls appear on the visualizer:",F_INFO,DIM,BLACK,1,976);
+      p4lcd::text(24,340,"tap Controls there; sliders/knob are remembered.",F_INFO,DIM,BLACK,1,976);
       break; }
     case 3: {                                           // Audio / Speaker
       bool muted = spkMuted();
@@ -2713,7 +3203,7 @@ static bool fingerOnPage = false, swallow = false;
 //   New singletons: use 28-99. (ID_RADIO/ID_BOOKS keep their values even
 //   though Radio/Books left the front page: Books is still a Settings
 //   control, and renumbering the 100s would churn every ID after them.)
-enum { ID_SETCAT = 20, ID_SETBACK = 26, ID_PHOTOSLIDE = 27, ID_EQQTH = 28, ID_UPDCHECK = 29, ID_UPDINSTALL = 30, ID_EQREDL = 31, ID_WXZIP = 32, ID_HAMREF = 33, ID_LOGBAND = 34, ID_LOGMODE = 35, ID_LOGADD = 36, ID_MORSEMODE = 40, ID_MORSEPLAY = 41, ID_MORSENEXT = 42, ID_MORSEREVEAL = 43, ID_MORSEWPM = 44, ID_DXHOST = 45, ID_DXPORT = 46, ID_DXCALL = 47, ID_APRSMODE = 48, ID_RADIOSEARCH = 49, ID_RADIOCAT = 50, ID_RADIOUPDATE = 51, ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_RADIO, ID_MUTE, ID_SAVER, ID_SET, ID_SSID, ID_PASS, ID_SAVE, ID_FORGET, ID_THEME, ID_FRAME, ID_HOT, ID_EQCALL, ID_EQPASS, ID_EQFRAME, ID_EQDL, ID_KIWI, ID_KSTATION, ID_KMODE, ID_KBW, ID_KPLAY, ID_BOOKS, ID_RPREV, ID_RNEXT, ID_RREAD, ID_APPS, ID_WXNOAA, ID_WXRADAR, ID_WXSTOP, ID_WXALERT, ID_NEWSCATS, ID_KCALL, ID_SAVERPICK, ID_RESET, ID_DIGI, ID_DIGIBAND, ID_DIGICLEAR, ID_KBAND, ID_MASTER, ID_MASTERYES, ID_MASTERNO, ID_REBOOT = 149, ID_DIGIMODE = 160, ID_KF = 150, ID_ROW = 200, ID_BROW = 300, ID_APP = 400, ID_MROW = 500, ID_SONGCHIP = 600, ID_AZ = 610, ID_GAME = 700 };
+enum { ID_SETCAT = 20, ID_SETBACK = 26, ID_PHOTOSLIDE = 27, ID_EQQTH = 28, ID_UPDCHECK = 29, ID_UPDINSTALL = 30, ID_EQREDL = 31, ID_WXZIP = 32, ID_HAMREF = 33, ID_LOGBAND = 34, ID_LOGMODE = 35, ID_LOGADD = 36, ID_MORSEMODE = 40, ID_MORSEPLAY = 41, ID_MORSENEXT = 42, ID_MORSEREVEAL = 43, ID_MORSEWPM = 44, ID_DXHOST = 45, ID_DXPORT = 46, ID_DXCALL = 47, ID_APRSMODE = 48, ID_RADIOSEARCH = 49, ID_RADIOCAT = 50, ID_RADIOUPDATE = 51, ID_VIZSTYLE = 52, ID_VIZROW = 53, ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_RADIO, ID_MUTE, ID_SAVER, ID_SET, ID_SSID, ID_PASS, ID_SAVE, ID_FORGET, ID_THEME, ID_FRAME, ID_HOT, ID_EQCALL, ID_EQPASS, ID_EQFRAME, ID_EQDL, ID_KIWI, ID_KSTATION, ID_KMODE, ID_KBW, ID_KPLAY, ID_BOOKS, ID_RPREV, ID_RNEXT, ID_RREAD, ID_APPS, ID_WXNOAA, ID_WXRADAR, ID_WXSTOP, ID_WXALERT, ID_NEWSCATS, ID_KCALL, ID_SAVERPICK, ID_RESET, ID_DIGI, ID_DIGIBAND, ID_DIGICLEAR, ID_KBAND, ID_MASTER, ID_MASTERYES, ID_MASTERNO, ID_REBOOT = 149, ID_DIGIMODE = 160, ID_KF = 150, ID_ROW = 200, ID_BROW = 300, ID_APP = 400, ID_MROW = 500, ID_SONGCHIP = 600, ID_AZ = 610, ID_GAME = 700 };
 // ID audit guards: every range must stay disjoint from its neighbours, so a
 // future ID inserted in the 100s (shifting the rest) fails the build instead
 // of silently aliasing another control (Download eQSL vs Master Reset).
@@ -2889,6 +3379,10 @@ static int hit(int x, int y) {
         if (p4lcd::inBtn(sbSaverPick,x,y)) return ID_SAVERPICK;
         if (p4lcd::inBtn(sbFrame,x,y)) return ID_FRAME;
         if (p4lcd::inBtn(sbBooks,x,y)) return ID_BOOKS;
+        if (p4lcd::inBtn(sbVizStyle,x,y)) return ID_VIZSTYLE;
+        break;
+      case 7:
+        for (int i = 0; i < 6; i++) if (p4lcd::inBtn(sbVizRow[i],x,y)) return ID_VIZROW + i;
         break;
       case 3:
         if (p4lcd::inBtn(sbMute,x,y)) return ID_MUTE;
@@ -3005,7 +3499,17 @@ static void act(int id) {
     setPage = id - ID_SETCAT + 1; rebootArmAt = resetArmAt = updArmAt = 0; drawSettings(); return;
   }
   switch (id) {
-    case ID_SETBACK: setPage = 0; rebootArmAt = resetArmAt = updArmAt = 0; drawSettings(); return;
+    case ID_SETBACK: setPage = setPage == 7 ? 2 : 0; rebootArmAt = resetArmAt = updArmAt = 0; drawSettings(); return;
+    case ID_VIZSTYLE: vizLoadSettings(); setPage = 7; drawSettings(); return;
+    case ID_VIZROW: case ID_VIZROW+1: case ID_VIZROW+2: case ID_VIZROW+3: case ID_VIZROW+4: case ID_VIZROW+5: {
+      int r = id - ID_VIZROW;
+      if (r == 0) vizPalUser = (vizPalUser + 1) & 7;
+      else if (r == 1) { vizMeterStyle = (vizMeterStyle + 1) % 3; meterCacheKey = ""; }
+      else if (r == 2) vizShowGain = !vizShowGain;
+      else if (r == 3) vizShowSpeed = !vizShowSpeed;
+      else if (r == 4) vizShowSmooth = !vizShowSmooth;
+      else vizShowPal = !vizShowPal;
+      vizSaveSettings(); drawSettings(); return; }
     case M_SONGS: openList(); return;
     case M_PREV: spkPrev(); break;
     case M_PLAY: if (!spkActive() && spkCount() == 0) { openList(); return; } spkToggle(); break;
@@ -3063,7 +3567,7 @@ static void act(int id) {
     case ID_DXHOST: kbField=11; kbBuf=dxCfgHost(); kbTitle="DX cluster host (blank = DXSummit)"; kbSym=false; kbOpen=true; drawKeyboard(); return;
     case ID_DXPORT: kbField=12; kbBuf=String(dxCfgPort()); kbTitle="DX cluster port"; kbSym=true; kbOpen=true; drawKeyboard(); return;
     case ID_DXCALL: kbField=13; kbBuf=dxCfgCall(); kbTitle="DX cluster callsign"; kbSym=false; kbOpen=true; drawKeyboard(); return;
-    case ID_SAVERPICK: { int sp=saverPick()+1; if (sp>=NSAVER) sp=-1;
+    case ID_SAVERPICK: { int sp=saverPick()+1; if (sp>=NSAVER) sp=-1; vizPickCache = sp;
       Preferences pr; if (pr.begin("shelfui",false)) { pr.putInt("saver",sp); pr.end(); } drawSettings(); return; }
     case ID_DIGI: digiOpen=true; digiSetActive(true); digiSyncFromKiwi();
       if (!(spkActive() && spkIsKiwi())) { int m = digiMode(); kiwiFreq = DIGI_FREQ[m][digiBand];
@@ -3554,7 +4058,7 @@ static void autoVizTick() {
 // Tap centre in the visualizer: back to the app underneath (not just main/
 // launcher), and don't auto-reopen for this track/station.
 static void closeSaverToApp() {
-  saverOpen = false;
+  saverOpen = false; vizCtlOpen = false; vizCtlDrag = -1;
   spkMicDrain();   // voice visualizers: no stale mic audio into clap commands
   autoVizSuppressCurrent();
   vizPhotoFree();
@@ -3566,9 +4070,43 @@ static void closeSaverToApp() {
 // is still down: that works just like holding the PRG button.
 bool p4UiTick() {
   static uint32_t lastPoll = 0, lastInfo = 0, lastSaver = 0;
-  if (saverOpen && millis() - lastSaver >= 33) { lastSaver = millis(); drawSaver(); }
+  if (saverOpen && millis() - lastSaver >= 16) { lastSaver = millis(); drawSaver(); }   // 60 fps target, vsync-paced in drawSaver
   voiceTick();
   gameTick();
+  if (radioOpen && !saverOpen && !kbOpen) {   // analog meter needle ~30 fps
+    static uint32_t lastMeter = 0;
+    if (millis() - lastMeter >= 33) { lastMeter = millis(); drawRadioMeter(); }
+  }
+  if (setOpen && setPage == 7 && !kbOpen) {   // live style preview strip
+    static uint32_t lastPrev = 0;
+    if (millis() - lastPrev >= 33) {
+      lastPrev = millis();
+      p4lcd::Batch batch;
+      p4lcd::fill(24, 384, 976, 124, BLACK, false);
+      const uint16_t* grad = vizGradient(vizPalUser);
+      float tt = millis() / 1000.0f;
+      for (int rib = 0; rib < 3; rib++)
+        for (int x = 24; x < 640; x += 3) {
+          float u = (x - 24) / 616.0f;
+          float y = 446 + sinf(u * 9 + tt * (1.2f + rib * 0.4f) + rib * 2.1f) * (26 + rib * 10);
+          p4lcd::discAA(x, y, 7 - rib, p4lcd::blend565(grad[(rib * 52 + x / 3) & 255], BLACK, 150));
+        }
+      // mini meter in the chosen style
+      uint16_t face = vizMeterStyle == 0 ? p4lcd::rgb(246, 228, 185)
+                    : vizMeterStyle == 1 ? p4lcd::rgb(24, 24, 30) : p4lcd::rgb(8, 34, 22);
+      p4lcd::roundRect(664, 392, 336, 108, 10, face);
+      int px = 832, py = 492;
+      for (int i = 0; i <= 12; i++) {
+        float a = (-50 + i * 100.0f / 12) * 0.0174533f;
+        p4lcd::lineAA(px + sinf(a) * 62, py - cosf(a) * 62, px + sinf(a) * 76, py - cosf(a) * 76,
+                      i > 10 ? (uint16_t)0xF800 : (vizMeterStyle == 0 ? (uint16_t)0x2945 : (uint16_t)0xFFFF), 2);
+      }
+      float na = (-50 + (0.55f + 0.4f * sinf(tt * 2.3f)) * 100) * 0.0174533f;
+      p4lcd::lineAA(px, py, px + sinf(na) * 80, py - cosf(na) * 80, 0xF800, 3);
+      p4lcd::discAA(px, py, 8, 0x39E7);
+      p4lcd::flush(24, 384, 976, 124);
+    }
+  }
   if (digiOpen) { static uint32_t digiRedraw=0; if (millis()-digiRedraw>200) { digiRedraw=millis(); drawDigi(); } }
   if (booksOpen && !readerOpen && !kbOpen) {
     static uint32_t bookRedrawAt = 0; static int lastCount = -99; static String lastStatus;
@@ -3636,7 +4174,7 @@ bool p4UiTick() {
   static bool down = false;
   static int fx = 0, fy = 0;
   uint32_t now = millis();
-  if (now - lastPoll >= 20) {
+  if (now - lastPoll >= (saverOpen || radioOpen ? 8 : 20)) {   // smooth slider drags
     lastPoll = now;
     int x, y;
     bool d = p4lcd::touchPanel(x, y);
@@ -3703,6 +4241,7 @@ bool p4UiTick() {
         screenWake(); p4lcd::backlight(100);
         if (setOpen) drawSettings(); else if (appsOpen) drawLauncher();
         else { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn=true; drawMain(); } }
+      else if (saverOpen && vizCtlTouch(x, y, true)) { swallow = true; screenWake(); }
       else if (saverOpen && y > 530 && (x < 110 || x > 914)) {   // prev/next visualizer arrows
         swallow = true; screenWake();
         int total = vizTotal();
@@ -3720,7 +4259,9 @@ bool p4UiTick() {
              esp_rom_printf("[shelf touch %lu ms] pressed id %d (%s)\n", (unsigned long)millis(), pressedId, idName(pressedId));
              drawId(pressedId, true); }
     }
+    if (d && down && saverOpen && vizCtlDrag >= 0) vizCtlTouch(x, y, false);   // slider drag
     if (!d && down) {                                            // finger up
+      if (vizCtlDrag >= 0) { vizCtlDrag = -1; vizSaveSettings(); }
       if (morseOpen && morseMode == 5 && swallow) {
         morseKey.up(millis()); spkKeyTone(false); swallow = false; drawMorse();
       }

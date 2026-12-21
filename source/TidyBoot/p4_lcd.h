@@ -38,6 +38,18 @@ inline int dirtyX0 = 0, dirtyY0 = 0, dirtyX1 = 0, dirtyY1 = 0;
 inline bool dirtyValid = false;
 inline bool pageAreaDirty = true;        // native page must fully redraw (main/overlay covered it)
 inline uint32_t presentGen = 0;          // bumps on every present (act-repaint check)
+inline volatile uint32_t vsyncCount = 0; // DPI vsyncs seen (0 = callback not running)
+inline bool IRAM_ATTR vsyncCb(esp_lcd_panel_handle_t, esp_lcd_dpi_panel_event_data_t*, void*) {
+  vsyncCount++; return false;   // ISR context: counter only, no millis/flash calls
+}
+// Wait for the next panel vsync (max timeoutMs) so a present lands in blanking
+// instead of mid-scan (tearing). Returns false if no vsync callback is running.
+inline bool waitVsync(uint32_t timeoutMs) {
+  if (!vsyncCount) return false;
+  uint32_t c = vsyncCount, t0 = millis();
+  while (vsyncCount == c && millis() - t0 < timeoutMs) delayMicroseconds(200);
+  return vsyncCount != c;
+}
 inline uint8_t last[1024];
 inline bool lastValid = false, blAttached = false, mirrorOn = true;
 inline int blPct = 100;
@@ -154,9 +166,17 @@ inline void invalidatePage() { lastValid = false; pageAreaDirty = true; }
 inline void fillLocked(int x, int y, int w, int h, uint16_t c, bool show = true)
 {
   if (!fb) return;
-  for (int j = y < 0 ? 0 : y; j < y + h && j < H; ++j) {
-    uint16_t * r = fb + (size_t)j * W;
-    for (int i = x < 0 ? 0 : x; i < x + w && i < W; ++i) r[i] = c;
+  int x0 = x < 0 ? 0 : x, x1 = x + w > W ? W : x + w;
+  int y0 = y < 0 ? 0 : y, y1 = y + h > H ? H : y + h;
+  if (x1 <= x0 || y1 <= y0) { if (show) flush(x, y, w, h); return; }
+  uint32_t c32 = ((uint32_t)c << 16) | c;                 // two pixels per store
+  for (int j = y0; j < y1; ++j) {
+    uint16_t * r = fb + (size_t)j * W + x0;
+    int n = x1 - x0, i = 0;
+    if ((uintptr_t)r & 2) { r[0] = c; i = 1; }
+    uint32_t * r32 = (uint32_t *)(r + i);
+    for (int k = 0; k < (n - i) / 2; ++k) r32[k] = c32;
+    if ((n - i) & 1) r[n - 1] = c;
   }
   if (show) flush(x, y, w, h);
 }
@@ -205,6 +225,8 @@ inline bool begin()
   pc.video_timing.vsync_pulse_width = 1;  pc.video_timing.vsync_back_porch = 23;  pc.video_timing.vsync_front_porch = 12;
   esp_lcd_panel_handle_t panel = nullptr;
   if (esp_err_t e = esp_lcd_new_panel_dpi(bus, &pc, &panel)) return why("DPI panel (frame buffer in PSRAM)", e);
+  { esp_lcd_dpi_panel_event_callbacks_t cbs = {}; cbs.on_vsync = vsyncCb;
+    esp_lcd_dpi_panel_register_event_callbacks(panel, &cbs, nullptr); }  // tear-free presents
   static const uint8_t init[][2] = { { 0xB2, 0x10 }, { 0x80, 0x8B }, { 0x81, 0x78 }, { 0x82, 0x84 }, { 0x83, 0x88 },
                                      { 0x84, 0xA8 }, { 0x85, 0xE3 }, { 0x86, 0x88 } };   // EK79007, 2 lanes
   for (auto & c : init) esp_lcd_panel_io_tx_param(io, c[0], &c[1], 1);
@@ -296,11 +318,12 @@ inline int textH(const uint8_t* font, int scale = 1) {
   const AAFont* f = aaFor(font, scale);
   return (f->asc + f->desc) * aaScaleFor(font, scale);
 }
-inline uint16_t blend565(uint16_t fg, uint16_t bg, int a) {   // a: 0..255
-  int r = ((fg >> 11) * a + (bg >> 11) * (255 - a)) / 255;
-  int g = (((fg >> 5) & 63) * a + ((bg >> 5) & 63) * (255 - a)) / 255;
-  int b = ((fg & 31) * a + (bg & 31) * (255 - a)) / 255;
-  return (uint16_t)((r << 11) | (g << 5) | b);
+inline uint16_t blend565(uint16_t fg, uint16_t bg, int a) {   // a: 0..255, branchless-ish
+  if (a <= 0) return bg; if (a >= 255) return fg;
+  uint32_t f = fg, b = bg, ia = 255 - a;
+  uint32_t rb = (((f & 0xF81F) * a + (b & 0xF81F) * ia) >> 8) & 0xF81F;
+  uint32_t g  = (((f & 0x07E0) * a + (b & 0x07E0) * ia) >> 8) & 0x07E0;
+  return (uint16_t)(rb | g);
 }
 // text at x,y (top-left), clipped to maxW pixels wide; returns how wide it came out
 inline int text(int x, int y, const char* t, const uint8_t* font, uint16_t fg, uint16_t bg, int scale = 1, int maxW = 4000)
@@ -390,27 +413,80 @@ inline void gradV(int x,int y,int w,int h,uint16_t top,uint16_t bot){
 inline void pxBlend(int x,int y,uint16_t c,int a){ // a 0..255, caller holds drawLock
   if(x<0||x>=W||y<0||y>=H||a<=0)return; uint16_t&r=fb[(size_t)y*W+x]; r=a>=250?c:blend565(c,r,a);
 }
-inline void lineAA(float x0,float y0,float x1,float y1,uint16_t c,float width=2.0f){
-  std::lock_guard<std::recursive_mutex> lk(drawLock()); if(!fb)return;
-  float dx=x1-x0,dy=y1-y0,len=sqrtf(dx*dx+dy*dy); if(len<0.01f)len=0.01f;
-  int steps=(int)(len*2)+1; float r=width/2;
-  for(int s=0;s<=steps;s++){float t=(float)s/steps,cx=x0+dx*t,cy=y0+dy*t;
-    for(int j=(int)floorf(cy-r-1);j<=(int)ceilf(cy+r+1);j++)for(int i=(int)floorf(cx-r-1);i<=(int)ceilf(cx+r+1);i++){
-      float d=sqrtf((i-cx)*(i-cx)+(j-cy)*(j-cy)); int a=(int)((r+0.5f-d)*255); if(a>255)a=255; pxBlend(i,j,c,a);}}
-  flush((int)min(x0,x1)-4,(int)min(y0,y1)-4,(int)fabsf(dx)+9,(int)fabsf(dy)+9);
-}
-inline void discAA(float cx,float cy,float r,uint16_t c){
-  std::lock_guard<std::recursive_mutex> lk(drawLock()); if(!fb)return;
-  for(int j=(int)floorf(cy-r-1);j<=(int)ceilf(cy+r+1);j++)for(int i=(int)floorf(cx-r-1);i<=(int)ceilf(cx+r+1);i++){
-    float d=sqrtf((i-cx)*(i-cx)+(j-cy)*(j-cy)); int a=(int)((r+0.5f-d)*255); if(a>255)a=255; pxBlend(i,j,c,a);}
+// Scanline AA primitives (3.6.63): one sqrt per row instead of one per pixel.
+// The old bounding-box versions made a big ring cost ~1M sqrtf (tunnel/pulse
+// ran at a few fps); these fill solid spans and blend only the 1px edges.
+// Caller may already hold drawLock (recursive); flush() just grows the dirty
+// box inside a Batch.
+inline void discAA(float cx, float cy, float r, uint16_t c){
+  std::lock_guard<std::recursive_mutex> lk(drawLock()); if(!fb||r<=0)return;
+  if (r < 1.6f) {   // tiny dot: 3x3 blend
+    for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){
+      float d=sqrtf((float)(i*i+j*j)); int a=(int)((r+0.5f-d)*255); if(a>255)a=255;
+      pxBlend((int)cx+i,(int)cy+j,c,a);}
+    flush((int)cx-2,(int)cy-2,5,5); return;
+  }
+  int y0=(int)ceilf(cy-r), y1=(int)floorf(cy+r);
+  for(int y=y0;y<=y1;y++){
+    if(y<0||y>=H)continue;
+    float dy=y-cy, dx=sqrtf(r*r-dy*dy);
+    int xa=(int)ceilf(cx-dx), xb=(int)floorf(cx+dx);
+    // solid interior (leave 1px each side for the AA edge)
+    int ix0=xa+1, ix1=xb-1;
+    if(ix1>=ix0){
+      int cx0=ix0<0?0:ix0, cx1=ix1>=W?W-1:ix1;
+      uint16_t*row=fb+(size_t)y*W;
+      uint32_t c32=((uint32_t)c<<16)|c; int n=cx1-cx0+1, i=cx0;
+      if(i&1){row[i++]=c;n--;}
+      uint32_t*r32=(uint32_t*)(row+i);
+      for(int k=0;k<n/2;k++)r32[k]=c32;
+      if(n&1)row[cx1]=c;
+    }
+    float covL=(cx-dx)-(xa-1);            // 0..1 coverage of left edge pixel
+    pxBlend(xa-1,y,c,(int)(covL*255)); pxBlend(xa,y,c,200);
+    float covR=(xb+1)-(cx+dx);
+    pxBlend(xb+1,y,c,(int)(covR*255)); pxBlend(xb,y,c,200);
+  }
   flush((int)(cx-r)-2,(int)(cy-r)-2,(int)(2*r)+5,(int)(2*r)+5);
 }
-inline void ringAA(float cx,float cy,float r,uint16_t c,float width=2.0f){
-  std::lock_guard<std::recursive_mutex> lk(drawLock()); if(!fb)return;
-  float ro=r+width/2;
-  for(int j=(int)floorf(cy-ro-1);j<=(int)ceilf(cy+ro+1);j++)for(int i=(int)floorf(cx-ro-1);i<=(int)ceilf(cx+ro+1);i++){
-    float d=fabsf(sqrtf((i-cx)*(i-cx)+(j-cy)*(j-cy))-r); int a=(int)((width/2+0.5f-d)*255); if(a>255)a=255; pxBlend(i,j,c,a);}
+inline void ringAA(float cx, float cy, float r, uint16_t c, float width=2.0f){
+  std::lock_guard<std::recursive_mutex> lk(drawLock()); if(!fb||r<=0)return;
+  float ro=r+width/2, ri=r-width/2; if(ri<0)ri=0;
+  int y0=(int)ceilf(cy-ro), y1=(int)floorf(cy+ro);
+  for(int y=y0;y<=y1;y++){
+    if(y<0||y>=H)continue;
+    float dy=y-cy, ady=fabsf(dy);
+    float xo=sqrtf(ro*ro-dy*dy);
+    float xi=ady<ri?sqrtf(ri*ri-dy*dy):0;
+    uint16_t*row=fb+(size_t)y*W;
+    // two side spans [cx-xo,cx-xi] and [cx+xi,cx+xo]; solid where well inside
+    for(int side=0;side<2;side++){
+      float fx0=side?cx+xi:cx-xo, fx1=side?cx+xo:cx-xi;
+      int xa=(int)ceilf(fx0), xb=(int)floorf(fx1);
+      int ix0=xa+1, ix1=xb-1;
+      if(ix1>=ix0){
+        int cx0=ix0<0?0:ix0, cx1=ix1>=W?W-1:ix1;
+        uint32_t c32=((uint32_t)c<<16)|c; int n=cx1-cx0+1, i=cx0;
+        if(i&1){row[i++]=c;n--;}
+        uint32_t*r32=(uint32_t*)(row+i);
+        for(int k=0;k<n/2;k++)r32[k]=c32;
+        if(n&1)row[cx1]=c;
+      }
+      pxBlend(xa-1,y,c,(int)((fx0-(xa-1))*255)); pxBlend(xa,y,c,200);
+      pxBlend(xb+1,y,c,(int)(((xb+1)-fx1)*255)); pxBlend(xb,y,c,200);
+    }
+  }
   flush((int)(cx-ro)-2,(int)(cy-ro)-2,(int)(2*ro)+5,(int)(2*ro)+5);
+}
+inline void lineAA(float x0,float y0,float x1,float y1,uint16_t c,float width=2.0f){
+  std::lock_guard<std::recursive_mutex> lk(drawLock()); if(!fb)return;
+  float dx=x1-x0,dy=y1-y0,len=sqrtf(dx*dx+dy*dy);
+  float step=width>2?width*0.45f:0.9f;
+  int steps=len>step?(int)(len/step):1;
+  float r=width/2;
+  for(int s=0;s<=steps;s++){float t=(float)s/steps;
+    discAA(x0+dx*t,y0+dy*t,r,c);}
+  flush((int)min(x0,x1)-4,(int)min(y0,y1)-4,(int)fabsf(dx)+9,(int)fabsf(dy)+9);
 }
 inline void roundRect(int x,int y,int w,int h,int rad,uint16_t c){
   std::lock_guard<std::recursive_mutex> lk(drawLock()); if(!fb)return;
