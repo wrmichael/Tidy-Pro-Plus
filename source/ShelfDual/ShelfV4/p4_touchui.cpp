@@ -115,10 +115,10 @@ static void drawViz() {   // audio-reactive bars under the side buttons
   p4lcd::Batch batch;
   uint8_t lv[16]; spkVizLevels(lv);
   p4lcd::fill(692, 342, 308, 22, BLACK, false);
-  for (int i = 0; i < 16; i++) {
+  for (int i = 0; i < 12; i++) {   // bars stop before the SPK label (was a dashed line under Settings)
     int h = 2 + lv[i] * 20 / 255;
-    uint16_t c = i < 6 ? ACCENT : i < 11 ? 0x2D7F : 0xFD20;
-    p4lcd::fill(696 + i * 19, 364 - h, 14, h, spkActive() && !spkPaused() ? c : EDGE, false);
+    uint16_t c = i < 5 ? ACCENT : i < 9 ? 0x2D7F : 0xFD20;
+    p4lcd::fill(696 + i * 15, 364 - h, 11, h, spkActive() && !spkPaused() ? c : EDGE, false);
   }
   p4lcd::flush(692, 342, 308, 22);
   p4lcd::text(880, 344, spkMuted() ? "SPK OFF" : "SPK ON", u8g2_font_6x10_tf, spkMuted() ? WARN : ACCENT, BLACK);
@@ -1751,7 +1751,7 @@ static void drawSaver() {
       break; }
     case 23: { // Time Vortex: swirling blue/purple tunnel, streaking stars (inspired-by, no logos)
       const uint16_t* grad = vizGradient(palOff);
-      float sway = sinf(t * 0.55f) * 90, bob = cosf(t * 0.42f) * 46;
+      float sway = sinf(t * 0.55f) * 58, bob = cosf(t * 0.42f) * 32;
       int ox = CX + (int)sway, oy = CY + (int)bob;
       // deep-space backdrop glow
       p4lcd::discAA(ox, oy, 300 + lvl * 90, p4lcd::blend565(grad[(int)(t * 20) & 255], BLACK, 26));
@@ -1759,8 +1759,8 @@ static void drawSaver() {
       // rotating tunnel rings, rushing outward, hue cycling blue->purple->pink
       for (int i = 16; i >= 1; i--) {
         float z = fmodf(i / 16.0f + t * (0.16f + lvl * 0.14f), 1.0f);
-        float r = 10 + z * z * 560;
-        int cx = ox + (int)((CX - ox) * z), cy = oy + (int)((CY - oy) * z);
+        float r = 10 + z * z * 470;
+        int cx = ox + (int)((CX - ox) * z * z), cy = oy + (int)((CY - oy) * z * z);
         uint16_t c = grad[(int)(z * 200 + t * 36) & 255];
         int a = 40 + (int)(z * 200 * (0.55f + lvl * 0.45f)); if (a > 255) a = 255;
         p4lcd::ringAA(cx, cy, r, p4lcd::blend565(c, BLACK, a), 2 + z * (5 + lvl * 9));
@@ -1784,7 +1784,7 @@ static void drawSaver() {
         float r0 = 14 + s.z * s.z * 600;
         float r1 = 14 + (s.z + 0.045f + lvl * 0.05f) * (s.z + 0.045f + lvl * 0.05f) * 600;
         float ca = cosf(s.ang), sa = sinf(s.ang);
-        int cx = ox + (int)((CX - ox) * s.z), cy = oy + (int)((CY - oy) * s.z);
+        int cx = ox + (int)((CX - ox) * s.z * s.z), cy = oy + (int)((CY - oy) * s.z * s.z);
         int a = 50 + (int)(s.z * 205);
         p4lcd::lineAA(cx + ca * r0, cy + sa * r0 * 0.82f, cx + ca * r1, cy + sa * r1 * 0.82f,
                       p4lcd::blend565(0xFFFF, BLACK, a), 1.2f + s.z * 3.2f);
@@ -1792,63 +1792,82 @@ static void drawSaver() {
       p4lcd::discAA(ox, oy, 16 + lvl * 30, p4lcd::blend565(grad[(int)(t * 30 + 120) & 255], BLACK, 150));
       p4lcd::discAA(ox, oy, 7 + lvl * 13, 0xFFFF);
       break; }
-    case 24: { // Roller Coaster: first-person track through colour tunnels, banking turns
+    case 24: { // Roller Coaster: first-person track through colour tunnels (3.6.65 projection redo)
+      // Old version swung the vanishing point +-300px (rails converged at the
+      // screen edge = big triangle wedge), drew 8px hue bands as "sky", and
+      // tunnel rings r=620 off-centre. Now: VP stays near centre, track is
+      // centred at the bottom, sleepers are short ties between the rails.
       const uint16_t* grad = vizGradient(palOff);
       float bank = sinf(t * 0.5f);                       // -1..1 turn direction
       float dip = sinf(t * 0.83f + 1.2f);                // hills
-      int vx = CX + (int)(bank * 300);                   // vanishing point swings with the turn
-      int vy = CY - 40 + (int)(dip * 70);
-      // sky/horizon gradient bands
-      for (int y = 0; y < 548; y += 8) {
-        float f = y / 548.0f;
-        uint16_t c = grad[(int)(f * 120 + t * 10) & 255];
-        p4lcd::fill(0, y, 1024, 8, p4lcd::blend565(c, BLACK, y < vy ? 46 : 22), false);
+      const float vx = CX + bank * 130;                  // vanishing point, near centre
+      const float vy = CY - 46 + dip * 52;               // hills move it up/down
+      const float railBot = 548, railHalf = 235;
+      float roll = bank * 0.16f;                         // track banking tilt near camera
+      // smooth sky -> horizon glow -> dark ground (2px rows, no hue stripes)
+      uint16_t skyTop = p4lcd::blend565(grad[(int)(t * 6) & 255], BLACK, 30);
+      uint16_t horizon = p4lcd::blend565(grad[(int)(t * 6 + 90) & 255], BLACK, 95);
+      for (int y = 0; y < 548; y += 2) {
+        uint16_t c;
+        if (y < vy) c = p4lcd::blend565(horizon, skyTop, (int)(y * 255 / (vy > 1 ? vy : 1)));
+        else { float f = (y - vy) / (548 - vy); c = p4lcd::blend565(BLACK, horizon, (int)((1 - f) * 120)); }
+        p4lcd::fill(0, y, 1024, 2, c, false);
       }
-      // colour tunnel rings the track dives through
+      // colour tunnel rings centred on the track axis, expanding toward viewer
       for (int i = 9; i >= 1; i--) {
-        float z = fmodf(i / 9.0f + t * (0.13f + lvl * 0.12f), 1.0f);
-        float r = 26 + z * z * 620;
-        int cx = vx + (int)((CX - vx) * z * z), cy = vy + (int)((CY + 60 - vy) * z * z);
-        uint16_t c = grad[(int)(i * 28 + t * 44) & 255];
-        int a = 60 + (int)(z * 180); if (a > 255) a = 255;
-        p4lcd::ringAA(cx, cy, r, p4lcd::blend565(c, BLACK, a), 3 + z * (7 + lvl * 8));
-      }
-      // sleepers rushing under the car + twin rails converging to the vanishing point
-      const int railBot = 548, railHalf = 300;
-      for (int i = 0; i < 22; i++) {
-        float z = fmodf(i / 22.0f + t * (0.30f + lvl * 0.35f), 1.0f);
+        float z = fmodf(i / 9.0f + t * (0.13f + lvl * 0.12f) * spd, 1.0f);
         float zz = z * z;
-        int y = vy + (int)((railBot - vy) * zz);
-        int half = 8 + (int)(railHalf * zz);
-        int cx = vx + (int)((CX - vx) * zz);
-        if (y > vy + 4) p4lcd::lineAA(cx - half - 26 * zz, y, cx + half + 26 * zz, y,
-                                      p4lcd::blend565(grad[(i * 12 + (int)(t * 40)) & 255], BLACK, 90 + (int)(zz * 150)),
-                                      2 + zz * 9);
+        float r = 24 + zz * 430;
+        float cx = vx + (CX - vx) * zz, cy = vy + (CY + 30 - vy) * zz;
+        uint16_t c = grad[(int)(i * 28 + t * 44) & 255];
+        int a = 55 + (int)(z * 175); if (a > 255) a = 255;
+        p4lcd::ringAA(cx, cy, r, p4lcd::blend565(c, BLACK, a), 3 + z * (6 + lvl * 7));
       }
+      // track geometry at depth d (0 = vanishing point, 1 = camera):
+      // centre lerps VP->screen centre, half-width and y grow with d^2.4 so
+      // near sleepers are wider and spaced further apart (perspective).
+      auto trackPt = [&](float d, float side, float& x, float& y, float& half) {
+        float dd = powf(d, 2.4f);
+        half = 5 + railHalf * dd;
+        float cx = vx + (CX - vx) * dd;
+        x = cx + side * half;
+        y = vy + (railBot - vy) * dd + side * roll * half * dd;
+      };
+      // sleepers: short cross-ties between the rails only (+small overhang)
+      for (int i = 0; i < 20; i++) {
+        float d = fmodf(i / 20.0f + t * (0.30f + lvl * 0.35f) * spd, 1.0f);
+        if (d < 0.04f) continue;
+        float x0, y0, x1, y1, half;
+        trackPt(d, -1.12f, x0, y0, half); trackPt(d, 1.12f, x1, y1, half);
+        float dd = powf(d, 2.4f);
+        p4lcd::lineAA(x0, y0, x1, y1,
+                      p4lcd::blend565(grad[(i * 12 + (int)(t * 40)) & 255], BLACK, 80 + (int)(dd * 160)),
+                      1.5f + dd * 8);
+      }
+      // twin steel rails converging to the vanishing point
       for (int side = -1; side <= 1; side += 2) {
-        float px = vx, py = vy;
-        for (int i = 1; i <= 24; i++) {
-          float z = i / 24.0f, zz = z * z;
-          float x = vx + (CX - vx) * zz + side * (8 + railHalf * zz);
-          float y = vy + (railBot - vy) * zz;
-          p4lcd::lineAA(px, py, x, y, p4lcd::blend565(0xFFFF, BLACK, 150), 2 + zz * 7);   // glow
-          p4lcd::lineAA(px, py, x, y, 0xFFFF, 1 + zz * 2.6f);                              // steel rail
-          px = x; py = y;
+        float px = vx, py = vy, ph;
+        for (int i = 1; i <= 28; i++) {
+          float x, y, half; trackPt(i / 28.0f, side, x, y, half);
+          float dd = powf(i / 28.0f, 2.4f);
+          p4lcd::lineAA(px, py, x, y, p4lcd::blend565(0xFFFF, BLACK, 130), 2 + dd * 7);
+          p4lcd::lineAA(px, py, x, y, 0xFFFF, 1 + dd * 2.6f);
+          px = x; py = y; ph = half;
         }
       }
-      // side light posts whipping past
+      // side light posts just outside the rails, whipping past
       for (int i = 0; i < 10; i++) {
-        float z = fmodf(i / 10.0f + t * (0.30f + lvl * 0.35f), 1.0f);
-        float zz = z * z;
-        int y = vy + (int)((railBot - vy) * zz);
-        int cx = vx + (int)((CX - vx) * zz);
-        int off = 60 + (int)(430 * zz);
-        int h = 6 + (int)(120 * zz);
+        float d = fmodf(i / 10.0f + t * (0.30f + lvl * 0.35f) * spd, 1.0f);
+        if (d < 0.05f) continue;
+        float dd = powf(d, 2.4f);
+        float lx, ly, rx, ry, half;
+        trackPt(d, -1.55f, lx, ly, half); trackPt(d, 1.55f, rx, ry, half);
+        float h = 5 + 105 * dd;
         uint16_t c = grad[(i * 25 + (int)(t * 60)) & 255];
-        p4lcd::lineAA(cx - off, y, cx - off, y - h, p4lcd::blend565(c, BLACK, 200), 2 + zz * 5);
-        p4lcd::lineAA(cx + off, y, cx + off, y - h, p4lcd::blend565(c, BLACK, 200), 2 + zz * 5);
-        p4lcd::discAA(cx - off, y - h, 2 + zz * 6, 0xFFFF);
-        p4lcd::discAA(cx + off, y - h, 2 + zz * 6, 0xFFFF);
+        p4lcd::lineAA(lx, ly, lx, ly - h, p4lcd::blend565(c, BLACK, 190), 2 + dd * 4);
+        p4lcd::lineAA(rx, ry, rx, ry - h, p4lcd::blend565(c, BLACK, 190), 2 + dd * 4);
+        p4lcd::discAA(lx, ly - h, 2 + dd * 6, 0xFFFF);
+        p4lcd::discAA(rx, ry - h, 2 + dd * 6, 0xFFFF);
       }
       p4lcd::flush(0, 0, p4lcd::W, 548);
       break; }
@@ -2424,25 +2443,25 @@ struct AppTile { const char* label; const char* sub; uint16_t color; int icon; i
 // act: 0-16 existing apps, 100-104 HamKind, 105 Morse trainer, 106 Logbook, 200+menu submenu
 static const AppTile MENU_TOP[] = {
   {"Media", "Music/books/photos", 0xF81F, 0, 201}, {"Ham Tools", "Radio apps", 0x07E8, 5, 202},
-  {"Daily", "Weather/news/comic", 0xFD20, 14, 203}, {"Games", "30 games, 2 pages", 0xFD20, 20, 204},
+  {"Daily", "Weather/news/comic", 0xFD20, 14, 203}, {"Games", "30 games, 2 pages", 0xFD20, 60, 204},
   {"Settings", "Wi-Fi/theme", 0x8C71, 10, 10}, {"Voice", "Mic / clap", 0x07FF, 11, 11},
 };
 static const AppTile MENU_GAMES[] = {
-  {"Snake", "Eat and grow", 0x07E8, 20, 300}, {"Breakout", "Brick wall", 0xF800, 21, 301},
-  {"2048", "Slide and merge", 0xFFE0, 22, 302}, {"Minesweeper", "Dig / flag", 0xC618, 23, 303},
-  {"Memory Pairs", "Match 12 pairs", 0xF81F, 24, 304}, {"Callsign Copy", "Morse copy", 0x07FF, 25, 305},
-  {"Maze Muncher", "Pellets + ghosts", 0xFFE0, 20, 306}, {"Asteroids", "Blast the rocks", 0xC618, 21, 307},
-  {"Deep Delve", "Dungeon crawl", 0x8B45, 22, 308}, {"Invaders", "Defend the base", 0x07E0, 23, 309},
-  {"Pong", "Beat the AI", 0xFFFF, 24, 310}, {"Simon Says", "Tone memory", 0xF81F, 25, 311},
-  {"Falling Blocks", "Stack + clear", 0x07FF, 20, 312}, {"Frog Hop", "Cross traffic", 0x07E0, 21, 313},
-  {"Missile Cmd", "Save the cities", 0xFD20, 22, 314}, {"Blackjack", "Hit or stand", 0xF800, 23, 315},
-  {"Lunar Lander", "Touch down soft", 0xC618, 24, 316}, {"Lights Out", "All dark wins", 0xFFE0, 25, 317},
-  {"Connect Four", "Four in a row", 0xF800, 20, 318}, {"Whack-a-Pig", "45 second frenzy", 0xF81F, 21, 319},
-  {"Centipede", "Shoot the bug", 0x07E0, 22, 320}, {"Star Defender", "Diving foes", 0xF81F, 23, 321},
-  {"Sokoban", "Push the crates", 0xFD20, 24, 322}, {"Reversi", "Flip the discs", 0x07E0, 25, 323},
-  {"Tic-Tac-Toe", "Unbeatable AI", 0x07FF, 20, 324}, {"Dice Yahtzee", "13 rounds", 0xFFFF, 21, 325},
-  {"Hangman", "Ham words", 0xC618, 22, 326}, {"Flappy", "Mind the pipes", 0xFFE0, 23, 327},
-  {"Bomber", "Blast the arena", 0xFD20, 24, 328}, {"Doodle Hop", "Climb forever", 0xF81F, 25, 329},
+  {"Snake", "Eat and grow", 0x07E8, 30, 300}, {"Breakout", "Brick wall", 0xF800, 31, 301},
+  {"2048", "Slide and merge", 0xFFE0, 32, 302}, {"Minesweeper", "Dig / flag", 0xC618, 33, 303},
+  {"Memory Pairs", "Match 12 pairs", 0xF81F, 34, 304}, {"Callsign Copy", "Morse copy", 0x07FF, 35, 305},
+  {"Maze Muncher", "Pellets + ghosts", 0xFFE0, 36, 306}, {"Asteroids", "Blast the rocks", 0xC618, 37, 307},
+  {"Deep Delve", "Dungeon crawl", 0x8B45, 38, 308}, {"Invaders", "Defend the base", 0x07E0, 39, 309},
+  {"Pong", "Beat the AI", 0xFFFF, 40, 310}, {"Simon Says", "Tone memory", 0xF81F, 41, 311},
+  {"Falling Blocks", "Stack + clear", 0x07FF, 42, 312}, {"Frog Hop", "Cross traffic", 0x07E0, 43, 313},
+  {"Missile Cmd", "Save the cities", 0xFD20, 44, 314}, {"Blackjack", "Hit or stand", 0xF800, 45, 315},
+  {"Lunar Lander", "Touch down soft", 0xC618, 46, 316}, {"Lights Out", "All dark wins", 0xFFE0, 47, 317},
+  {"Connect Four", "Four in a row", 0xF800, 48, 318}, {"Whack-a-Pig", "45 second frenzy", 0xF81F, 49, 319},
+  {"Centipede", "Shoot the bug", 0x07E0, 50, 320}, {"Star Defender", "Diving foes", 0xF81F, 51, 321},
+  {"Sokoban", "Push the crates", 0xFD20, 52, 322}, {"Reversi", "Flip the discs", 0x07E0, 53, 323},
+  {"Tic-Tac-Toe", "Unbeatable AI", 0x07FF, 54, 324}, {"Dice Yahtzee", "13 rounds", 0xFFFF, 55, 325},
+  {"Hangman", "Ham words", 0xC618, 56, 326}, {"Flappy", "Mind the pipes", 0xFFE0, 57, 327},
+  {"Bomber", "Blast the arena", 0xFD20, 58, 328}, {"Doodle Hop", "Climb forever", 0xF81F, 59, 329},
 };
 static int gamesPage = 0;   // Games submenu paging: 20 tiles/page, Close returns to same page
 static const int GAMES_PER_PAGE = 20;
@@ -2503,6 +2522,37 @@ static void drawAppIcon(int i, int cx, int cy, uint16_t c) {
     case 23: discAA(cx, cy, 15, c); for (int i = 0; i < 8; i++) { float a = i * 0.785f; lineAA(cx + cosf(a) * 15, cy + sinf(a) * 15, cx + cosf(a) * 26, cy + sinf(a) * 26, c, 5); } break; // mine
     case 24: roundRect(cx - 28, cy - 24, 24, 34, 5, c); roundRect(cx + 4, cy - 24, 24, 34, 5, c); text(cx - 22, cy - 14, "A", u8g2_font_helvB18_tf, BLACK, c); text(cx + 10, cy - 14, "A", u8g2_font_helvB18_tf, BLACK, c); break; // pairs
     case 25: fill(cx - 26, cy - 5, 10, 10, c, false); fill(cx - 10, cy - 5, 22, 10, c, false); fill(cx + 18, cy - 5, 10, 10, c, false); fill(cx - 18, cy + 10, 22, 10, c, false); break; // morse
+    case 30: lineAA(cx-26,cy+16,cx-6,cy+16,c,10); lineAA(cx-6,cy+16,cx-6,cy-4,c,10); lineAA(cx-6,cy-4,cx+14,cy-4,c,10); discAA(cx+19,cy-4,8,c); discAA(cx+22,cy-7,2,BLACK); lineAA(cx+27,cy-4,cx+33,cy-8,0xF800,3); discAA(cx-24,cy-16,7,0xF800); lineAA(cx-24,cy-23,cx-21,cy-29,0x07E0,3); break; // snake+apple
+    case 31: for(int r=0;r<3;r++)for(int k=0;k<4;k++)fill(cx-28+k*15,cy-24+r*11,13,9,(r==0?0xF800:r==1?0xFD20:0xFFE0),false); discAA(cx+8,cy+8,6,0xFFFF); fill(cx-24,cy+20,48,7,c,false); break; // breakout
+    case 32: roundRect(cx-27,cy-27,25,25,5,0xFFE0); roundRect(cx+2,cy-27,25,25,5,0xFD20); roundRect(cx-27,cy+2,25,25,5,c); roundRect(cx+2,cy+2,25,25,5,0xF800); text(cx-20,cy-22,"2",F_BTN,BLACK,0xFFE0); text(cx+9,cy-22,"4",F_BTN,BLACK,0xFD20); text(cx-21,cy+7,"8",F_BTN,BLACK,c); break; // 2048
+    case 33: discAA(cx-8,cy+4,16,0x2945); for(int i=0;i<8;i++){float a=i*0.785f;lineAA(cx-8+cosf(a)*14,cy+4+sinf(a)*14,cx-8+cosf(a)*23,cy+4+sinf(a)*23,0x2945,5);} discAA(cx-14,cy-3,4,0xFFFF); lineAA(cx+18,cy+22,cx+18,cy-22,0xFFFF,4); fill(cx+18,cy-22,16,11,0xF800,false); break; // mine+flag
+    case 34: roundRect(cx-28,cy-24,24,36,5,c); roundRect(cx+4,cy-24,24,36,5,0xFFE0); text(cx-21,cy-15,"?",F_TITLE,BLACK,c); discAA(cx+16,cy-6,7,0xF800); lineAA(cx+16,cy+1,cx+16,cy+8,0xF800,4); break; // memory cards
+    case 35: fill(cx-28,cy+18,56,7,0x8B45,false); lineAA(cx-18,cy+18,cx+12,cy+2,c,6); discAA(cx+17,cy,9,0x2945); discAA(cx-20,cy-18,5,c); fill(cx-10,cy-23,20,9,c,false); discAA(cx+16,cy-18,5,c); break; // morse key
+    case 36: discAA(cx-8,cy,21,0xFFE0); lineAA(cx-8,cy,cx+16,cy-13,FACE,13); lineAA(cx-8,cy,cx+16,cy+13,FACE,13); discAA(cx+22,cy,4,0xFFFF); discAA(cx+33,cy,4,0xFFFF); break; // muncher+pellets
+    case 37: lineAA(cx,cy-24,cx-13,cy+16,0xFFFF,4); lineAA(cx,cy-24,cx+13,cy+16,0xFFFF,4); lineAA(cx-8,cy+6,cx+8,cy+6,0xFFFF,4); lineAA(cx,cy+16,cx,cy+26,0xFD20,6); ringAA(cx-24,cy-14,10,c,4); ringAA(cx+25,cy+14,8,c,4); break; // asteroids ship+rocks
+    case 38: fill(cx-20,cy-24,40,50,0x8B45,false); discAA(cx,cy-24,20,0x8B45); fill(cx-13,cy-17,26,43,BLACK,false); discAA(cx,cy-17,13,BLACK); discAA(cx+8,cy+6,3,0xFFE0); lineAA(cx+26,cy+22,cx+26,cy-2,0x8B45,5); discAA(cx+26,cy-10,8,0xFD20); discAA(cx+26,cy-12,4,0xFFE0); break; // delve door+torch
+    case 39: fill(cx-20,cy-20,10,8,c,false); fill(cx+10,cy-20,10,8,c,false); fill(cx-26,cy-10,52,10,c,false); fill(cx-20,cy,40,9,c,false); fill(cx-26,cy+11,14,9,c,false); fill(cx+12,cy+11,14,9,c,false); fill(cx-14,cy-7,8,6,BLACK,false); fill(cx+6,cy-7,8,6,BLACK,false); break; // invader alien
+    case 40: fill(cx-30,cy-16,7,34,0xFFFF,false); fill(cx+23,cy-16,7,34,0xFFFF,false); discAA(cx+4,cy-4,6,c); for(int k=0;k<5;k++)fill(cx-2,cy-26+k*13,4,7,0x8410,false); break; // pong
+    case 41: fill(cx-26,cy-26,24,24,0x07E0,false); fill(cx+2,cy-26,24,24,0xF800,false); fill(cx-26,cy+2,24,24,0xFFE0,false); fill(cx+2,cy+2,24,24,0x001F,false); discAA(cx,cy,7,0xFFFF); break; // simon pads
+    case 42: fill(cx-24,cy-24,15,15,0x07FF,false); fill(cx-8,cy-24,15,15,0x07FF,false); fill(cx-8,cy-8,15,15,0x07FF,false); fill(cx+8,cy-8,15,15,0xF81F,false); fill(cx-24,cy+10,15,15,0xFFE0,false); fill(cx-8,cy+10,15,15,0x07E0,false); fill(cx+8,cy+10,15,15,0xF800,false); break; // falling blocks
+    case 43: discAA(cx,cy+6,20,0x07E0); discAA(cx-12,cy-14,8,0x07E0); discAA(cx+12,cy-14,8,0x07E0); discAA(cx-12,cy-15,4,0xFFFF); discAA(cx+12,cy-15,4,0xFFFF); discAA(cx-12,cy-15,2,BLACK); discAA(cx+12,cy-15,2,BLACK); lineAA(cx-10,cy+10,cx+10,cy+10,BLACK,4); discAA(cx-18,cy+12,5,0xF81F); discAA(cx+18,cy+12,5,0xF81F); break; // frog
+    case 44: fill(cx-28,cy+12,14,14,c,false); fill(cx-11,cy+4,14,22,c,false); fill(cx+6,cy+12,14,14,c,false); lineAA(cx-24,cy-24,cx+8,cy+2,0xFFFF,4); discAA(cx+13,cy+5,10,0xFD20); discAA(cx+13,cy+5,5,0xFFE0); lineAA(cx+24,cy-22,cx+2,cy-2,0xF800,3); break; // missile cmd
+    case 45: roundRect(cx-28,cy-24,26,38,5,0xFFFF); roundRect(cx+2,cy-24,26,38,5,0xFFFF); text(cx-23,cy-20,"A",F_BTN,0xF800,0xFFFF); text(cx+7,cy-20,"K",F_BTN,BLACK,0xFFFF); discAA(cx-15,cy+4,5,0xF800); break; // blackjack
+    case 46: fill(cx-13,cy-24,26,24,0xC618,false); discAA(cx,cy-24,13,0xC618); fill(cx-6,cy-18,12,10,0x07FF,false); lineAA(cx-13,cy-2,cx-24,cy+16,0xC618,5); lineAA(cx+13,cy-2,cx+24,cy+16,0xC618,5); fill(cx-30,cy+16,14,5,0xC618,false); fill(cx+16,cy+16,14,5,0xC618,false); lineAA(cx,cy,cx,cy+14,0xFD20,7); fill(cx-34,cy+24,68,5,0x8410,false); break; // lander
+    case 47: for(int r=0;r<3;r++)for(int k=0;k<3;k++)roundRect(cx-27+k*19,cy-27+r*19,16,16,4,((r*3+k)%2)?0xFFE0:0x2945); break; // lights out
+    case 48: fill(cx-28,cy-26,56,50,0x001F,false); for(int r=0;r<3;r++)for(int k=0;k<4;k++)discAA(cx-19+k*13,cy-16+r*15,5,(r+k)%3==0?0xF800:(r+k)%3==1?0xFFE0:0x2945); break; // connect four
+    case 49: discAA(cx-16,cy-16,8,0xF81F); discAA(cx+16,cy-16,8,0xF81F); discAA(cx,cy,23,0xFDB8); discAA(cx-9,cy-8,3,BLACK); discAA(cx+9,cy-8,3,BLACK); roundRect(cx-11,cy+1,22,14,7,0xF81F); discAA(cx-5,cy+8,2.5f,BLACK); discAA(cx+5,cy+8,2.5f,BLACK); lineAA(cx+20,cy-26,cx+30,cy-12,0x8B45,6); fill(cx+22,cy-30,16,10,0xF800,false); break; // whack-a-pig
+    case 50: for(int k=0;k<5;k++)discAA(cx-24+k*12,cy-10+(k%2)*8,8,0x07E0); discAA(cx+28,cy-12,3,BLACK); fill(cx-24,cy+12,20,7,0xF800,false); fill(cx-17,cy+19,6,9,0xFFFF,false); fill(cx+8,cy+14,18,7,0xF81F,false); fill(cx+14,cy+21,6,8,0xFFFF,false); break; // centipede
+    case 51: lineAA(cx,cy+4,cx-20,cy+24,c,7); lineAA(cx,cy+4,cx+20,cy+24,c,7); lineAA(cx,cy-16,cx,cy+16,0xFFFF,9); discAA(cx,cy-20,6,0xF800); lineAA(cx-24,cy-24,cx-14,cy-12,0xFFE0,4); lineAA(cx+24,cy-24,cx+14,cy-12,0xFFE0,4); break; // star defender
+    case 52: fill(cx-22,cy-20,40,40,0xFD20,false); lineAA(cx-22,cy-20,cx+18,cy+20,0x8B45,5); lineAA(cx+18,cy-20,cx-22,cy+20,0x8B45,5); lineAA(cx+14,cy+24,cx+30,cy+24,0x07E0,6); lineAA(cx+24,cy+17,cx+31,cy+24,0x07E0,6); lineAA(cx+24,cy+31,cx+31,cy+24,0x07E0,6); break; // sokoban crate
+    case 53: fill(cx-28,cy-28,56,56,0x07E0,false); lineAA(cx,cy-28,cx,cy+28,BLACK,3); lineAA(cx-28,cy,cx+28,cy,BLACK,3); discAA(cx-14,cy-14,10,BLACK); discAA(cx+14,cy-14,10,0xFFFF); discAA(cx-14,cy+14,10,0xFFFF); discAA(cx+14,cy+14,10,BLACK); break; // reversi
+    case 54: lineAA(cx-10,cy-27,cx-10,cy+27,c,5); lineAA(cx+10,cy-27,cx+10,cy+27,c,5); lineAA(cx-27,cy-10,cx+27,cy-10,c,5); lineAA(cx-27,cy+10,cx+27,cy+10,c,5); lineAA(cx-24,cy-24,cx-14,cy-14,0xF800,5); lineAA(cx-14,cy-24,cx-24,cy-14,0xF800,5); ringAA(cx+20,cy+20,7,0x07FF,5); break; // tic-tac-toe
+    case 55: roundRect(cx-30,cy-22,28,28,6,0xFFFF); roundRect(cx+4,cy-6,28,28,6,0xFFFF); discAA(cx-23,cy-15,3.5f,BLACK); discAA(cx-9,cy-15,3.5f,BLACK); discAA(cx-16,cy-8,3.5f,0xF800); discAA(cx-23,cy-1,3.5f,BLACK); discAA(cx-9,cy-1,3.5f,BLACK); discAA(cx+11,cy+1,3.5f,BLACK); discAA(cx+25,cy+15,3.5f,BLACK); discAA(cx+18,cy+8,3.5f,0xF800); break; // dice
+    case 56: lineAA(cx-24,cy+26,cx+10,cy+26,c,6); lineAA(cx-18,cy+26,cx-18,cy-26,c,6); lineAA(cx-18,cy-26,cx+14,cy-26,c,6); lineAA(cx+14,cy-26,cx+14,cy-16,c,4); ringAA(cx+14,cy-8,8,0xFFE0,5); lineAA(cx+14,cy,cx+14,cy+16,0xFFE0,5); lineAA(cx+14,cy+6,cx+4,cy+12,0xFFE0,4); lineAA(cx+14,cy+6,cx+24,cy+12,0xFFE0,4); break; // hangman
+    case 57: fill(cx+16,cy-28,18,34,0x07E0,false); fill(cx+16,cy+12,18,16,0x07E0,false); fill(cx+13,cy-28,24,8,0x05A0,false); fill(cx+13,cy+6,24,8,0x05A0,false); discAA(cx-14,cy-2,15,0xFFE0); discAA(cx-20,cy+2,8,0xFD20); discAA(cx-8,cy-8,4,0xFFFF); discAA(cx-7,cy-8,2,BLACK); lineAA(cx+1,cy-2,cx+10,cy+1,0xF800,6); break; // flappy
+    case 58: discAA(cx-4,cy+6,20,0x2945); discAA(cx-11,cy-2,6,0x9CD3); fill(cx+8,cy-18,12,9,0x8410,false); lineAA(cx+14,cy-18,cx+24,cy-26,0xFD20,4); discAA(cx+27,cy-27,5,0xFFE0); lineAA(cx+27,cy-34,cx+27,cy-20,0xFD20,3); lineAA(cx+20,cy-27,cx+34,cy-27,0xFD20,3); break; // bomber
+    case 59: fill(cx-30,cy+20,34,7,0x07E0,false); fill(cx+2,cy-2,34,7,0x07E0,false); fill(cx-26,cy-24,30,7,0x07E0,false); discAA(cx-12,cy+4,11,0xF81F); discAA(cx-16,cy,3,0xFFFF); discAA(cx-15,cy,1.6f,BLACK); lineAA(cx-2,cy+4,cx+7,cy+1,0xFD20,6); break; // doodle hop
+    case 60: roundRect(cx-32,cy-18,64,38,16,c); fill(cx-24,cy-4,20,7,BLACK,false); fill(cx-17,cy-11,7,20,BLACK,false); discAA(cx+14,cy-8,5,0xF800); discAA(cx+24,cy+2,5,0xFFE0); discAA(cx+8,cy+6,5,0x07E0); break; // gamepad
     default: roundRect(cx - 8, cy - 24, 20, 38, 10, c); ringAA(cx, cy - 2, 17, c, 4); lineAA(cx, cy + 15, cx, cy + 26, c, 5); lineAA(cx - 12, cy + 26, cx + 12, cy + 26, c, 5); break; // mic
   }
 }

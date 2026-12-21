@@ -141,6 +141,27 @@ PATCHES = {
          '          <span class="track-meta">${f.bad ? \'<b title="Header does not match the file type - re-upload this song">&#9888; damaged</b> \' : \'\'}${f.sizeLabel}</span>'),
         ('    const res = await fetch(src);',
          '    // Let playback get going first: fetching the whole song for the bars\n    // at the same moment as the <audio> range requests starves the start\n    // (slow load / failed start on a busy board, 2026-12-21).\n    await new Promise(r => setTimeout(r, 4000));\n    if (pcmViz.src !== src) return;\n    const res = await fetch(src);'),
+        # 3.6.65: Delete All per shelf (Wayne: until formats settle).
+        # Button injected beside Shrink; type-DELETE confirm with count.
+        ("  el('#clearArtBtn').hidden = !isSongShelf(state.category) || !state.files.some(f => f.artUrl);",
+         "  el('#clearArtBtn').hidden = !isSongShelf(state.category) || !state.files.some(f => f.artUrl);\n"
+         "  { let db = el('#deleteAllBtn');\n"
+         "    if (!db) { db = document.createElement('button'); db.id = 'deleteAllBtn';\n"
+         "      db.className = el('#shrinkShelfBtn').className; db.style.color = '#e5484d';\n"
+         "      el('#shrinkShelfBtn').parentNode.insertBefore(db, el('#shrinkShelfBtn').nextSibling);\n"
+         "      db.onclick = async () => { const cat = state.category, n = state.files.length;\n"
+         "        const typed = prompt('Delete ALL ' + n + ' item(s) on the ' + cat + ' shelf, including subfolders?\\nThis cannot be undone. Type DELETE to confirm:');\n"
+         "        if (typed !== 'DELETE') return;\n"
+         "        db.disabled = true; db.textContent = 'Deleting...';\n"
+         "        try { const r = await fetch('/api/files/' + encodeURIComponent(cat) + '/delete-all', { method: 'DELETE' });\n"
+         "          const j = await r.json().catch(() => ({}));\n"
+         "          if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));\n"
+         "          alert('Deleted ' + j.deleted + ' file(s) from ' + cat + (j.failed ? (', ' + j.failed + ' failed') : '') + '.');\n"
+         "        } catch (e) { alert('Delete all failed: ' + e.message); }\n"
+         "        db.disabled = false; loadCategories(); loadFiles(); }; }\n"
+         "    db.hidden = state.files.length === 0;\n"
+         "    db.textContent = 'Delete all (' + state.files.length + ')';\n"
+         "    db.title = 'Delete every file on this shelf (asks you to type DELETE)'; }"),
     ],
     'board.js.gz': [
         ("// The Shelf for Heltec V4 (and V3): small touches on top of The Shelf's own page.",
@@ -242,6 +263,7 @@ def main():
         assert "waitEvent(v, 'seeked'" not in app and 'await v.play()' in app  # playback capture, not seek
         board = gzip.open(os.path.join(y, 'board.js.gz'), 'rt', encoding='utf-8').read()
         assert 'shared\\/(Pictures|eQSL)' in board and 'Could not load this picture' in board
+        assert 'deleteAllBtn' in app and 'delete-all' in app
         assert 'Waveshare ESP32-P4 7in' in board and 'running on a Heltec' not in board
         with open(dst, 'wb') as f:
             f.write(gzip.compress(open(out, 'rb').read(), 9, mtime=0))

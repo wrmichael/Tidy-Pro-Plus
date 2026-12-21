@@ -118,6 +118,7 @@ inline void presentRect(int x, int y, int w, int h)
   // bleeding through). The shadow is the source of truth, so copying the
   // widened box from it is always correct.
   int x0 = x & ~31, x1 = (x + w + 31) & ~31; if (x1 > W) x1 = W;
+  waitVsync(20);   // present in blanking: mid-scan copy = thin white tear line across the card (Wayne 2026-12-21)
   if (fb != realFb)
     for (int j = y; j < y + h; ++j) memcpy(realFb + (size_t)j * W + x0, fb + (size_t)j * W + x0, (x1 - x0) * 2);
   esp_cache_msync(realFb + (size_t)y * W + x0, (size_t)(h - 1) * W * 2 + (x1 - x0) * 2,
@@ -489,9 +490,28 @@ inline void lineAA(float x0,float y0,float x1,float y1,uint16_t c,float width=2.
   flush((int)min(x0,x1)-4,(int)min(y0,y1)-4,(int)fabsf(dx)+9,(int)fabsf(dy)+9);
 }
 inline void roundRect(int x,int y,int w,int h,int rad,uint16_t c){
-  std::lock_guard<std::recursive_mutex> lk(drawLock()); if(!fb)return;
-  fillLocked(x+rad,y,w-2*rad,h,c,false); fillLocked(x,y+rad,w,h-2*rad,c,false);
-  discAA(x+rad,y+rad,rad,c); discAA(x+w-rad-1,y+rad,rad,c); discAA(x+rad,y+h-rad-1,rad,c); discAA(x+w-rad-1,y+h-rad-1,rad,c);
+  // Scanline rounded rect (3.6.65): the old version stamped full discs at the
+  // corners, so an inset face left visible EDGE crescents/circles inside
+  // every tile. Here each row's inset follows the corner circle; AA only on
+  // the two edge pixels of corner rows.
+  std::lock_guard<std::recursive_mutex> lk(drawLock()); if(!fb||w<=0||h<=0)return;
+  if(rad>w/2)rad=w/2; if(rad>h/2)rad=h/2; if(rad<0)rad=0;
+  for(int j=0;j<h;j++){
+    int yy=y+j; if(yy<0||yy>=H)continue;
+    float inset=0;
+    if(rad>0&&(j<rad||j>=h-rad)){
+      float dy=(j<rad)?(rad-0.5f-j):(j-(h-rad-0.5f));
+      float v=(float)rad*rad-dy*dy; inset=rad-(v>0?sqrtf(v):0);
+    }
+    float fx0=x+inset, fx1=x+w-1-inset;
+    int xa=(int)ceilf(fx0), xb=(int)floorf(fx1);
+    if(xb>=xa){
+      int cx0=xa<0?0:xa, cx1=xb>=W?W-1:xb;
+      uint16_t*row=fb+(size_t)yy*W;
+      for(int i=cx0;i<=cx1;i++)row[i]=c;
+    }
+    if(inset>0){ pxBlend(xa-1,yy,c,(int)((fx0-(xa-1))*255)); pxBlend(xb+1,yy,c,(int)(((xb+1)-fx1)*255)); }
+  }
   flush(x,y,w,h);
 }
 

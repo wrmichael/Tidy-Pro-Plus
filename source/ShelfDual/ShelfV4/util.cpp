@@ -678,6 +678,10 @@ static uint64_t fatTimeMs(WORD fdate, WORD ftime) {
   t.tm_isdst = -1;
   return (uint64_t)mktime(&t) * 1000ULL;
 }
+String fatPath(const String& path) {
+  if (!fatDrive[0] && !findDrive()) return String();
+  return String(fatDrive) + (path.startsWith("/") ? path : "/" + path);
+}
 bool listDir(const String& path, std::vector<DirEnt>& out, size_t max) {
   if (!fatDrive[0] && !findDrive()) return false;
   String fp = String(fatDrive) + (path.startsWith("/") ? path : "/" + path);

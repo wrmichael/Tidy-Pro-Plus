@@ -1059,6 +1059,28 @@ bool handleFilesApi(AsyncWebServerRequest* r, const String& url, WebRequestMetho
   String tail = s1 < 0 ? "" : rest.substring(s1 + 1);
   if (!isCategory(cat)) { sendErr(r, 400, "Invalid category"); return true; }
 
+  // Delete ALL files on this shelf (Wayne 2026-12-21, while formats settle):
+  // recursive, includes subfolders and sidecars (.part/.meta/.wav), stops
+  // playback first for audio shelves. Web UI guards with type-DELETE confirm.
+  if (tail == "delete-all" && m == HTTP_DELETE) {
+#if defined(SHELF_P4)
+    if (cat == "Music" || cat == "Opus" || cat == "MIDI") spkStop();
+#endif
+    int deleted = 0, failed = 0;
+    std::function<void(const String&, int)> wipe = [&](const String& dir, int depth) {
+      std::vector<DirEnt> v; listDir(dir, v, 20000);
+      for (auto& e : v) {
+        String p = dir + "/" + e.name;
+        if (e.dir) { if (depth < 6) { wipe(p, depth + 1); store->rmdir(p); } }
+        else if (store->remove(p)) deleted++; else failed++;
+      }
+    };
+    { FsGuard g; wipe(catDir(cat), 0); }
+    bumpArtGen();
+    Serial.printf("[shelf] delete-all %s: %d deleted, %d failed\n", cat.c_str(), deleted, failed);
+    sendJson(r, 200, String("{\"deleted\":") + deleted + ",\"failed\":" + failed + "}");
+    return true;
+  }
   // whole-shelf actions
   if ((tail == "video-thumbs" || tail == "file-thumbs") && m == HTTP_DELETE) bumpArtGen();
   if (tail == "video-thumbs" && m == HTTP_DELETE && cat == "Videos") {

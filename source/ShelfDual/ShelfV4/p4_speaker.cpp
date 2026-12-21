@@ -17,6 +17,7 @@
 #include <esp_heap_caps.h>
 #include <mbedtls/base64.h>
 #include "mp3dec.h"
+#include "ff.h"
 #include "opus_ogg.h"
 #include "p4_digi.h"
 extern "C" {
@@ -59,19 +60,36 @@ struct Src {
 };
 
 struct LocalReader : SpkReader {
-  File f;
+  // Direct FatFS, not Arduino FS: Songs scan lists names via FatFS
+  // (listDir/f_readdir), and opening those same names through the Arduino
+  // FS layer failed ("can't open it") for nested/long/apostrophe names
+  // (Wayne 2026-12-21) - same volume, same names, no translation layer.
+  FIL f; bool isOpen = false; int lastErr = 0;
   // FatFS is built without thread safety (no CONFIG_FATFS_THREADSAFE), so every
   // card operation must hold fsLock, exactly as the web stream does. The player
   // used to read unguarded: racing the Songs scan / web streaming / uploads
   // could wedge it inside FatFS before the title was even set (Music bar stuck
   // at "0:00 Song 1 of N", no audio, 2026-12-21). Guard per operation only,
   // never across decode/I2S, so other card users aren't starved.
-  ~LocalReader() override { FsGuard g; if (f) f.close(); }
-  bool open(const String& path) { FsGuard g; f = store->open(path, "r"); return (bool)f; }
-  int read(uint8_t* buf, int n) override { FsGuard g; return f.read(buf, n); }
-  bool seek(uint64_t pos) override { FsGuard g; return f.seek((uint32_t)pos); }
-  uint64_t size() override { FsGuard g; return f.size(); }
-  uint64_t pos() override { FsGuard g; return f.position(); }
+  ~LocalReader() override { FsGuard g; if (isOpen) f_close(&f); }
+  bool open(const String& path, String& err) {
+    FsGuard g;
+    String fp = fatPath(path);
+    if (!fp.length()) { err = "no card volume"; return false; }
+    FRESULT r = f_open(&f, fp.c_str(), FA_READ);
+    lastErr = (int)r; isOpen = r == FR_OK;
+    if (!isOpen) {
+      err = "can't open (FatFS " + String(lastErr) + ") " + path.substring(path.lastIndexOf('/') + 1);
+      Serial.printf("[speaker] f_open %s -> %d\n", fp.c_str(), lastErr);
+      esp_rom_printf("[speaker] f_open %s -> %d\n", fp.c_str(), lastErr);
+    }
+    return isOpen;
+  }
+  int read(uint8_t* buf, int n) override { FsGuard g; UINT got = 0;
+    return isOpen && f_read(&f, buf, n, &got) == FR_OK ? (int)got : 0; }
+  bool seek(uint64_t pos) override { FsGuard g; return isOpen && f_lseek(&f, (FSIZE_t)pos) == FR_OK; }
+  uint64_t size() override { FsGuard g; return isOpen ? f_size(&f) : 0; }
+  uint64_t pos() override { FsGuard g; return isOpen ? f_tell(&f) : 0; }
 };
 
 // ---- internet radio: plain HTTP/HTTPS MP3 stream as a reader (no seek)
@@ -769,7 +787,7 @@ static void playerTask(void*) {
           auto* hr = new HttpReader(); if (hr->open(path, err)) { reader = hr; e = path.indexOf(".wav") >= 0 ? "wav" : "mp3"; } else delete hr;
         }
         else if (path.startsWith("smb:")) reader = smbOpenReader(path.substring(4), err);
-        else { auto* lr = new LocalReader(); if (lr->open(path)) reader = lr; else { delete lr; err = "can't open it"; } }
+        else { auto* lr = new LocalReader(); if (lr->open(path, err)) reader = lr; else delete lr; }
         if (reader) {
           if (e == "mp3") { auto* m = new Mp3Src(); if (m->open(reader, err)) s = m; else delete m; }
           else if (e == "opus") { auto* o = new OpusSrc(); if (o->open(reader, err)) s = o; else delete o; }

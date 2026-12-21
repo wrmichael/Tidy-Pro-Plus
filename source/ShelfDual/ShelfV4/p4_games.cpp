@@ -61,6 +61,8 @@ static const int SN_W = 32, SN_H = 18, SN_CELL = 24, SN_X = 24, SN_Y = 64;
 static uint16_t snSeg[SN_W * SN_H];
 static int snLen = 0, snHead = 0, snDir = 2, snNextDir = 2, snFood = 0;
 static uint32_t snStepAt = 0;
+static uint16_t snPrev[SN_W * SN_H]; static int snPrevLen = 0, snPrevHead = 0;
+static uint32_t snStepMs = 160, snFrameAt = 0;
 static bool snAt(int cell) {
   for (int i = 0; i < snLen; i++) if (snSeg[(snHead - i + SN_W * SN_H) % (SN_W * SN_H)] == cell) return true;
   return false;
@@ -71,9 +73,10 @@ static void snPlaceFood() {
 static void snReset() {
   snLen = 4; snHead = 3; snDir = snNextDir = 2;
   for (int i = 0; i < 4; i++) snSeg[i] = 9 * SN_W + (12 + i);
-  snPlaceFood(); snStepAt = millis() + 160;
+  snPlaceFood(); snStepAt = millis() + 160; snPrevLen = snLen; snPrevHead = snHead; memcpy(snPrev, snSeg, sizeof snSeg);
 }
 static void snStep() {
+  memcpy(snPrev, snSeg, sizeof snSeg); snPrevLen = snLen; snPrevHead = snHead;
   static const int DX[4] = {0, -1, 1, 0}, DY[4] = {-1, 0, 0, 1};
   snDir = snNextDir;
   int head = snSeg[snHead];
@@ -313,12 +316,14 @@ static const char* MZ_MAP[15] = {
 static const int MZ_W=21,MZ_H=15,MZ_C=28,MZ_X=24,MZ_Y=64;
 static uint8_t mzPel[MZ_W*MZ_H]; static int mzPX,mzPY,mzDir,mzWant,mzLives,mzLevel,mzLeft,mzFright;
 static int mzGX[4],mzGY[4],mzGD[4]; static uint32_t mzStepAt=0;
+static int mzPPX,mzPPY,mzPGX[4],mzPGY[4]; static uint32_t mzStepMs=170,mzFrameAt=0;
 static bool mzWall(int x,int y){ if(y==7&&(x<0||x>=MZ_W)) return false; if(x<0||x>=MZ_W||y<0||y>=MZ_H) return true; return MZ_MAP[y][x]=='#'; }
-static void mzPlace(){ mzPX=10;mzPY=11;mzDir=mzWant=1; const int gx[4]={9,10,11,10},gy[4]={7,7,7,6}; for(int i=0;i<4;i++){mzGX[i]=gx[i];mzGY[i]=gy[i];mzGD[i]=i;} }
+static void mzPlace(){ mzPX=10;mzPY=11;mzDir=mzWant=1;mzPPX=mzPX;mzPPY=mzPY; const int gx[4]={9,10,11,10},gy[4]={7,7,7,6}; for(int i=0;i<4;i++){mzGX[i]=gx[i];mzGY[i]=gy[i];mzGD[i]=i;mzPGX[i]=gx[i];mzPGY[i]=gy[i];} }
 static void mzReset(){ mzLives=3;mzLevel=1;gScore=0;mzLeft=0;mzFright=0;
   for(int y=0;y<MZ_H;y++)for(int x=0;x<MZ_W;x++){char c=MZ_MAP[y][x];mzPel[y*MZ_W+x]=(c=='.')?1:(c=='o')?2:0;if(mzPel[y*MZ_W+x])mzLeft++;}
   mzPlace(); mzStepAt=millis()+170; }
-static void mzStep(){ static const int DX[4]={0,-1,1,0},DY[4]={-1,0,0,1};
+static void mzStep(){ mzPPX=mzPX;mzPPY=mzPY;for(int i=0;i<4;i++){mzPGX[i]=mzGX[i];mzPGY[i]=mzGY[i];}
+  static const int DX[4]={0,-1,1,0},DY[4]={-1,0,0,1};
   if(!mzWall(mzPX+DX[mzWant],mzPY+DY[mzWant])) mzDir=mzWant;
   int nx=mzPX+DX[mzDir],ny=mzPY+DY[mzDir];
   if(ny==7){ if(nx<0)nx=MZ_W-1; if(nx>=MZ_W)nx=0; }
@@ -467,16 +472,16 @@ static uint16_t dvC(uint16_t c,bool dim){return dim?p4lcd::blend565(c,BLACK,64):
 static void dvTile(int px,int py,char c,bool dim,int x,int y){
   using namespace p4lcd;
   if(c=='#'){ // brick wall: courses, offset joints, lit top edge
-    fill(px,py,20,26,dvC(0x39E7,dim),false);
+    fill(px,py,21,27,dvC(0x39E7,dim),false);
     for(int r=0;r<4;r++){int ry=py+r*7;
-      fill(px,ry,20,1,dvC(0x18C3,dim),false);
+      fill(px,ry,21,1,dvC(0x18C3,dim),false);
       int jx=px+((r%2)?5:13);fill(jx,ry,1,7,dvC(0x18C3,dim),false);}
-    fill(px,py,20,2,dvC(0x6B4D,dim),false);
+    fill(px,py,21,2,dvC(0x6B4D,dim),false);
     return;}
   // flagstone floor, deterministic per-cell shade + speckle
   uint32_t h=(uint32_t)(x*2654435761u^y*40503u);
-  fill(px,py,20,26,dvC((x+y)%2?0x2104:0x2945,dim),false);
-  fill(px,py,20,1,dvC(0x1082,dim),false);fill(px,py,1,26,dvC(0x1082,dim),false);
+  fill(px,py,21,27,dvC((x+y)%2?0x2525:0x2945,dim),false);
+  fill(px,py,21,1,dvC(0x1082,dim),false);fill(px,py,1,27,dvC(0x1082,dim),false);
   fill(px+3+(h%13),py+4+((h>>4)%17),2,2,dvC(0x39E7,dim),false);
   if(dim)return;   // memory shows terrain only, not items
   if(c=='$'){discAA(px+7,py+16,4,0xFFE0);discAA(px+13,py+11,4,0xFD20);discAA(px+10,py+19,4,0xFFE0);}
@@ -893,12 +898,20 @@ static void drawNewGame() {
         else if (mzPel[y*MZ_W+x]==1) discAA(px+14,py+14,3,INK);
         else if (mzPel[y*MZ_W+x]==2) discAA(px+14,py+14,7,0xFFE0);
       }
-      discAA(MZ_X+mzPX*MZ_C+14,MZ_Y+mzPY*MZ_C+14,12,0xFFE0);
-      const uint16_t GC[4]={0xF800,0xF81F,0x07FF,0xFD20};
-      for(int i=0;i<4;i++){int px=MZ_X+mzGX[i]*MZ_C,py=MZ_Y+mzGY[i]*MZ_C;
-        roundRect(px+3,py+3,22,22,9,mzFright?0x001F:GC[i]);
-        discAA(px+10,py+12,3,0xFFFF);discAA(px+18,py+12,3,0xFFFF);}
-      drawPad(); text(748,420,"Eat all pellets.",F_INFO,DIM,0x0841);
+      { float fr=mzStepMs?(float)(mzStepMs-(int)(mzStepAt-millis()))/mzStepMs:1;
+        if(fr<0)fr=0; if(fr>1)fr=1; if(gOver)fr=1;
+        auto lerpCell=[&](int a,int b){ if(abs(b-a)>1)return (float)b; return a+(b-a)*fr; };
+        float fx=MZ_X+lerpCell(mzPPX,mzPX)*MZ_C+14, fy=MZ_Y+lerpCell(mzPPY,mzPY)*MZ_C+14;
+        discAA(fx,fy,12,0xFFE0);
+        static const int MDX[4]={0,-1,1,0},MDY[4]={-1,0,0,1};
+        float mouth=4+5*fabsf(sinf(millis()*0.012f));
+        lineAA(fx,fy,fx+MDX[mzDir]*13-MDY[mzDir]*mouth,fy+MDY[mzDir]*13-MDX[mzDir]*mouth,0x0841,7);
+        lineAA(fx,fy,fx+MDX[mzDir]*13+MDY[mzDir]*mouth,fy+MDY[mzDir]*13+MDX[mzDir]*mouth,0x0841,7);
+        const uint16_t GC[4]={0xF800,0xF81F,0x07FF,0xFD20};
+        for(int i=0;i<4;i++){float px=MZ_X+lerpCell(mzPGX[i],mzGX[i])*MZ_C,py=MZ_Y+lerpCell(mzPGY[i],mzGY[i])*MZ_C;
+          roundRect(px+3,py+3,22,22,9,mzFright?0x001F:GC[i]);
+          discAA(px+10,py+12,3,0xFFFF);discAA(px+18,py+12,3,0xFFFF);} }
+      drawPad(); text(748,420,"Hold+drag to steer.",F_INFO,DIM,0x0841);
       text(748,452,"Power pellet = hunt!",F_INFO,DIM,0x0841); break; }
     case GAME_ASTEROIDS: {
       for(auto&r:asRock)if(r.on){ringAA(r.x,r.y,r.r,INK,3);ringAA(r.x+6,r.y-4,r.r/2,DIM,2);}
@@ -914,7 +927,7 @@ static void drawNewGame() {
       for(int y=0;y<DV_H;y++)for(int x=0;x<DV_W;x++){
         int px=24+x*21,py=64+y*27;
         bool vis=dvVisible(x,y);
-        if(!vis&&!dvSeen[y*DV_W+x]){fill(px,py,20,26,BLACK,false);continue;}
+        if(!vis&&!dvSeen[y*DV_W+x]){fill(px,py,21,27,BLACK,false);continue;}
         dvTile(px,py,dvMap[y][x],!vis,x,y);
         int mi=y*DV_W+x;
         if(vis&&dvMon[mi])dvMonster(px,py,dvMon[mi]);
@@ -926,7 +939,7 @@ static void drawNewGame() {
       drawPad();
       text(748,420,dvLightKind==2?"Lantern lit":dvLightKind==1?"Torch lit":"Darkness!",F_INFO,
            dvLightKind?WARN:0xF800,0x0841);
-      {char lb[64];snprintf(lb,sizeof lb,"fuel %d  spare T%d L%d",dvFuel,dvTorches,dvLanterns);
+      {char lb[64];snprintf(lb,sizeof lb,"fuel %d  T%d L%d",dvFuel,dvTorches,dvLanterns);
        text(748,448,lb,F_INFO,DIM,0x0841);}
       break; }
     case GAME_INVADERS: {
@@ -1195,7 +1208,7 @@ static void drawHeader() {
   else if (gKind == GAME_MAZE)
     snprintf(b, sizeof b, "Score %d   Lives %d   Level %d   Best %d", gScore, mzLives, mzLevel, gBest[gKind]);
   else if (gKind == GAME_DELVE)
-    snprintf(b, sizeof b, "%s  HP %d/%d  Depth %d  Gold %d  Score %d", DV_DIFF[dvDiff<0?0:dvDiff], dvHP, dvMaxHP(), dvDepth, dvGold, gScore);
+    snprintf(b, sizeof b, "%s HP %d/%d Depth %d Gold %d", DV_DIFF[dvDiff<0?0:dvDiff], dvHP, dvMaxHP(), dvDepth, dvGold);
   else if (gKind == GAME_ASTEROIDS || gKind == GAME_INVADERS || gKind == GAME_GALAGA)
     snprintf(b, sizeof b, "Score %d   Lives %d   Best %d", gScore,
              gKind == GAME_ASTEROIDS ? asLives : gKind == GAME_INVADERS ? ivLives : gdLives, gBest[gKind]);
@@ -1205,7 +1218,7 @@ static void drawHeader() {
     snprintf(b, sizeof b, "Score %d   Best %d", gScore, gBest[gKind]);
   p4lcd::text(1000 - p4lcd::textW(b, F_INFO), 16, b, F_INFO, ACCENT, BLACK);
   if (gMsg.length())
-    p4lcd::text(24, 478, gMsg.c_str(), F_INFO, gWon ? ACCENT : WARN, BLACK, 1, 976);
+    p4lcd::text(24, 478, gMsg.c_str(), F_INFO, gWon ? ACCENT : WARN, BLACK, 1, 700);
   p4lcd::button(bRestart, "Restart", F_BTN, FACE, INK, EDGE);
   const char* aux = gKind == GAME_MINES ? (msFlagMode ? "Flag: ON" : "Flag: OFF")
                   : gKind == GAME_CALLSIGN ? "Play again"
@@ -1214,7 +1227,7 @@ static void drawHeader() {
                   : gKind == GAME_BLACKJACK ? "Hit"
                   : gKind == GAME_YAHTZEE ? "Roll"
                   : gKind == GAME_FROGGER ? (fgAI ? "AI: ON" : "AI plays")
-                  : gKind == GAME_DELVE ? "Mode: Hobbit/Ranger/Balrog"
+                  : gKind == GAME_DELVE ? (dvDiff==2?"Mode: Balrog":dvDiff==1?"Mode: Ranger":"Mode: Hobbit")
                   : gKind == GAME_FLAPPY ? "Flap"
                   : gKind == GAME_BOMBER ? "Bomb"
                   : (gKind == GAME_SNAKE || gKind == GAME_BREAKOUT) ? (gPaused ? "Resume" : "Pause")
@@ -1238,13 +1251,17 @@ void gameDraw() {
       p4lcd::fill(SN_X - 4, SN_Y - 4, SN_W * SN_CELL + 8, SN_H * SN_CELL + 8, PLATE, false);
       int fx = SN_X + (snFood % SN_W) * SN_CELL, fy = SN_Y + (snFood / SN_W) * SN_CELL;
       p4lcd::discAA(fx + 12, fy + 12, 9, 0xF800);
-      for (int i = snLen - 1; i >= 0; i--) {
-        int c = snSeg[(snHead - i + SN_W * SN_H) % (SN_W * SN_H)];
-        int x = SN_X + (c % SN_W) * SN_CELL, y = SN_Y + (c / SN_W) * SN_CELL;
-        p4lcd::roundRect(x + 1, y + 1, SN_CELL - 2, SN_CELL - 2, 6, i == 0 ? 0xFFE0 : ACCENT);
-      }
+      { float fr = snStepMs ? (float)(snStepMs - (int)(snStepAt - millis())) / snStepMs : 1;
+        if (fr < 0) fr = 0; if (fr > 1) fr = 1; if (gOver) fr = 1;
+        for (int i = snLen - 1; i >= 0; i--) {
+          int c = snSeg[(snHead - i + SN_W * SN_H) % (SN_W * SN_H)];
+          int pc = i < snPrevLen ? snPrev[(snPrevHead - i + SN_W * SN_H) % (SN_W * SN_H)] : c;
+          float x = SN_X + ((pc % SN_W) + ((c % SN_W) - (pc % SN_W)) * fr) * SN_CELL;
+          float y = SN_Y + ((pc / SN_W) + ((c / SN_W) - (pc / SN_W)) * fr) * SN_CELL;
+          p4lcd::roundRect((int)x + 1, (int)y + 1, SN_CELL - 2, SN_CELL - 2, 6, i == 0 ? 0xFFE0 : ACCENT);
+        } }
       drawPad();
-      p4lcd::text(748, 420, "Eat the red dot.", F_INFO, DIM, BG);
+      p4lcd::text(748, 420, "Hold+drag to steer.", F_INFO, DIM, BG);
       p4lcd::text(748, 452, "Don't bite yourself.", F_INFO, DIM, BG);
       break; }
     case GAME_BREAKOUT: {
@@ -1341,9 +1358,32 @@ void gameDraw() {
   drawHeader();
 }
 
+// Hold-and-drag steering (Wayne 2026-12-21): finger down anywhere in the
+// play area, drag >38px in a direction to queue that turn (arcade buffered
+// input for Maze Muncher), keep holding and drag again for the next turn.
+// Returns dir 0..3 or -1. Pad buttons (x>740) and bottom buttons excluded.
+static bool swDown = false; static int swAX = 0, swAY = 0;
+static int pollSwipe() {
+  int x, y;
+  if (!p4lcd::touchPanel(x, y) || y > 505 || x > 740 || y < 56) { swDown = false; return -1; }
+  if (!swDown) { swDown = true; swAX = x; swAY = y; return -1; }
+  int dx = x - swAX, dy = y - swAY;
+  if (abs(dx) < 38 && abs(dy) < 38) return -1;
+  swAX = x; swAY = y;   // re-anchor: next drag = next turn, no need to lift
+  return abs(dx) > abs(dy) ? (dx > 0 ? 2 : 1) : (dy > 0 ? 3 : 0);
+}
 void gameTick() {
   if (gKind < 0 || gPaused) return;
   uint32_t now = millis();
+  if (!gOver) {
+    switch (gKind) {   // swipe = same action as the direction pad
+      case GAME_SNAKE: case GAME_2048: case GAME_MAZE: case GAME_DELVE:
+      case GAME_TETRIS: case GAME_FROGGER: case GAME_LANDER:
+      case GAME_SOKOBAN: case GAME_BOMBER: {
+        int d = pollSwipe(); if (d >= 0) gameAct(10 + d); } break;
+      default: break;
+    }
+  }
   if (gKind == GAME_WHACK && !gOver) {
     if (now > whEndAt) { gOver = true; gMsg = "Time! " + String(whHits) + " hits"; saveBest(); gameDraw(); }
     else if (now > whNextAt) { whAt = rnd(12); whNextAt = now + max(380, 900 - whHits * 18); gameDraw(); }
@@ -1351,18 +1391,26 @@ void gameTick() {
   }
   if (gOver) return;
   switch (gKind) {
-    case GAME_SNAKE: if (now >= snStepAt) { int speed = 160 - gScore / 10 * 4;
-      if (speed < 70) speed = 70; snStepAt = now + speed; snStep(); gameDraw(); } break;
+    case GAME_SNAKE:
+      if (now >= snStepAt) { int speed = 160 - gScore / 10 * 4;
+        if (speed < 70) speed = 70; snStepMs = speed; snStepAt = now + speed; snStep(); gameDraw(); }
+      else if (now - snFrameAt >= 16) { snFrameAt = now; gameDraw(); } break;
     case GAME_BREAKOUT: if (now - brFrameAt >= 16) { brFrameAt = now; int x, y;
       if (p4lcd::touchPanel(x, y) && y > 64 && y < 510) brPaddleX = x;
       if (brPaddleX < 99) brPaddleX = 99; if (brPaddleX > 925) brPaddleX = 925;
       brStep(); brStep(); gameDraw(); } break;
     case GAME_MEMORY: if (mpFlipAt && now >= mpFlipAt) {
       mpState[mpFirst] = mpState[mpSecond] = 0; mpFirst = mpSecond = -1; mpFlipAt = 0; gameDraw(); } break;
-    case GAME_MAZE: if (now >= mzStepAt) { mzStepAt = now + max(95, 170 - mzLevel * 12); mzStep(); gameDraw(); } break;
-    case GAME_ASTEROIDS: if (now - asFrameAt >= 16) { asFrameAt = now; asStep(); gameDraw(); } break;
+    case GAME_MAZE:
+      if (now >= mzStepAt) { mzStepMs = max(95, 170 - mzLevel * 12); mzStepAt = now + mzStepMs; mzStep(); gameDraw(); }
+      else if (now - mzFrameAt >= 16) { mzFrameAt = now; gameDraw(); } break;
+    case GAME_ASTEROIDS: if (now - asFrameAt >= 16) { asFrameAt = now;
+      int x, y; if (p4lcd::touchPanel(x, y) && x < 740 && y > 56 && y < 505) {
+        float dx = x - asX, dy = y - asY;
+        if (dx * dx + dy * dy > 1600) { asAng = atan2f(dy, dx); asVX += cosf(asAng) * 0.09f; asVY += sinf(asAng) * 0.09f; } }
+      asStep(); gameDraw(); } break;
     case GAME_INVADERS: if (now - ivFrameAt >= 16) { ivFrameAt = now;
-      int x, y; if (p4lcd::touchPanel(x, y) && y > 400 && x < 760) ivPX = x;
+      int x, y; if (p4lcd::touchPanel(x, y) && y > 56 && y < 505 && x < 740) ivPX = x;
       ivStep(); gameDraw(); } break;
     case GAME_PONG: if (now - pgFrameAt >= 16) { pgFrameAt = now; int x, y;
       if (p4lcd::touchPanel(x, y) && x < 400 && y > 64 && y < 510) pgPY = y;
@@ -1390,11 +1438,11 @@ void gameTick() {
     case GAME_MISSILE: if (now - mcFrameAt >= 16) { mcFrameAt = now; mcStep(); gameDraw(); } break;
     case GAME_LANDER: if (now - llFrameAt >= 16) { llFrameAt = now; llStep(); gameDraw(); } break;
     case GAME_CENTIPEDE: if (now - ctFrameAt >= 16) { ctFrameAt = now;
-      int x, y; if (p4lcd::touchPanel(x, y) && y > 400 && x < 760) ctPX = constrain((x - 54) / 29, 0, 23);
+      int x, y; if (p4lcd::touchPanel(x, y) && y > 56 && y < 505 && x < 740) ctPX = constrain((x - 54) / 29, 0, 23);
       if (now >= ctStepAt) { ctStepAt = now + 130; }
       ctStep(); gameDraw(); } break;
     case GAME_GALAGA: if (now - gdFrameAt >= 16) { gdFrameAt = now; int x, y;
-      if (p4lcd::touchPanel(x, y) && y > 400 && x < 760) gdPX = x;
+      if (p4lcd::touchPanel(x, y) && y > 56 && y < 505 && x < 740) gdPX = x;
       gdStep(); gameDraw(); } break;
     case GAME_FLAPPY: if (now - flFrameAt >= 16) { flFrameAt = now; flStep(); gameDraw(); } break;
     case GAME_BOMBER: if (bmBombX >= 0 && now > bmBombAt) { bmBoom(); gameDraw(); }
