@@ -48,5 +48,8 @@ bool spkIsKiwi();                                    // current source is the di
 void spkPlayUrl(const String& url, const String& title);
 bool spkMicBegin();                                 // ES7210 dual-mic ADC (I2C 0x40, DIN GPIO11)
 int spkMicLevel();
-void spkAlarm();                                    // weather alert beeps (own task)                                  // 0..100 peak since last call (drains RX)   // internet radio MP3 stream                 // audio-reactive bars 0..255, from the PCM being played                              // goes up each time the song or state changes
+void spkAlarm();
+void spkToneSegments(const std::vector<int>& segs, int freqHz = 600);  // Morse sidetone: +ms tone, -ms silence (own task)
+void spkKeyTone(bool on, int freqHz = 600);                            // straight-key sidetone while held
+bool spkToneBusy();                                    // weather alert beeps (own task)                                  // 0..100 peak since last call (drains RX)   // internet radio MP3 stream                 // audio-reactive bars 0..255, from the PCM being played                              // goes up each time the song or state changes
 #endif

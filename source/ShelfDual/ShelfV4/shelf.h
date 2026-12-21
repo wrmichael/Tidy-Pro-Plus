@@ -16,10 +16,11 @@ extern uint64_t storeTotal, storeUsed;
 
 // Shelves live at the root of the card (so the card reads like a normal
 // drive in a PC). Everything else The Shelf keeps is under /.shelf.
-#define NUM_CATEGORIES 8
+#define NUM_CATEGORIES 9
 // the two shelves of songs (Music, and Music (Opus) for .opus files): artists, album art, the tag scan
 inline bool isSongShelf(const String& c) { return c == "Music" || c == "Opus"; }
 void moveOpusOffMusic();   // api_files.cpp: at start-up, .opus songs on Music go to their own shelf
+void moveEqslOutOfPictures(); // api_files.cpp: at start-up, eQSL cards in Pictures/eQSL go to the eQSL shelf
 extern const char* const CATEGORIES[NUM_CATEGORIES];
 bool isCategory(const String& c);
 #define DATA_ROOT   "/.shelf/data"
@@ -299,6 +300,11 @@ int shelfTzMin();
 void dailyTick();
 int historyCopy(char out[][HIST_LEN], int max);
 bool comicCopy(char* title, size_t tMax, char* alt, size_t aMax, int* num);
+// Sunday comic (api_tools.cpp): a public-domain Little Nemo Sunday page from
+// Wikimedia Commons, rotated weekly, cached at /.shelf/sunday-comic.jpg.
+void sundayComicStart();                       // fetch this week's page if stale (own task)
+bool sundayComicBusy();
+bool sundayComicReady(char* title, size_t tMax);   // cached image present; title = Commons file name
 // weather alerts (NWS api.weather.gov) + RainViewer radar frames (PNG tiles, attribution on screen)
 void alertTick();
 bool alertCopy(char* event, size_t eMax, char* headline, size_t hMax, char* severity, size_t sMax);

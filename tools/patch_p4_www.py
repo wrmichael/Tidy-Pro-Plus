@@ -12,8 +12,8 @@ patches app.js/board.js/index.html, and repacks at the same 2 MB size:
   * AVIF/WebP uploads and AVIF files already on the shelf become shrink
     candidates, so the web page can convert them to JPEG in the browser.
     Existing unsupported photos (AVIF/WebP/HEIC/HEIF/GIF - e.g. eQSL cards
-    shrunk to AVIF by the old www, in Pictures/eQSL) convert IN PLACE via
-    Pictures -> Shrink: JPEG saved beside the original (same folder),
+    shrunk to AVIF by the old www, on the eQSL shelf) convert IN PLACE via
+    Pictures/eQSL -> Shrink: JPEG saved beside the original (same folder),
     original removed after the save, even when the JPEG is larger than
     the AVIF (the old size check refused exactly those conversions)
   * board label -> Waveshare ESP32-P4 7in
@@ -76,17 +76,17 @@ PATCHES = {
         (r"/\.(jpe?g|png|webp|heic|heif|bmp|avif)$/i",
          r"/\.(jpe?g|png|webp|heic|heif|bmp|avif|gif)$/i"),
         ("  el('#shrinkShelfBtn').hidden = !(typeof shrinkAudio === 'function') || (state.category !== 'Music' && state.category !== 'Pictures') || n === 0;",
-         "  el('#shrinkShelfBtn').hidden = !(typeof shrinkAudio === 'function') || (state.category !== 'Music' && state.category !== 'Pictures') || n === 0;\n"
-         "  { const un = state.category === 'Pictures' ? state.files.filter(f => /\\.(avif|webp|heic|heif|gif)$/i.test(f.name)).length : 0;\n"
+         "  el('#shrinkShelfBtn').hidden = !(typeof shrinkAudio === 'function') || (state.category !== 'Music' && state.category !== 'Pictures' && state.category !== 'eQSL') || n === 0;\n"
+         "  { const un = (state.category === 'Pictures' || state.category === 'eQSL') ? state.files.filter(f => /\\.(avif|webp|heic|heif|gif)$/i.test(f.name)).length : 0;\n"
          "    el('#shrinkShelfBtn').textContent = un ? `Convert ${un} photo${un === 1 ? '' : 's'}...` : 'Shrink...';\n"
          "    el('#shrinkShelfBtn').title = un ? 'Convert AVIF/WebP/HEIC photos already here to JPEG in place, so they display on the board screen' : 'Shrink songs to Opus and photos to JPEG, to free up space'; }"),
         ("  el('#shrinkTitle').textContent = cat === 'Music' ? 'Shrink music' : 'Shrink pictures';",
-         "  const unsupported = cat === 'Pictures' ? files.filter(f => /\\.(avif|webp|heic|heif|gif)$/i.test(f.name)).length : 0;\n"
+         "  const unsupported = (cat === 'Pictures' || cat === 'eQSL') ? files.filter(f => /\\.(avif|webp|heic|heif|gif)$/i.test(f.name)).length : 0;\n"
          "  el('#shrinkTitle').textContent = cat === 'Music' ? 'Shrink music' : unsupported ? 'Convert pictures for the board screen' : 'Shrink pictures';"),
         ("    : 'Photos become JPEG, 1600 px on the longer side, so they display on the board screen. iPhone HEIC and AVIF photos too.';",
          "    : unsupported ? `${unsupported} photo(s) here are AVIF/WebP/HEIC/GIF, which the board screen cannot display (eQSL cards included). Converting saves a JPEG beside each original, in the same folder, then removes the original - even if the JPEG is larger. Other photos shrink to JPEG, 1600 px.` : 'Photos become JPEG, 1600 px on the longer side, so they display on the board screen. iPhone HEIC and AVIF photos too.';"),
         ("      if (out === file || out.size >= file.size) { st.textContent = 'already small: left as it is'; continue; }",
-         "      const unsupported = cat === 'Pictures' && /\\.(avif|webp|heic|heif|gif)$/i.test(f.name);\n"
+         "      const unsupported = (cat === 'Pictures' || cat === 'eQSL') && /\\.(avif|webp|heic|heif|gif)$/i.test(f.name);\n"
          "      if (out === file || (!unsupported && out.size >= file.size)) { st.textContent = 'already small: left as it is'; continue; }"),
         ("      await uploadChunked(out, cat, '', p => {",
          "      await uploadChunked(out, cat, out.name, p => {  /* relpath: same folder as original, e.g. eQSL/ */"),
@@ -181,7 +181,7 @@ def main():
         assert 'convertVideoForBoard' in app and "return 'video'" in app
         assert 'droppedEntries' in app and 'uploadFilesOnce' in app and 'fails > 24' in app
         assert 'Convert ${un} photo' in app and 'converted to JPEG - displays on the board' in app
-        assert '(!unsupported && out.size >= file.size)' in app and 'uploadChunked(out, cat, out.name' in app
+        assert '(!unsupported && out.size >= file.size)' in app and "state.category !== 'eQSL'" in app and 'uploadChunked(out, cat, out.name' in app
         assert "waitEvent(v, 'seeked'" not in app and 'await v.play()' in app  # playback capture, not seek
         board = gzip.open(os.path.join(y, 'board.js.gz'), 'rt', encoding='utf-8').read()
         assert 'Waveshare ESP32-P4 7in' in board and 'running on a Heltec' not in board

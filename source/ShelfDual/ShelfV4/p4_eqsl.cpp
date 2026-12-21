@@ -735,7 +735,7 @@ static bool processAdifCards(const String& adif, const String& user,
     if (!call.length() || date.length() < 8 || time.length() < 4) continue;
     total++;
     String safe = call; safe.replace("/", "-");
-    String dest = "/Pictures/eQSL/" + safe + "_" + date + "_" + time.substring(0, 4) + "_" + band + "_" + mode + ".jpg";
+    String dest = "/eQSL/" + safe + "_" + date + "_" + time.substring(0, 4) + "_" + band + "_" + mode + ".jpg";
     String pngDest = dest.substring(0, dest.length() - 4) + ".png";
     if (!s_force) {
       bool haveJpg = store->exists(dest), havePng = store->exists(pngDest);
@@ -792,7 +792,7 @@ static void eqslTask(void*) {
   }
   user.trim(); qth.trim();   // password untouched: spaces/case may matter
   if (!user.length() || !pass.length()) { s_status = "eQSL: set callsign + password in Settings"; s_run = false; vTaskDelete(nullptr); return; }
-  mkdirs("/Pictures/eQSL");
+  mkdirs("/eQSL");
   int total = 0, got = 0, skipped = 0, failed = 0, repaired = 0;
   s_status = "eQSL: fetching inbox list...";
   String adif;

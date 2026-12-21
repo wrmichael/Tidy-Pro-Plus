@@ -400,6 +400,7 @@ int wxHistoryCopy(float* out, int max, uint32_t* startUtc) {
 // No location yet (browsers only share theirs over https, and the board is plain http): guess it
 // from the home internet connection's address. Good to a city or so; set it by hand to be exact.
 static bool getJson(const String& url, JsonDocument& doc, JsonDocument& filter);
+static bool downloadBytes(const String& url, uint8_t** out, size_t* outLen);   // with the radar code below
 static bool ipLocate() {
   JsonDocument f; f["success"] = true; f["latitude"] = true; f["longitude"] = true; f["city"] = true; f["region"] = true;
   f["status"] = true; f["lat"] = true; f["lon"] = true; f["regionName"] = true;
@@ -638,6 +639,94 @@ static void dailyTask(void*) {
   dailyBusy = false;
   vTaskDelete(nullptr);
 }
+
+// ------------------------------------------------------------ Sunday comic
+// A real Sunday cartoon page: Winsor McCay's Little Nemo in Slumberland
+// (1905-1914, public domain) from Wikimedia Commons' Category:Little_Nemo.
+// One page per week (ISO week picks from the category's portrait JPEGs),
+// downloaded as a 1024px thumbnail and cached on the card, so the Comic
+// app shows the artwork itself - unlike Joke of the Day (xkcd title+alt).
+#define SUNDAY_PATH "/.shelf/sunday-comic.jpg"
+static volatile bool sundayBusy = false;
+static int sundayWeekKey() {
+  time_t lt = time(nullptr) + (time_t)shelfTzMin() * 60;
+  struct tm tmv; gmtime_r(&lt, &tmv);
+  char b[16]; strftime(b, sizeof b, "%G%V", &tmv);   // ISO year+week
+  return atoi(b);
+}
+bool sundayComicBusy() { return sundayBusy; }
+bool sundayComicReady(char* title, size_t tMax) {
+  FsGuard g;
+  File f = store->open(SUNDAY_PATH, FILE_READ);
+  bool ok = f && f.size() > 10000;
+  if (f) f.close();
+  if (ok && title && tMax) {
+    Preferences pr; String s;
+    if (pr.begin("comic", true)) { s = pr.getString("title", ""); pr.end(); }
+    snprintf(title, tMax, "%s", s.length() ? s.c_str() : "Little Nemo in Slumberland");
+  }
+  return ok;
+}
+static void sundayTask(void*) {
+  int week = sundayWeekKey();
+  JsonDocument f;
+  f["query"]["pages"][0]["title"] = true;
+  f["query"]["pages"][0]["imageinfo"][0]["thumburl"] = true;
+  f["query"]["pages"][0]["imageinfo"][0]["width"] = true;
+  f["query"]["pages"][0]["imageinfo"][0]["height"] = true;
+  f["query"]["pages"][0]["imageinfo"][0]["mime"] = true;
+  JsonDocument j(&psAlloc);
+  String url = "https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=categorymembers"
+               "&gcmtitle=Category:Little_Nemo&gcmtype=file&gcmlimit=50&prop=imageinfo"
+               "&iiprop=url%7Csize%7Cmime&iiurlwidth=1024";
+  std::vector<std::pair<String, String>> pages;   // title, thumburl
+  if (getJson(url, j, f)) {
+    for (JsonObject pg : j["query"]["pages"].as<JsonArray>()) {
+      JsonObject ii = pg["imageinfo"][0];
+      String mime = ii["mime"] | "", thumb = ii["thumburl"] | "", title = pg["title"] | "";
+      int w = ii["width"] | 0, h = ii["height"] | 0;
+      if (mime == "image/jpeg" && thumb.length() && w >= 500 && h > w)   // portrait Sunday pages only
+        pages.push_back({title, thumb});
+    }
+  }
+  bool ok = false;
+  if (!pages.empty()) {
+    auto& pick = pages[week % (int)pages.size()];
+    uint8_t* b = nullptr; size_t n = 0;
+    if (downloadBytes(pick.second, &b, &n) && n > 10000 &&
+        b[0] == 0xFF && b[1] == 0xD8 && b[n - 2] == 0xFF && b[n - 1] == 0xD9) {
+      FsGuard g; mkdirs("/.shelf");
+      File out = store->open(SUNDAY_PATH ".part", FILE_WRITE);
+      if (out) { ok = out.write(b, n) == n; out.close(); }
+      if (ok) { store->remove(SUNDAY_PATH); ok = store->rename(SUNDAY_PATH ".part", SUNDAY_PATH); }
+      if (!ok) store->remove(SUNDAY_PATH ".part");
+      if (ok) {
+        String title = pick.first;
+        if (title.startsWith("File:")) title = title.substring(5);
+        int dot = title.lastIndexOf('.'); if (dot > 0) title = title.substring(0, dot);
+        title.replace("_", " ");
+        Preferences pr;
+        if (pr.begin("comic", false)) { pr.putInt("week", week); pr.putString("title", title); pr.end(); }
+        Serial.printf("[comic] Sunday page %s (%u bytes, week %d)\n", title.c_str(), (unsigned)n, week);
+      }
+    }
+    free(b);
+  }
+  if (!ok) Serial.println("[comic] Sunday page fetch failed (cached page, if any, stays)");
+  sundayBusy = false;
+  vTaskDelete(nullptr);
+}
+void sundayComicStart() {
+  if (sundayBusy || !staOK || time(nullptr) < 1700000000) return;
+  Preferences pr; int have = 0;
+  if (pr.begin("comic", true)) { have = pr.getInt("week", 0); pr.end(); }
+  char title[8];
+  if (have == sundayWeekKey() && sundayComicReady(title, sizeof title)) return;   // this week's page cached
+  if (!tlsRoom("comic")) return;
+  sundayBusy = true;
+  if (xTaskCreatePinnedToCore(sundayTask, "comic", 20480, nullptr, 1, nullptr, 1) != pdPASS) sundayBusy = false;
+}
+
 void dailyTick() {
   if (!staOK || dailyBusy || histBusy || newsBusy || time(nullptr) < 1700000000) return;
   time_t lt = time(nullptr) + (time_t)shelfTzMin() * 60;
@@ -741,7 +830,7 @@ static bool downloadBytes(const String& url, uint8_t** out, size_t* outLen) {
   int code = http.GET();
   if (code != 200) { Serial.printf("[radar] %s -> %d\n", url.substring(0, 60).c_str(), code); http.end(); return false; }
   int total = http.getSize();
-  if (total <= 0 || total > 512 * 1024) { http.end(); return false; }
+  if (total <= 0 || total > 1536 * 1024) { http.end(); return false; }   // radar tiles are small; a Sunday page thumb is not
   uint8_t* b = (uint8_t*)heap_caps_malloc(total, MALLOC_CAP_SPIRAM);
   if (!b) { http.end(); return false; }
   WiFiClient* st = http.getStreamPtr();

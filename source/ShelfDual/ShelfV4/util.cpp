@@ -8,8 +8,9 @@
 #include <memory>
 
 // sidebar order, as on the computer: Books / PDFs at the top, Pictures at the bottom
-// "Opus" (the Music (Opus) shelf: songs shrunk to .opus) goes last, so the lock settings of the others stay put
-const char* const CATEGORIES[NUM_CATEGORIES] = {"Books", "Music", "MIDI", "Videos", "Games", "Programs", "Pictures", "Opus"};
+// "Opus" (the Music (Opus) shelf) and "eQSL" (downloaded QSL cards, kept out of Pictures so
+// Photo Slide shows photographs only) go last, so the lock settings of the others stay put
+const char* const CATEGORIES[NUM_CATEGORIES] = {"Books", "Music", "MIDI", "Videos", "Games", "Programs", "Pictures", "Opus", "eQSL"};
 bool isCategory(const String& c) { for (auto x : CATEGORIES) if (c == x) return true; return false; }
 
 SpiRamAllocator psAlloc;

@@ -1184,6 +1184,7 @@ void setup() {
   messagingBegin(mem.find);
   comsBegin(mem.coms);
   moveOpusOffMusic();                               // Opus songs on Music: onto their own shelf
+  moveEqslOutOfPictures();                          // eQSL cards: out of Pictures, onto their own shelf
   markMusicDirty();
   lastActivity = millis();
   if (mem.screen) shelfTaskPsram(screenTask, "screen", 6144, 1, 0);   // draws only, no flash writes: PSRAM stack on P4

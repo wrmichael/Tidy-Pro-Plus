@@ -12,6 +12,9 @@
 #include "p4_frame.h"
 #include "p4_eqsl.h"
 #include "p4_digi.h"
+#include "p4_ham.h"
+#include "p4_cwtrain.h"
+#include <random>
 #include <algorithm>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -64,6 +67,11 @@ static const Btn bUp = { 860, 64, 140, 110 }, bDown = { 860, 184, 140, 110 }, bA
 
 static bool listOpen = false;
 static bool appsOpen = false;   // app launcher grid (stays under child screens; Close returns to it)
+static int appMenu = 0;         // launcher submenu: 0 Apps, 1 Media, 2 Ham Tools, 3 Daily
+static int hamOpen = -1;        // HamKind screen open, or -1
+static bool logOpen = false;    // logbook screen
+static bool morseOpen = false;  // Morse trainer screen
+static void drawHam(); static void drawLog(); static void drawMorse();
 static void drawLauncher();
 static bool mediaOpen = false, mediaView = false;
 static void drawMedia();
@@ -718,6 +726,7 @@ static void vizPhotoScanDir(const String& dir, int depth) {
   std::vector<DirEnt> v; listDir(dir, v, 3000);
   for (auto& e : v) {
     if (e.name.startsWith(".")) continue;
+    if (e.dir && dir == "/Pictures" && e.name.equalsIgnoreCase("eQSL")) continue;   // cards are not photographs
     String p = dir + "/" + e.name;
     if (e.dir) { if (depth < 2) vizPhotoScanDir(p, depth + 1); }
     else { String e2 = e.name; e2.toLowerCase();
@@ -1393,6 +1402,7 @@ static bool frameIsVideo=false; static uint32_t frameNextAt=0;
 static void frameScanDir(const String& dir,int depth,bool photosOnly=false){
   std::vector<DirEnt> v; listDir(dir,v,3000);
   for(auto& e:v){ if(e.name.startsWith("."))continue; String p=dir+"/"+e.name;
+    if(e.dir && dir=="/Pictures" && e.name.equalsIgnoreCase("eQSL")) continue;   // cards live on the eQSL shelf, never in a photo show
     if(e.dir){ if(depth<2) frameScanDir(p,depth+1,photosOnly); }
     else { String e2=e.name; e2.toLowerCase();
       if(e2.endsWith(".jpg")||e2.endsWith(".jpeg")||e2.endsWith(".png")||
@@ -1421,6 +1431,7 @@ static int unsupportedPhotoCount() {
   for (size_t d = 0; d < dirs.size() && d < 40; d++) {
     std::vector<DirEnt> v; listDir(dirs[d], v, 3000);
     for (auto& e : v) { if (e.name.startsWith(".")) continue;
+      if (e.dir && dirs[d] == "/Pictures" && e.name.equalsIgnoreCase("eQSL")) continue;   // cards counted on their own shelf
       if (e.dir) { if (dirs.size() < 40) dirs.push_back(dirs[d] + "/" + e.name); }
       else { String e2 = e.name; e2.toLowerCase();
         if (e2.endsWith(".avif") || e2.endsWith(".webp") || e2.endsWith(".heic") || e2.endsWith(".heif")) n++; } }
@@ -1446,20 +1457,22 @@ static void frameNext() {
     if (store->exists(side)) spkPlayList({side},0,false);   // sidecar audio
   }
 }
-// eqslOnly: eQSL cards. photosOnly: front-page Photo Slide - JPEGs from
-// Pictures only (no videos/sidecar audio, so music keeps playing under it).
-// Otherwise Photo Frame: Pictures + Videos, random, tap to exit.
+// eqslOnly: eQSL cards only, from the eQSL shelf. photosOnly: front-page
+// Photo Slide - photographs from Pictures only (no cards, no videos/sidecar
+// audio, so music keeps playing under it). Otherwise Photo Frame:
+// Pictures + Videos (still no cards), random, tap to exit.
 static void frameStart(bool eqslOnly = false, bool photosOnly = false) {
   frameFiles.clear(); FsGuard g;
-  if (eqslOnly) frameScanDir("/Pictures/eQSL",0);
+  if (eqslOnly) frameScanDir("/eQSL",0);
   else if (photosOnly) frameScanDir("/Pictures",0,true);
   else { frameScanDir("/Pictures",0); frameScanDir("/Videos",0); }
-  int unsup = frameFiles.empty() ? unsupportedPhotoCount() : 0;
+  int unsup = frameFiles.empty() && !eqslOnly ? unsupportedPhotoCount() : 0;
   Serial.printf("[frame] %u files (%d AVIF/WebP/HEIC not displayable)\n",(unsigned)frameFiles.size(),unsup);
   if (frameFiles.empty()) { if (setOpen) drawSettings(); else if (appsOpen) drawLauncher();
     else { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn=true; drawMain(); }
     std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock());
-    String msg = unsup ? String(unsup) + " AVIF/WebP/HEIC photo(s) cannot display here - convert in web page: Pictures, Shrink."
+    String msg = eqslOnly ? "No eQSL cards yet - download them in Settings, Accounts."
+                       : unsup ? String(unsup) + " AVIF/WebP/HEIC photo(s) cannot display here - convert in web page: Pictures, Shrink."
                        : photosOnly ? "No JPG/PNG photos in Pictures yet." : "No JPEG/MJPEG in Pictures or Videos yet.";
     // Banner sits in a strip reserved on each screen, never over its buttons:
     // Apps: between the tile grid (ends 466) and Close (534); Settings: right
@@ -1555,15 +1568,44 @@ static void booksPlayLv(const String& dir) {
 
 
 // ---- app launcher: icon grid sub-screen (Books/Music/Photos/Videos/Movies/WebSDR/SWL/...)
-struct AppTile { const char* label; const char* sub; uint16_t color; };
-static const AppTile APPS[] = {
-  {"Music", "Songs", 0xF81F}, {"Books", "Audiobooks", 0xFD20}, {"Photos", "Pictures", 0x07FF}, {"Videos", "MJPEG", 0x2FE8},
-  {"Movies", "Videos lib", 0xF800}, {"SDR", "Kiwi + Digi", 0x07E8}, {"SWL", "Channels", 0xFFE0}, {"eQSL", "Cards frame", 0xC618},
-  {"Photo Frame", "Random show", 0xA2FF}, {"Visualizer", "Audio viz", 0x5D7F}, {"Settings", "Wi-Fi/theme", 0x8C71}, {"Voice", "Mic / clap", 0x07FF},
-  {"Weather", "NOAA + radar", 0x2D7F}, {"News", "AP headlines", 0xFFE0}, {"History", "On this day", 0xFD20}, {"Comic", "xkcd daily", 0xC618},
+struct AppTile { const char* label; const char* sub; uint16_t color; int icon; int act; };
+// act: 0-16 existing apps, 100-104 HamKind, 105 Morse trainer, 106 Logbook, 200+menu submenu
+static const AppTile MENU_TOP[] = {
+  {"Media", "Music/books/photos", 0xF81F, 0, 201}, {"Ham Tools", "Radio apps", 0x07E8, 5, 202},
+  {"Daily", "Weather/news/comic", 0xFD20, 14, 203}, {"Settings", "Wi-Fi/theme", 0x8C71, 10, 10},
+  {"Voice", "Mic / clap", 0x07FF, 11, 11},
 };
-static const int NAPPS = sizeof(APPS) / sizeof(APPS[0]);
-static Btn appTileBtn(int i) { return { 24 + (i % 4) * 246, 56 + (i / 4) * 104, 228, 98 }; }  // grid ends 466: banner strip 478, Close 534
+static const AppTile MENU_MEDIA[] = {
+  {"Music", "Songs", 0xF81F, 0, 0}, {"Books", "Audiobooks", 0xFD20, 1, 1},
+  {"Photos", "Pictures", 0x07FF, 2, 2}, {"Videos", "MJPEG", 0x2FE8, 3, 3},
+  {"Movies", "Videos lib", 0xF800, 4, 4}, {"Photo Frame", "Random show", 0xA2FF, 8, 8},
+  {"Visualizer", "Audio viz", 0x5D7F, 9, 9},
+};
+static const AppTile MENU_HAM[] = {
+  {"SDR", "Kiwi + Digi", 0x07E8, 5, 5}, {"SWL", "Channels", 0xFFE0, 6, 6},
+  {"eQSL", "Cards frame", 0xC618, 7, 7}, {"Ham Clock", "Propagation", 0xFD20, 14, 100},
+  {"DX Spots", "DX cluster", 0x2FE8, 5, 101}, {"POTA/SOTA", "Activators", 0x07E8, 5, 102},
+  {"APRS", "Nearby stations", 0xFFE0, 5, 103}, {"Satellite", "ISS + freqs", 0x07FF, 5, 104},
+  {"Morse Trainer", "Koch / key", 0xF81F, 15, 105}, {"Logbook", "ADIF on card", 0xFD20, 1, 106},
+};
+static const AppTile MENU_DAILY[] = {
+  {"Weather", "NOAA + radar", 0x2D7F, 12, 12}, {"News", "AP headlines", 0xFFE0, 13, 13},
+  {"History", "On this day", 0xFD20, 14, 14}, {"Joke", "of the Day", 0xC618, 15, 15},
+  {"Comic", "Sunday cartoon", 0xFD20, 16, 16},
+};
+static const AppTile* menuTiles(int menu, int* n) {
+  switch (menu) {
+    case 1: *n = sizeof(MENU_MEDIA) / sizeof(AppTile); return MENU_MEDIA;
+    case 2: *n = sizeof(MENU_HAM) / sizeof(AppTile); return MENU_HAM;
+    case 3: *n = sizeof(MENU_DAILY) / sizeof(AppTile); return MENU_DAILY;
+    default: *n = sizeof(MENU_TOP) / sizeof(AppTile); return MENU_TOP;
+  }
+}
+static const char* menuName(int menu) {
+  return menu == 1 ? "Media" : menu == 2 ? "Ham Tools" : menu == 3 ? "Daily" : "Apps";
+}
+static const int NAPPS = 12;   // most tiles in any menu (touch ID range)
+static Btn appTileBtn(int i) { return { 24 + (i % 5) * 196, 56 + (i / 5) * 104, 184, 98 }; }  // 5 cols, grid ends 466: banner strip 478, Close 534
 static const Btn appClose = {860, 534, 140, 56};
 static void drawAppIcon(int i, int cx, int cy, uint16_t c) {
   using namespace p4lcd;
@@ -1581,30 +1623,214 @@ static void drawAppIcon(int i, int cx, int cy, uint16_t c) {
     case 12: discAA(cx - 10, cy - 10, 11, 0xFD20); discAA(cx + 3, cy + 7, 14, c); discAA(cx + 19, cy + 8, 11, c); fill(cx - 10, cy + 7, 44, 14, c, false); break; // weather
     case 13: fill(cx - 24, cy - 19, 46, 44, c, false); fill(cx + 15, cy - 12, 12, 36, c, false); fill(cx - 19, cy - 14, 34, 6, BLACK, false); fill(cx - 19, cy - 3, 34, 4, BLACK, false); fill(cx - 19, cy + 5, 24, 4, BLACK, false); break; // news
     case 14: ringAA(cx, cy, 21, c, 5); lineAA(cx, cy, cx, cy - 14, c, 5); lineAA(cx, cy, cx + 10, cy + 5, c, 5); break; // history clock
-    case 15: fill(cx - 26, cy - 17, 60, 34, c, false); lineAA(cx - 26, cy - 17, cx, cy + 2, BLACK, 4); discAA(cx - 14, cy - 8, 5, BLACK); break; // comic
+    case 15: roundRect(cx - 26, cy - 20, 52, 34, 12, c); fill(cx - 8, cy + 12, 14, 12, c, false); discAA(cx - 13, cy - 3, 4, BLACK); discAA(cx, cy - 3, 4, BLACK); discAA(cx + 13, cy - 3, 4, BLACK); break; // joke speech bubble
+    case 16: fill(cx - 28, cy - 20, 56, 40, c, false); lineAA(cx, cy - 20, cx, cy + 20, BLACK, 4); lineAA(cx - 28, cy, cx + 28, cy, BLACK, 4); discAA(cx - 14, cy - 10, 5, BLACK); break; // comic panels
     default: roundRect(cx - 8, cy - 24, 20, 38, 10, c); ringAA(cx, cy - 2, 17, c, 4); lineAA(cx, cy + 15, cx, cy + 26, c, 5); lineAA(cx - 12, cy + 26, cx + 12, cy + 26, c, 5); break; // mic
   }
 }
 static void drawAppTile(int i, bool pressed = false) {
+  int n; const AppTile* tiles = menuTiles(appMenu, &n);
+  if (i < 0 || i >= n) return;
   Btn b = appTileBtn(i);
   uint16_t face = pressed ? INK : FACE;
   p4lcd::roundRect(b.x, b.y, b.w, b.h, 18, EDGE);
   p4lcd::roundRect(b.x + 2, b.y + 2, b.w - 4, b.h - 4, 16, face);
-  drawAppIcon(i, b.x + b.w / 2, b.y + 30, pressed ? BLACK : APPS[i].color);
+  drawAppIcon(tiles[i].icon, b.x + b.w / 2, b.y + 30, pressed ? BLACK : tiles[i].color);
   p4lcd::flush(b.x, b.y, b.w, 56);
-  int tw = p4lcd::textW(APPS[i].label, F_INFO);
-  p4lcd::text(b.x + (b.w - tw) / 2, b.y + 54, APPS[i].label, F_INFO, pressed ? BLACK : INK, face, 1, b.w - 12);
-  tw = p4lcd::textW(APPS[i].sub, u8g2_font_6x10_tf);
-  p4lcd::text(b.x + (b.w - tw) / 2, b.y + 78, APPS[i].sub, u8g2_font_6x10_tf, pressed ? BLACK : DIM, face, 1, b.w - 12);
+  int tw = p4lcd::textW(tiles[i].label, F_INFO);
+  p4lcd::text(b.x + (b.w - tw) / 2, b.y + 54, tiles[i].label, F_INFO, pressed ? BLACK : INK, face, 1, b.w - 12);
+  tw = p4lcd::textW(tiles[i].sub, u8g2_font_6x10_tf);
+  p4lcd::text(b.x + (b.w - tw) / 2, b.y + 78, tiles[i].sub, u8g2_font_6x10_tf, pressed ? BLACK : DIM, face, 1, b.w - 12);
 }
 static void drawLauncher() {
   p4lcd::Batch batch;   // compose in shadow, present once (no flicker)
   p4lcd::mirrorOn = false;
   p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK);
-  p4lcd::text(24, 14, "Apps", F_TITLE, INK, BLACK);
-  p4lcd::text(160, 22, "tap an icon - Close returns here from each app", F_INFO, DIM, BLACK);
-  for (int i = 0; i < NAPPS; i++) drawAppTile(i);
-  p4lcd::button(appClose, "Close", F_BTN, FACE, INK, EDGE);
+  p4lcd::text(24, 14, menuName(appMenu), F_TITLE, INK, BLACK);
+  p4lcd::text(300, 22, appMenu ? "Close returns to Apps" : "tap a group - Close returns here from each app", F_INFO, DIM, BLACK);
+  int n; menuTiles(appMenu, &n);
+  for (int i = 0; i < n; i++) drawAppTile(i);
+  p4lcd::button(appClose, appMenu ? "Back" : "Close", F_BTN, FACE, INK, EDGE);
+}
+
+
+// ---- Ham Tools screens: live feed lines (p4_ham.cpp), Refresh + Close to Ham Tools
+static const char* HAM_TITLES[] = {"Ham Clock / Propagation", "DX Spots", "POTA / SOTA", "APRS Nearby", "Satellite"};
+static const Btn hamRefresh = {24, 516, 200, 64};
+static uint32_t hamShownVer = 0;
+static void drawHam() {
+  if (hamOpen < 0) return;
+  p4lcd::Batch batch;
+  p4lcd::mirrorOn = false;
+  p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK);
+  p4lcd::text(24, 12, HAM_TITLES[hamOpen], F_TITLE, INK, BLACK);
+  time_t now = time(nullptr); struct tm lt, ut;
+  localtime_r(&now, &lt); gmtime_r(&now, &ut);
+  char clk[64];
+  snprintf(clk, sizeof clk, "%02d:%02d local   %02d:%02d UTC", lt.tm_hour, lt.tm_min, ut.tm_hour, ut.tm_min);
+  p4lcd::text(620, 16, clk, F_INFO, ACCENT, BLACK);
+  String st = hamBusy(hamOpen) ? "fetching..." : hamStatus(hamOpen);
+  p4lcd::text(24, 52, st.c_str(), u8g2_font_6x10_tf, DIM, BLACK);
+  auto lines = hamLines(hamOpen);
+  if (lines.empty())
+    p4lcd::text(24, 100, hamBusy(hamOpen) ? "Fetching live data..." : "No data yet - tap Refresh.", F_INFO, WARN, BLACK);
+  for (size_t i = 0; i < lines.size() && i < 19; i++) {
+    String s = lines[i]; if (s.length() > 82) s = s.substring(0, 82);
+    p4lcd::text(24, 84 + (int)i * 22, s.c_str(), u8g2_font_helvR14_tf, INK, BLACK, 1, 976);
+  }
+  p4lcd::button(hamRefresh, "Refresh", F_BTN, FACE, INK, EDGE);
+  p4lcd::button(bClose, "Close", F_BTN, FACE, INK, EDGE);
+  hamShownVer = hamVersion(hamOpen);
+}
+
+// ---- Logbook: ADIF at /Logbook/log.adi, quick add (callsign keyboard, band/mode cycle)
+static const char* LOG_BANDS[] = {"160m","80m","60m","40m","30m","20m","17m","15m","12m","10m","6m","2m","70cm"};
+static const char* LOG_MODES[] = {"CW","SSB","FT8","FT4","PSK31","RTTY","FM","AM"};
+static int logBand = 5, logMode = 0;
+static String logMsg;
+static const Btn logBandBtn = {24, 516, 170, 64}, logModeBtn = {210, 516, 170, 64}, logAddBtn = {396, 516, 280, 64};
+static void drawLog() {
+  p4lcd::Batch batch;
+  p4lcd::mirrorOn = false;
+  p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK);
+  char h[80]; snprintf(h, sizeof h, "Logbook  (%d QSOs, ADIF on card)", logCount());
+  p4lcd::text(24, 12, h, F_TITLE, INK, BLACK);
+  auto rows = logRecent(14);
+  if (rows.empty())
+    p4lcd::text(24, 100, "No QSOs logged yet. Pick band/mode, tap Log QSO, type the callsign.", F_INFO, WARN, BLACK, 1, 976);
+  for (size_t i = 0; i < rows.size(); i++)
+    p4lcd::text(24, 84 + (int)i * 28, rows[i].c_str(), u8g2_font_helvR14_tf, INK, BLACK, 1, 976);
+  if (logMsg.length()) p4lcd::text(24, 484, logMsg.c_str(), F_INFO, ACCENT, BLACK, 1, 976);
+  p4lcd::button(logBandBtn, (String("Band ") + LOG_BANDS[logBand]).c_str(), F_BTN, FACE, INK, EDGE);
+  p4lcd::button(logModeBtn, (String("Mode ") + LOG_MODES[logMode]).c_str(), F_BTN, FACE, INK, EDGE);
+  p4lcd::button(logAddBtn, "Log QSO...", F_BTN, ACCENT, BLACK, EDGE);
+  p4lcd::button(bClose, "Close", F_BTN, FACE, INK, EDGE);
+}
+
+// ---- Morse trainer (RigDeck-style: Koch ICR, groups/words/calls/QSO, straight key)
+static int morseMode = 0;   // 0 ICR, 1 Groups, 2 Words, 3 Callsigns, 4 QSO, 5 Key
+static const char* MORSE_MODES[] = {"Koch ICR", "Groups", "Words", "Callsigns", "QSO", "Straight Key"};
+static int morseWpm = 20, morseEff = 12;
+static cwt::Icr morseIcr;
+static bool morseLoaded = false;
+static std::mt19937 morseRng;
+static String morseText, morseMsg;
+static bool morseRevealed = false;
+static char morseAsked = 0, morseLast = 0;
+static uint32_t morseAskedAt = 0;
+static int morseRight = 0, morseTotal = 0;
+static cwt::KeyDecoder morseKey;
+static const Btn morseModeBtn = {24, 516, 210, 64}, morsePlayBtn = {246, 516, 150, 64},
+                 morseNextBtn = {408, 516, 150, 64}, morseRevealBtn = {570, 516, 170, 64},
+                 morseWpmBtn = {752, 516, 96, 64};
+static const Btn morseKeyPad = {24, 250, 700, 210};
+static void morseSave() {
+  Preferences pr;
+  if (pr.begin("cwtrain", false)) {
+    pr.putInt("n", morseIcr.n); pr.putString("stats", morseIcr.save().c_str());
+    pr.putInt("wpm", morseWpm); pr.putInt("eff", morseEff); pr.end();
+  }
+}
+static void morseLoad() {
+  if (morseLoaded) return;
+  morseLoaded = true;
+  morseRng.seed(esp_random());
+  Preferences pr;
+  if (pr.begin("cwtrain", true)) {
+    morseIcr.n = pr.getInt("n", 2);
+    morseIcr.load(pr.getString("stats", "").c_str());
+    morseWpm = pr.getInt("wpm", 20); morseEff = pr.getInt("eff", 12);
+    pr.end();
+  }
+}
+static void morsePlayText(const String& s) {
+  spkToneSegments(cwt::play(s.c_str(), morseWpm, morseEff), 600);
+}
+static void morseNext() {
+  morseRevealed = false; morseMsg = "";
+  switch (morseMode) {
+    case 0: {
+      morseAsked = morseIcr.pick(morseRng, morseLast);
+      morseLast = morseAsked;
+      morseText = String(morseAsked);
+      morsePlayText(morseText);
+      auto segs = cwt::play(morseText.c_str(), morseWpm, morseEff);
+      int ms = 0; for (int s : segs) ms += s < 0 ? -s : s;
+      morseAskedAt = millis() + ms;
+      break; }
+    case 1: morseText = cwt::groups(morseIcr.set(), 5, 5, morseRng).c_str(); morsePlayText(morseText); break;
+    case 2: morseText = cwt::words(morseRng() % 2, 8, morseRng).c_str(); morsePlayText(morseText); break;
+    case 3: { std::string s; for (int i = 0; i < 4; i++) { if (i) s += ' '; s += cwt::callsign(morseRng); }
+              morseText = s.c_str(); morsePlayText(morseText); break; }
+    case 4: morseText = cwt::qso(morseRng() % 3, morseRng).c_str(); morsePlayText(morseText); break;
+    default: break;
+  }
+}
+static Btn morseAnsBtn(int i) { return {24 + (i % 8) * 98, 240 + (i / 8) * 72, 90, 64}; }
+static void drawMorse() {
+  p4lcd::Batch batch;
+  p4lcd::mirrorOn = false;
+  p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK);
+  p4lcd::text(24, 12, "Morse Trainer", F_TITLE, INK, BLACK);
+  char info[128];
+  snprintf(info, sizeof info, "%s   %d WPM (eff %d)   Koch %d chars   score %d/%d",
+           MORSE_MODES[morseMode], morseWpm, morseEff, morseIcr.n, morseRight, morseTotal);
+  p4lcd::text(24, 56, info, F_INFO, DIM, BLACK);
+  if (morseMsg.length()) p4lcd::text(24, 92, morseMsg.c_str(), F_INFO, ACCENT, BLACK, 1, 976);
+  if (morseMode == 0) {
+    p4lcd::text(24, 140, "Listen, then tap the character you heard:", F_INFO, INK, BLACK);
+    p4lcd::text(24, 176, (String("In play: ") + morseIcr.set().c_str()).c_str(), F_INFO, DIM, BLACK, 1, 976);
+    std::string set = morseIcr.set();
+    for (size_t i = 0; i < set.size() && i < 24; i++) {
+      char s[2] = {set[i], 0};
+      p4lcd::button(morseAnsBtn((int)i), s, F_BTN, FACE, INK, EDGE);
+    }
+  } else if (morseMode == 5) {
+    p4lcd::text(24, 140, "Hold the pad to key. Decoded text:", F_INFO, INK, BLACK);
+    String txt = morseKey.text().c_str();
+    if (txt.length() > 90) txt = txt.substring(txt.length() - 90);
+    p4lcd::text(24, 176, txt.length() ? txt.c_str() : "(nothing yet)", F_INFO, ACCENT, BLACK, 1, 976);
+    int w = morseKey.wpm();
+    if (w) { char b[48]; snprintf(b, sizeof b, "sending about %d WPM", w);
+             p4lcd::text(24, 212, b, F_INFO, DIM, BLACK); }
+    p4lcd::roundRect(morseKeyPad.x, morseKeyPad.y, morseKeyPad.w, morseKeyPad.h, 24, EDGE);
+    p4lcd::roundRect(morseKeyPad.x + 3, morseKeyPad.y + 3, morseKeyPad.w - 6, morseKeyPad.h - 6, 21, FACE);
+    p4lcd::text(morseKeyPad.x + 250, morseKeyPad.y + 88, "KEY", F_TITLE, INK, FACE);
+  } else {
+    p4lcd::text(24, 140, "Copy what you hear, then Reveal to check:", F_INFO, INK, BLACK);
+    if (morseRevealed) {
+      // wrap at word boundaries
+      String s = morseText; int y = 190;
+      while (s.length() && y < 470) {
+        String line = s;
+        if (s.length() > 58) { int sp = s.lastIndexOf(' ', 58); if (sp > 20) { line = s.substring(0, sp); s = s.substring(sp + 1); } else { line = s.substring(0, 58); s = s.substring(58); } }
+        else s = "";
+        p4lcd::text(24, y, line.c_str(), F_INFO, ACCENT, BLACK, 1, 976);
+        y += 34;
+      }
+    } else p4lcd::text(24, 190, "(hidden - tap Reveal when ready)", F_INFO, DIM, BLACK);
+  }
+  p4lcd::button(morseModeBtn, "Mode >", F_BTN, FACE, INK, EDGE);
+  p4lcd::button(morsePlayBtn, morseMode == 5 ? "Clear" : "Play", F_BTN, FACE, INK, EDGE);
+  p4lcd::button(morseNextBtn, "Next", F_BTN, ACCENT, BLACK, EDGE);
+  p4lcd::button(morseRevealBtn, "Reveal", F_BTN, FACE, INK, EDGE);
+  char wb[16]; snprintf(wb, sizeof wb, "%d wpm", morseWpm);
+  p4lcd::button(morseWpmBtn, wb, F_BTN, FACE, INK, EDGE);
+  p4lcd::button(bClose, "Close", F_BTN, FACE, INK, EDGE);
+}
+static void morseAnswer(char c) {
+  if (morseMode != 0 || !morseAsked) return;
+  bool ok = c == morseAsked;
+  int ms = (int)(millis() - morseAskedAt);
+  if (ms < 0) ms = 0;
+  char added = morseIcr.answer(morseAsked, ok, ms);
+  morseTotal++; if (ok) morseRight++;
+  morseMsg = ok ? String("Correct: ") + morseAsked + " (" + cwt::code(morseAsked) + ")"
+                : String("That was ") + morseAsked + " (" + cwt::code(morseAsked) + "), you tapped " + c;
+  if (added) morseMsg += String("  New character added: ") + added;
+  morseSave();
+  morseAsked = 0;
+  drawMorse();
 }
 
 // ---- media library: Photos / Videos / Movies (Movies = the Videos library)
@@ -1615,6 +1841,7 @@ static MjpegPlayer mediaVid; static uint32_t mediaNextAt = 0;
 static void mediaScanDir(const String& dir, int depth) {
   std::vector<DirEnt> v; listDir(dir, v, 3000);
   for (auto& e : v) { if (e.name.startsWith(".")) continue; String p = dir + "/" + e.name;
+    if (e.dir && dir == "/Pictures" && e.name.equalsIgnoreCase("eQSL")) continue;   // cards are not photographs
     if (e.dir) { if (depth < 2) mediaScanDir(p, depth + 1); }
     else { String e2 = e.name; e2.toLowerCase();
       bool ok = mediaKind == 0 ? (e2.endsWith(".jpg") || e2.endsWith(".jpeg") || e2.endsWith(".png"))
@@ -1916,6 +2143,74 @@ static void drawNewsCats() {
   p4lcd::button(bClose, "Close", F_BTN, FACE, INK, EDGE);
 }
 
+
+// ---- History / Joke of the Day / Comic: own screens, Close back to Apps
+// (they used to jump to the main-page carousel slide, stranding the user
+// on the main screen; Wayne 2026-12-20).
+static int dailyOpen = 0;   // 0 none, 1 History, 2 Joke, 3 Comic
+static uint32_t dailyDrawnAt = 0;
+static int wrapDaily(int x, int y, int maxW, const String& s, const uint8_t* f, uint16_t c, int lh, int maxY) {
+  String line, word;
+  auto flush = [&]() { if (line.length() && y < maxY) { p4lcd::text(x, y, line.c_str(), f, c, BLACK, 1, maxW); y += lh; line = ""; } };
+  for (size_t i = 0; i <= s.length(); i++) {
+    if (i == s.length() || s[i] == ' ') {
+      String cand = line.length() ? line + " " + word : word;
+      if (p4lcd::textW(cand.c_str(), f) > maxW && line.length()) { flush(); line = word; } else line = cand;
+      word = "";
+    } else word += s[i];
+  }
+  flush(); return y;
+}
+static void drawDaily() {
+  dailyDrawnAt = millis();
+  if (dailyOpen == 3) {   // Comic: the Sunday page artwork itself
+    char title[128];
+    if (sundayComicReady(title, sizeof title) && frameShowPhotoFile("/.shelf/sunday-comic.jpg")) {
+      std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock());
+      p4lcd::mirrorOn = false;
+      p4lcd::fill(0, 0, p4lcd::W, 64, BLACK);
+      p4lcd::text(24, 14, "Sunday Comic", F_TITLE, INK, BLACK);
+      p4lcd::text(320, 24, title, F_INFO, DIM, BLACK, 1, 520);
+      p4lcd::button({860, 8, 140, 52}, "Close", F_BTN, FACE, INK, EDGE);
+      p4lcd::text(24, 566, "Little Nemo in Slumberland - Winsor McCay, public domain via Wikimedia Commons. New page every Sunday.", F_INFO, DIM, BLACK, 1, 976);
+      return;
+    }
+  }
+  p4lcd::Batch batch;
+  p4lcd::mirrorOn = false;
+  p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK);
+  if (dailyOpen == 1) {
+    time_t lt = time(nullptr) + (time_t)shelfTzMin() * 60; struct tm tmv; gmtime_r(&lt, &tmv);
+    static const char* MON[12] = {"January","February","March","April","May","June","July","August","September","October","November","December"};
+    char b[64]; snprintf(b, sizeof b, "On This Day - %s %d", MON[tmv.tm_mon], tmv.tm_mday);
+    p4lcd::text(24, 14, b, F_TITLE, INK, BLACK);
+    static char ev[HIST_MAX][HIST_LEN]; int n = historyCopy(ev, HIST_MAX);
+    if (!n) p4lcd::text(24, 110, "Getting history (Wikipedia onthisday)...", F_INFO, DIM, BLACK);
+    int y = 84;
+    for (int i = 0; i < n && y < 520; i++) {
+      p4lcd::discAA(40, y + 12, 5, i % 2 ? WARN : ACCENT);
+      y = wrapDaily(64, y, 920, ev[i], F_INFO, INK, 27, 540) + 12;
+    }
+  } else if (dailyOpen == 2) {
+    p4lcd::text(24, 14, "Joke of the Day", F_TITLE, INK, BLACK);
+    char title[96], alt[320]; int num = 0;
+    if (!comicCopy(title, sizeof title, alt, sizeof alt, &num))
+      p4lcd::text(24, 110, "Getting today's joke (xkcd)...", F_INFO, DIM, BLACK);
+    else {
+      char b[32]; snprintf(b, sizeof b, "xkcd #%d", num);
+      p4lcd::text(24, 64, b, F_INFO, WARN, BLACK);
+      int y = wrapDaily(40, 110, 944, title, F_TITLE, INK, 40, 300);
+      wrapDaily(40, y + 20, 944, alt, F_INFO, DIM, 27, 520);
+      p4lcd::text(24, 556, "xkcd.com - CC BY-NC 2.5 (title + alt text; art on the web)", F_INFO, DIM, BLACK);
+    }
+  } else {
+    p4lcd::text(24, 14, "Sunday Comic", F_TITLE, INK, BLACK);
+    p4lcd::text(24, 110, sundayComicBusy() ? "Fetching this Sunday's cartoon page (Little Nemo, Wikimedia Commons)..."
+                                           : "No Sunday page cached yet - check Wi-Fi, then reopen Comic.", F_INFO, DIM, BLACK, 1, 976);
+  }
+  p4lcd::button(bClose, "Close", F_BTN, FACE, INK, EDGE);
+}
+
 // ---- touches
 static int pressedId = -1;                                       // what the finger went down on
 static bool fingerOnPage = false, swallow = false;
@@ -1923,11 +2218,11 @@ static bool fingerOnPage = false, swallow = false;
 //   0-7 music buttons (M_*), 20-25 settings categories, 26 settings Back,
 //   27 Photo Slide, 28 eQSL QTH nickname, 100-149 singletons, 150-155 Kiwi freq steps,
 //   160-164 digi modes, 200-207 song/radio rows, 300-322 book rows+search,
-//   400-415 app tiles, 500-520 media/news rows (+20 = news back).
+//   400-416 app tiles, 500-520 media/news rows (+20 = news back).
 //   New singletons: use 28-99. (ID_RADIO/ID_BOOKS keep their values even
 //   though Radio/Books left the front page: Books is still a Settings
 //   control, and renumbering the 100s would churn every ID after them.)
-enum { ID_SETCAT = 20, ID_SETBACK = 26, ID_PHOTOSLIDE = 27, ID_EQQTH = 28, ID_UPDCHECK = 29, ID_UPDINSTALL = 30, ID_EQREDL = 31, ID_WXZIP = 32, ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_RADIO, ID_MUTE, ID_SAVER, ID_SET, ID_SSID, ID_PASS, ID_SAVE, ID_FORGET, ID_THEME, ID_FRAME, ID_HOT, ID_EQCALL, ID_EQPASS, ID_EQFRAME, ID_EQDL, ID_KIWI, ID_KSTATION, ID_KMODE, ID_KBW, ID_KPLAY, ID_BOOKS, ID_RPREV, ID_RNEXT, ID_RREAD, ID_APPS, ID_WXNOAA, ID_WXRADAR, ID_WXSTOP, ID_WXALERT, ID_NEWSCATS, ID_KCALL, ID_SAVERPICK, ID_RESET, ID_DIGI, ID_DIGIBAND, ID_DIGICLEAR, ID_KBAND, ID_MASTER, ID_MASTERYES, ID_MASTERNO, ID_REBOOT = 149, ID_DIGIMODE = 160, ID_KF = 150, ID_ROW = 200, ID_BROW = 300, ID_APP = 400, ID_MROW = 500, ID_SONGCHIP = 600, ID_AZ = 610 };
+enum { ID_SETCAT = 20, ID_SETBACK = 26, ID_PHOTOSLIDE = 27, ID_EQQTH = 28, ID_UPDCHECK = 29, ID_UPDINSTALL = 30, ID_EQREDL = 31, ID_WXZIP = 32, ID_HAMREF = 33, ID_LOGBAND = 34, ID_LOGMODE = 35, ID_LOGADD = 36, ID_MORSEMODE = 40, ID_MORSEPLAY = 41, ID_MORSENEXT = 42, ID_MORSEREVEAL = 43, ID_MORSEWPM = 44, ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_RADIO, ID_MUTE, ID_SAVER, ID_SET, ID_SSID, ID_PASS, ID_SAVE, ID_FORGET, ID_THEME, ID_FRAME, ID_HOT, ID_EQCALL, ID_EQPASS, ID_EQFRAME, ID_EQDL, ID_KIWI, ID_KSTATION, ID_KMODE, ID_KBW, ID_KPLAY, ID_BOOKS, ID_RPREV, ID_RNEXT, ID_RREAD, ID_APPS, ID_WXNOAA, ID_WXRADAR, ID_WXSTOP, ID_WXALERT, ID_NEWSCATS, ID_KCALL, ID_SAVERPICK, ID_RESET, ID_DIGI, ID_DIGIBAND, ID_DIGICLEAR, ID_KBAND, ID_MASTER, ID_MASTERYES, ID_MASTERNO, ID_REBOOT = 149, ID_DIGIMODE = 160, ID_KF = 150, ID_ROW = 200, ID_BROW = 300, ID_APP = 400, ID_MROW = 500, ID_SONGCHIP = 600, ID_AZ = 610 };
 // ID audit guards: every range must stay disjoint from its neighbours, so a
 // future ID inserted in the 100s (shifting the rest) fails the build instead
 // of silently aliasing another control (Download eQSL vs Master Reset).
@@ -2040,6 +2335,36 @@ static int hit(int x, int y) {
     if (p4lcd::inBtn(bClose, x, y)) return ID_CLOSE;
     return -1;
   }
+  if (dailyOpen) {
+    if (p4lcd::inBtn(dailyOpen == 3 ? Btn{860, 8, 140, 52} : bClose, x, y)) return ID_CLOSE;
+    return -1;
+  }
+  if (hamOpen >= 0) {
+    if (p4lcd::inBtn(bClose, x, y)) return ID_CLOSE;
+    if (p4lcd::inBtn(hamRefresh, x, y)) return ID_HAMREF;
+    return -1;
+  }
+  if (logOpen) {
+    if (p4lcd::inBtn(bClose, x, y)) return ID_CLOSE;
+    if (p4lcd::inBtn(logBandBtn, x, y)) return ID_LOGBAND;
+    if (p4lcd::inBtn(logModeBtn, x, y)) return ID_LOGMODE;
+    if (p4lcd::inBtn(logAddBtn, x, y)) return ID_LOGADD;
+    return -1;
+  }
+  if (morseOpen) {
+    if (p4lcd::inBtn(bClose, x, y)) return ID_CLOSE;
+    if (p4lcd::inBtn(morseModeBtn, x, y)) return ID_MORSEMODE;
+    if (p4lcd::inBtn(morsePlayBtn, x, y)) return ID_MORSEPLAY;
+    if (p4lcd::inBtn(morseNextBtn, x, y)) return ID_MORSENEXT;
+    if (p4lcd::inBtn(morseRevealBtn, x, y)) return ID_MORSEREVEAL;
+    if (p4lcd::inBtn(morseWpmBtn, x, y)) return ID_MORSEWPM;
+    if (morseMode == 0) {
+      std::string set = morseIcr.set();
+      for (size_t i = 0; i < set.size() && i < 24; i++)
+        if (p4lcd::inBtn(morseAnsBtn((int)i), x, y)) return ID_MROW + (int)i;
+    }
+    return -1;
+  }
   if (mediaOpen) {
     if (p4lcd::inBtn(bClose, x, y)) return ID_CLOSE;
     if (p4lcd::inBtn(bUp, x, y)) return ID_UP;
@@ -2100,7 +2425,8 @@ static int hit(int x, int y) {
   }
   if (appsOpen) {
     if (p4lcd::inBtn(appClose, x, y)) return ID_CLOSE;
-    for (int i = 0; i < NAPPS; i++) if (p4lcd::inBtn(appTileBtn(i), x, y)) return ID_APP + i;
+    int n; menuTiles(appMenu, &n);
+    for (int i = 0; i < n; i++) if (p4lcd::inBtn(appTileBtn(i), x, y)) return ID_APP + i;
     return -1;
   }
   if (p4lcd::inBtn(bApps, x, y)) return ID_APPS;
@@ -2120,7 +2446,8 @@ static void drawId(int id, bool pressed) {
   // App tiles only while the launcher itself is the top screen (child apps
   // keep appsOpen set underneath them).
   bool childOpen = setOpen || kbOpen || booksOpen || readerOpen || kiwiOpen || radioOpen || listOpen ||
-                   mediaOpen || digiOpen || newsCatsOpen || newsOpen || wxOpen || voiceOpen || saverOpen || masterStep;
+                   mediaOpen || digiOpen || newsCatsOpen || newsOpen || wxOpen || voiceOpen || dailyOpen || saverOpen || masterStep ||
+                   hamOpen >= 0 || logOpen || morseOpen;
   if (id >= ID_APP && id < ID_APP + NAPPS && appsOpen && !childOpen) { drawAppTile(id - ID_APP, pressed); return; }
   if (listOpen && id >= ID_ROW && id < ID_ROW + ROWS) { drawRow(id - ID_ROW, pressed); return; }
   if (childOpen || appsOpen) return;   // overlays redraw whole after act; no main-screen paint-over
@@ -2160,7 +2487,7 @@ static const char* idName(int id) {
     case ID_SETBACK: return "Settings back"; case ID_UPDCHECK: return "Check for update"; case ID_UPDINSTALL: return "Install update"; case ID_WXALERT: return "Wx alert alarm"; case ID_NEWSCATS: return "News categories"; case ID_WXZIP: return "Weather ZIP code";
     case ID_UP: return "List Up"; case ID_DOWN: return "List Down";
     case ID_ALL: return "Play all"; case ID_SHUFALL: return "Shuffle all"; case ID_CLOSE: return "Close";
-    default: return id >= ID_SONGCHIP && id < ID_SONGCHIP + 4 ? "Songs view" : id >= ID_AZ && id < ID_AZ + 9 ? "A-Z jump" : id >= ID_MROW && id <= ID_MROW + 20 ? "Media row" : id >= ID_APP && id < ID_APP + NAPPS ? APPS[id - ID_APP].label : id >= ID_BROW && id <= ID_BROW + 22 ? "Book row" : id >= ID_ROW && id < ID_ROW + ROWS ? "Row" : id >= ID_KF && id < ID_KF + 6 ? "Kiwi freq" : "none";
+    default: return id >= ID_SONGCHIP && id < ID_SONGCHIP + 4 ? "Songs view" : id >= ID_AZ && id < ID_AZ + 9 ? "A-Z jump" : id >= ID_MROW && id <= ID_MROW + 20 ? "Media row" : id >= ID_APP && id < ID_APP + NAPPS ? "App tile" : id >= ID_BROW && id <= ID_BROW + 22 ? "Book row" : id >= ID_ROW && id < ID_ROW + ROWS ? "Row" : id >= ID_KF && id < ID_KF + 6 ? "Kiwi freq" : "none";
   }
 }
 static void act(int id) {
@@ -2177,7 +2504,20 @@ static void act(int id) {
     case M_VDN: spkSetVol(spkVol() - 5); break;
     case M_VUP: spkSetVol(spkVol() + 5); break;
     case M_SHUF: spkSetShuffle(!spkShuffle()); break;
-    case ID_APPS: appsOpen = true; drawLauncher(); return;
+    case ID_APPS: appsOpen = true; appMenu = 0; drawLauncher(); return;
+    case ID_HAMREF: if (hamOpen >= 0) { hamStart(hamOpen); drawHam(); } return;
+    case ID_LOGBAND: logBand = (logBand + 1) % 13; drawLog(); return;
+    case ID_LOGMODE: logMode = (logMode + 1) % 8; drawLog(); return;
+    case ID_LOGADD: kbField = 10; kbBuf = ""; kbTitle = "Log QSO - callsign"; kbSym = true; kbOpen = true; drawKeyboard(); return;
+    case ID_MORSEMODE: morseMode = (morseMode + 1) % 6; morseMsg = ""; morseRevealed = false;
+                       if (morseMode == 5) { morseKey.setWpm(morseWpm); drawMorse(); } else { morseNext(); drawMorse(); } return;
+    case ID_MORSEPLAY: if (morseMode == 5) { morseKey.clear(); drawMorse(); }
+                       else if (morseText.length()) morsePlayText(morseText); return;
+    case ID_MORSENEXT: if (morseMode == 5) drawMorse(); else { morseNext(); drawMorse(); } return;
+    case ID_MORSEREVEAL: morseRevealed = true; drawMorse(); return;
+    case ID_MORSEWPM: morseWpm = morseWpm >= 35 ? 10 : morseWpm + 5;
+                      morseEff = morseWpm > 15 ? morseWpm - 8 : morseWpm;
+                      morseKey.setWpm(morseWpm); morseSave(); drawMorse(); return;
     case ID_UPDCHECK: updArmAt = 0; otaDeviceCheck(); drawSettings(); return;
     case ID_UPDINSTALL:
       // Are-you-sure arm, like Reboot/Reset: first tap only arms (the
@@ -2287,6 +2627,10 @@ static void act(int id) {
     case ID_CLOSE: if (digiOpen) { digiOpen=false; digiSetActive(false); drawKiwi(); return; }
                    if (readerOpen) { readerOpen=false; readerSave(); drawBooks(); return; }
                    if (newsCatsOpen) { newsCatsOpen=false; drawSettings(); return; }
+                   if (hamOpen >= 0) { hamOpen = -1; if (appsOpen) drawLauncher(); else drawMain(); return; }
+                   if (logOpen) { logOpen = false; if (appsOpen) drawLauncher(); else drawMain(); return; }
+                   if (morseOpen) { morseOpen = false; spkKeyTone(false); if (appsOpen) drawLauncher(); else drawMain(); return; }
+                   if (dailyOpen) { dailyOpen=0; if (appsOpen) drawLauncher(); else { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn=true; drawMain(); } return; }
                    if (newsOpen) { newsOpen=false; newsSel=-1; if (setOpen) drawSettings(); else if (appsOpen) drawLauncher(); else { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn=true; drawMain(); } return; }
                    if (wxOpen) { wxOpen=false; if (setOpen) drawSettings(); else if (appsOpen) drawLauncher(); else { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn=true; drawMain(); } return; }
                    if (voiceOpen) { voiceOpen=false; if (setOpen) drawSettings(); else if (appsOpen) drawLauncher(); else { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn=true; drawMain(); } return; }
@@ -2296,18 +2640,30 @@ static void act(int id) {
                    if (kiwiOpen) { kiwiOpen = false; if (radioOpen) drawRadio(); else if (appsOpen) drawLauncher(); else drawRadio(); return; }
                    if (radioOpen) { radioOpen = false; screenWake(); p4lcd::backlight(100); if (appsOpen) drawLauncher(); else { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn = true; drawMain(); } return; }
                    if (listOpen) { closeList(); return; }
+                   if (appsOpen && appMenu) { appMenu = 0; drawLauncher(); return; }
                    if (appsOpen) { appsOpen = false; { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn = true; } screenWake(); p4lcd::backlight(100); drawMain(); return; }
                    closeList(); return;
     default:
       if (id >= ID_DIGIMODE && id < ID_DIGIMODE + DIGI_NMODES) {
         digiSetMode(id - ID_DIGIMODE); digiClear(); digiTune(true); drawDigi(); return; }
-      if (id >= ID_MROW && id <= ID_MROW + 20) {
+      if (id >= ID_MROW && id <= ID_MROW + 23) {
+        if (morseOpen) { std::string set = morseIcr.set(); int i = id - ID_MROW;
+                         if (i < (int)set.size()) morseAnswer(set[i]); return; }
         if (newsCatsOpen) { int i = id - ID_MROW; Preferences pr;
           if (pr.begin("shelfui", false)) { pr.putInt("newscat", pr.getInt("newscat", 0) ^ (1 << i)); pr.end(); }
           drawNewsCats(); return; }
         if (newsOpen) { newsSel = (id - ID_MROW == 20) ? -1 : id - ID_MROW; drawNews(); return; }
         mediaPlay(mediaTop + id - ID_MROW); return; }
-      if (id >= ID_APP && id < ID_APP + NAPPS) { switch (id - ID_APP) {
+      if (id >= ID_APP && id < ID_APP + NAPPS) {
+        int n; const AppTile* tiles = menuTiles(appMenu, &n);
+        int i = id - ID_APP;
+        if (i >= n) return;
+        int a = tiles[i].act;
+        if (a >= 200) { appMenu = a - 200; drawLauncher(); return; }        // submenu
+        if (a >= 100 && a <= 104) { hamOpen = a - 100; hamStart(hamOpen); drawHam(); return; }
+        if (a == 105) { morseLoad(); morseOpen = true; morseNext(); drawMorse(); return; }
+        if (a == 106) { logOpen = true; logMsg = ""; drawLog(); return; }
+        switch (a) {
           case 0: openList(); return;                                   // Music
           case 1: booksOpen = true; drawBooks(); return;                // Books
           case 2: openMedia(0); return;                                 // Photos
@@ -2316,16 +2672,14 @@ static void act(int id) {
           case 6: radioOpen = true; drawRadio(); return;                // Radio / SWL
           case 7: frameStart(true); return;                             // eQSL frame
           case 8: frameStart(); return;                                 // Photo Frame
-          case 9: openSaver(true); return;                // Visualizer
+          case 9: openSaver(true); return;                              // Visualizer
           case 10: act(ID_SET); return;                                 // Settings
           case 11: voiceOpen = true; voiceMsg = ""; spkMicBegin(); drawVoice(); return;
           case 12: wxOpen = true; drawWeather(); return;
           case 13: newsOpen = true; newsSel = -1; drawNews(); return;
-          case 14: case 15: default: {   // History / Comic slides on the main page carousel
-            appsOpen = false;
-            shelfUiShowSlide(id - ID_APP == 14 ? 0 : 1);
-            { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn = true; }
-            drawMain(); return; }
+          case 14: dailyOpen = 1; drawDaily(); return;   // History: own screen, Close back to Apps
+          case 15: dailyOpen = 2; drawDaily(); return;   // Joke of the Day (xkcd)
+          case 16: default: dailyOpen = 3; sundayComicStart(); drawDaily(); return;   // Comic: Sunday cartoon page
         } }
       if (id >= ID_KF && id < ID_KF + 6) { static const double d[6] = {-100,-10,-1,1,10,100};
         kiwiFreq += d[id - ID_KF]; if (kiwiFreq < 10) kiwiFreq = 10; if (kiwiFreq > 30000) kiwiFreq = 30000;
@@ -2651,6 +3005,19 @@ bool p4UiTick() {
       drawSettings();
     }
   }
+  if (hamOpen >= 0 && (hamVersion(hamOpen) != hamShownVer)) drawHam();
+  if (morseOpen && morseMode == 5) {   // flush key decoder gaps into text
+    static size_t keyLen = 0;
+    morseKey.tick(millis());
+    if (morseKey.text().size() != keyLen && !swallow) { keyLen = morseKey.text().size(); drawMorse(); }
+  }
+  if (dailyOpen && millis() - dailyDrawnAt > 3000) {   // redraw only while waiting for data to land
+    bool waiting = false;
+    if (dailyOpen == 1) { static char ev[1][HIST_LEN]; waiting = historyCopy(ev, 1) == 0; }
+    else if (dailyOpen == 2) { char ti[8], al[8]; int num = 0; waiting = !comicCopy(ti, sizeof ti, al, sizeof al, &num); }
+    else { char ti[8]; waiting = !sundayComicReady(ti, sizeof ti); }
+    if (waiting) drawDaily(); else dailyDrawnAt = millis();
+  }
   if (wxOpen && radarCount() > 1 && millis() > radarNextAt) {
     radarNextAt = millis() + 800; radarIdx++; drawWeather();
   }
@@ -2704,6 +3071,13 @@ bool p4UiTick() {
                               if (clean.length()) kiwiCfgSet("call", clean); drawSettings(); }
                             else if (kbField==9) { if (!wxSetZip(kbBuf)) Serial.println("[shelf] weather ZIP rejected (need 5 digits)");
                               drawSettings(); }
+                            else if (kbField==10) { String c=kbBuf; c.trim(); c.toUpperCase();
+                              String clean; for (size_t i=0;i<c.length();i++) if (isalnum((uint8_t)c[i])||c[i]=='/') clean+=c[i];
+                              bool ok = clean.length() && logAdd(clean, LOG_BANDS[logBand], LOG_MODES[logMode],
+                                                                 logMode == 0 || logMode == 2 || logMode == 3 ? "599" : "59");
+                              logMsg = ok ? "Logged " + clean + " " + LOG_BANDS[logBand] + " " + LOG_MODES[logMode]
+                                          : "Log failed - check the card";
+                              drawLog(); }
                             else if (kbField==8) { setEqQth=kbBuf; setEqQth.trim();
                               Preferences e; if (e.begin("eqsl",false)) { e.putString("qth",setEqQth); e.end(); }
                               drawSettings(); }
@@ -2718,9 +3092,14 @@ bool p4UiTick() {
                                    drawSettings(); } }
         else if (k == -6) { kbOpen=false; swallow=true;
                             if (kbField==7) drawList();
+                            else if (kbField==10) drawLog();
                             else if (kbField==4||kbField==5) drawBooks(); else drawSettings(); }
         else if (k > 0 && kbBuf.length() < 63) { kbBuf += (char)k; if (kbShift && k >= 'A' && k <= 'Z') kbShift = false; }  // shift = next letter only
         if (kbOpen) drawKeyboard();
+      }
+      else if (morseOpen && morseMode == 5 && p4lcd::inBtn(morseKeyPad, x, y)) {
+        swallow = true; screenWake();
+        morseKey.down(millis()); spkKeyTone(true, 600);
       }
       else if (mediaView) { mediaView=false; mediaVid.close(); if (mediaKind == 1) spkStop(); swallow=true;
         screenWake(); p4lcd::backlight(100); drawMedia(); }
@@ -2741,12 +3120,15 @@ bool p4UiTick() {
       }
       else if (saverOpen) { swallow = true; closeSaverToApp(); }   // tap centre: back to the app
       else if (!screenIsOn()) { screenWake(); p4lcd::backlight(100); swallow = true; if (listOpen) drawList(); else if (digiOpen) drawDigi(); else if (kiwiOpen) drawKiwi(); else if (radioOpen) drawRadio(); }
-      else if (!masterStep && !listOpen && !radioOpen && !setOpen && !kbOpen && !booksOpen && !readerOpen && !kiwiOpen && !digiOpen && !saverOpen && !frameOpen && !appsOpen && !mediaOpen && !voiceOpen && !wxOpen && !newsOpen && !newsCatsOpen && x >= p4lcd::X0 - 6 && x < p4lcd::X0 + 128 * p4lcd::SCALE + 6 && y >= p4lcd::Y0 - 6 && y < p4lcd::Y0 + 64 * p4lcd::SCALE + 6) { fingerOnPage = true; screenWake(); }
+      else if (!masterStep && !listOpen && !radioOpen && !setOpen && !kbOpen && !booksOpen && !readerOpen && !kiwiOpen && !digiOpen && !saverOpen && !frameOpen && !appsOpen && !mediaOpen && !voiceOpen && !wxOpen && !newsOpen && !newsCatsOpen && !dailyOpen && hamOpen < 0 && !logOpen && !morseOpen && x >= p4lcd::X0 - 6 && x < p4lcd::X0 + 128 * p4lcd::SCALE + 6 && y >= p4lcd::Y0 - 6 && y < p4lcd::Y0 + 64 * p4lcd::SCALE + 6) { fingerOnPage = true; screenWake(); }
       else { screenWake(); pressedId = hit(x, y);
              esp_rom_printf("[shelf touch %lu ms] pressed id %d (%s)\n", (unsigned long)millis(), pressedId, idName(pressedId));
              drawId(pressedId, true); }
     }
     if (!d && down) {                                            // finger up
+      if (morseOpen && morseMode == 5 && swallow) {
+        morseKey.up(millis()); spkKeyTone(false); swallow = false; drawMorse();
+      }
       int id = pressedId; pressedId = -1;
       esp_rom_printf("[shelf touch %lu ms] up at %d,%d id %d (%s) hit %d screenOn %d\n",
                      (unsigned long)millis(), fx, fy, id, idName(id), hit(fx, fy), (int)screenIsOn());
@@ -2770,7 +3152,7 @@ bool p4UiTick() {
             // tap). Act handlers draw their own screen; only repaint when the
             // act presented nothing (e.g. Vol, Next page, Hold).
             if (p4lcd::presentGen == genBefore && !frameOpen && !mediaView) {
-              if (kbOpen) drawKeyboard(); else if (readerOpen) drawReader(); else if (booksOpen) drawBooks(); else if (newsCatsOpen) drawNewsCats(); else if (newsOpen) drawNews(); else if (wxOpen) drawWeather(); else if (voiceOpen) drawVoice(); else if (mediaOpen) drawMedia(); else if (digiOpen) drawDigi(); else if (kiwiOpen) drawKiwi(); else if (radioOpen) drawRadio(); else if (listOpen) drawList(); else if (saverOpen) drawSaver(); else if (setOpen) drawSettings(); else if (appsOpen) drawLauncher();
+              if (kbOpen) drawKeyboard(); else if (hamOpen >= 0) drawHam(); else if (logOpen) drawLog(); else if (morseOpen) drawMorse(); else if (readerOpen) drawReader(); else if (booksOpen) drawBooks(); else if (newsCatsOpen) drawNewsCats(); else if (newsOpen) drawNews(); else if (dailyOpen) drawDaily(); else if (wxOpen) drawWeather(); else if (voiceOpen) drawVoice(); else if (mediaOpen) drawMedia(); else if (digiOpen) drawDigi(); else if (kiwiOpen) drawKiwi(); else if (radioOpen) drawRadio(); else if (listOpen) drawList(); else if (saverOpen) drawSaver(); else if (setOpen) drawSettings(); else if (appsOpen) drawLauncher();
               else { drawSide(bHold); drawTitle(); drawInfo(); drawM(M_PLAY); drawM(M_SHUF); }
             }
           }
@@ -2785,7 +3167,7 @@ bool p4UiTick() {
   }
   autoVizTick();   // after touch poll, so a finger down now counts as activity
   if ((listOpen || radioOpen) && now - lastInfo >= 1000) { lastInfo = now; screenWake(); }
-  if (!listOpen && !radioOpen && !setOpen && !kbOpen && !booksOpen && !readerOpen && !kiwiOpen && !digiOpen && !saverOpen && !frameOpen && !appsOpen && !mediaOpen && !voiceOpen && !wxOpen && !newsOpen && !newsCatsOpen && now - lastInfo >= 200) {                      // keep the player and buttons up to date
+  if (!listOpen && !radioOpen && !setOpen && !kbOpen && !booksOpen && !readerOpen && !kiwiOpen && !digiOpen && !saverOpen && !frameOpen && !appsOpen && !mediaOpen && !voiceOpen && !wxOpen && !newsOpen && !newsCatsOpen && !dailyOpen && hamOpen < 0 && !logOpen && !morseOpen && now - lastInfo >= 200) {                      // keep the player and buttons up to date
     lastInfo = now;
     uint32_t pos, len; spkTime(pos, len);
     if (spkChanged() != shownChanged) {
@@ -2801,5 +3183,5 @@ bool p4UiTick() {
   }
   return fingerOnPage && !swallow;
 }
-bool p4UiListOpen() { return masterStep || listOpen || radioOpen || setOpen || kbOpen || booksOpen || readerOpen || kiwiOpen || digiOpen || saverOpen || frameOpen || appsOpen || mediaOpen || voiceOpen || wxOpen || newsOpen || newsCatsOpen; }
+bool p4UiListOpen() { return hamOpen >= 0 || logOpen || morseOpen || masterStep || listOpen || radioOpen || setOpen || kbOpen || booksOpen || readerOpen || kiwiOpen || digiOpen || saverOpen || frameOpen || appsOpen || mediaOpen || voiceOpen || wxOpen || newsOpen || newsCatsOpen; }
 #endif

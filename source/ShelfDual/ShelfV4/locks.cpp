@@ -55,8 +55,9 @@ static void save() {
 void locksBegin() {
   lp.begin("locks", false);
   lockedBits = lp.getUInt("bits", 0); epoch = lp.getUInt("ep", 1); enabled = lp.getBool("on", true);
-  if (lp.getUChar("nshelf", 7) < NUM_CATEGORIES) {   // a shelf was added (Music (Opus)): the tools' bits move up one
-    uint32_t shelves = lockedBits & 0x7F, tools = lockedBits >> 7;
+  int oldNshelf = lp.getUChar("nshelf", 7);
+  if (oldNshelf < NUM_CATEGORIES) {   // a shelf was added (Music (Opus), then eQSL): the tools' bits move up
+    uint32_t shelves = lockedBits & ((1u << oldNshelf) - 1), tools = lockedBits >> oldNshelf;
     lockedBits = shelves | (tools << NUM_CATEGORIES);
     lp.putUInt("bits", lockedBits); lp.putUChar("nshelf", NUM_CATEGORIES);
   }

@@ -57,7 +57,7 @@ static void listDirRecursive(const String& dir, std::vector<DirEnt>& out, const 
 }
 
 // ------------------------------------------------------------ category counts (cached)
-static int counts[NUM_CATEGORIES] = {-1, -1, -1, -1, -1, -1, -1, -1};
+static int counts[NUM_CATEGORIES] = {-1, -1, -1, -1, -1, -1, -1, -1, -1};
 void invalidateCounts() { for (int& c : counts) c = -1; statsDirty = true; }
 static int countDirRecursive(const String& dir, int depth) {
   // Count in place, one entry at a time: building a DirEnt list just to count it
@@ -137,6 +137,28 @@ void moveOpusOffMusic() {
     moved++;
   }
   Serial.printf("[shelf] moved %d Opus song%s from Music to the Music (Opus) shelf\n", moved, moved == 1 ? "" : "s");
+}
+
+// eQSL cards used to download into Pictures/eQSL, so Photo Slide/Photo Frame (which scan
+// Pictures recursively) mixed cards in with photographs. Cards now have their own eQSL shelf
+// at the card root: at start-up everything under Pictures/eQSL moves there, subfolders kept,
+// name clashes renamed, and the old folder is removed once empty. Runs every boot, so cards
+// dropped back into Pictures/eQSL (old web page, PC copy) are swept out again.
+static void moveEqslDir(const String& from, const String& to, int& moved) {
+  std::vector<DirEnt> v; listDir(from, v, 3000);
+  for (auto& e : v) {
+    if (e.name.startsWith(".")) continue;
+    if (e.dir) { mkdirs(to + "/" + e.name); moveEqslDir(from + "/" + e.name, to + "/" + e.name, moved); }
+    else if (moveFile(from + "/" + e.name, to + "/" + uniqueName(to, e.name))) moved++;
+  }
+  store->rmdir(from);   // only succeeds once empty
+}
+void moveEqslOutOfPictures() {
+  if (!store->exists("/Pictures/eQSL")) return;
+  mkdirs("/eQSL");
+  int moved = 0;
+  moveEqslDir("/Pictures/eQSL", "/eQSL", moved);
+  if (moved) { invalidateCounts(); Serial.printf("[shelf] moved %d eQSL card%s from Pictures/eQSL to the eQSL shelf\n", moved, moved == 1 ? "" : "s"); }
 }
 
 // ------------------------------------------------------------ listing

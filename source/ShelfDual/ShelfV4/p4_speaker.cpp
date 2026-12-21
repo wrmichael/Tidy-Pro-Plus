@@ -846,6 +846,70 @@ void spkAlarm() {   // three two-tone bursts, like a weather radio alert (respec
   }, "wxalarm", 4096, nullptr, 4, nullptr, 1);
 }
 
+
+// ---- Morse sidetone (trainer): segments of tone/silence at 44.1 kHz stereo.
+// Stops whatever was playing first; a new call replaces the old sequence.
+static volatile uint32_t s_toneGen = 0;
+static volatile bool s_keyTone = false;
+bool spkToneBusy() { return s_keyTone; }
+static void toneTask(void* arg) {
+  auto* job = (std::pair<std::vector<int>, int>*)arg;
+  uint32_t gen = s_toneGen;
+  static int16_t buf[1024];   // 512 stereo frames
+  double phase = 0;
+  for (int seg : job->first) {
+    if (gen != s_toneGen) break;
+    int ms = seg < 0 ? -seg : seg;
+    int frames = ms * 44100 / 1000;
+    while (frames > 0 && gen == s_toneGen) {
+      int n = std::min(frames, 512);
+      for (int i = 0; i < n; i++) {
+        int16_t v = 0;
+        if (seg > 0) { phase += 2 * M_PI * job->second / 44100.0; v = (int16_t)(sin(phase) * 8000); }
+        buf[i * 2] = v; buf[i * 2 + 1] = v;
+      }
+      s_i2s.write((uint8_t*)buf, n * 4);
+      frames -= n;
+    }
+  }
+  delete job;
+  vTaskDelete(nullptr);
+}
+void spkToneSegments(const std::vector<int>& segs, int freqHz) {
+  if (!s_ok || s_muted || segs.empty()) return;
+  spkStop();
+  s_toneGen++;
+  digitalWrite(PIN_AMP, HIGH);
+  auto* job = new std::pair<std::vector<int>, int>(segs, freqHz);
+  if (xTaskCreatePinnedToCore(toneTask, "cw tone", 4096, job, 4, nullptr, 1) != pdPASS) delete job;
+}
+void spkKeyTone(bool on, int freqHz) {
+  if (!s_ok || s_muted) { s_keyTone = false; return; }
+  if (on == s_keyTone) return;
+  s_keyTone = on;
+  if (!on) { s_toneGen++; return; }
+  spkStop();
+  s_toneGen++;
+  digitalWrite(PIN_AMP, HIGH);
+  uint32_t gen = s_toneGen;
+  auto* job = new std::pair<uint32_t, int>(gen, freqHz);
+  xTaskCreatePinnedToCore([](void* arg) {
+    auto* j = (std::pair<uint32_t, int>*)arg;
+    static int16_t buf[1024];
+    double phase = 0;
+    while (s_keyTone && j->first == s_toneGen) {
+      for (int i = 0; i < 512; i++) {
+        phase += 2 * M_PI * j->second / 44100.0;
+        int16_t v = (int16_t)(sin(phase) * 8000);
+        buf[i * 2] = v; buf[i * 2 + 1] = v;
+      }
+      s_i2s.write((uint8_t*)buf, sizeof buf);
+    }
+    delete j;
+    vTaskDelete(nullptr);
+  }, "cw key", 4096, job, 4, nullptr, 1);
+}
+
 bool spkOk() { return s_ok; }
 String spkStatus() { return s_ok ? String("Speaker ready") : "Speaker: " + s_err; }
 

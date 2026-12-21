@@ -441,7 +441,7 @@ static bool watch(){
   struct timeval tv; gettimeofday(&tv,nullptr);
   time_t lt=tv.tv_sec+(time_t)tzMin*60; struct tm t; gmtime_r(&lt,&t);
   static int lastSec=-1,lastMin=-1;
-  bool full = natLastPage!=P_WATCH || t.tm_min!=lastMin || millis()-natLastFull>9000;
+  bool full = natLastPage!=P_WATCH || t.tm_min!=lastMin || pageAreaDirty;   // no timed full redraw (flicker)
   if(!full && t.tm_sec==lastSec){ scrolling=true; return true; }   // nothing changed: no flicker
   lastSec=t.tm_sec; lastMin=t.tm_min;
   float cx=AX+168,cy=AY+172,R=128;
@@ -470,7 +470,7 @@ static bool watch(){
 static bool clock(){
   struct tm t; localNow(&t); char b[64];
   static int lastSec=-1,lastMin=-1;
-  bool full = natLastPage!=P_CLOCK || t.tm_min!=lastMin || millis()-natLastFull>9000;
+  bool full = natLastPage!=P_CLOCK || t.tm_min!=lastMin || pageAreaDirty;   // no timed full redraw (flicker)
   if(!full && t.tm_sec==lastSec){ scrolling=true; return true; }
   float cx=AX+AW/2,cy=AY+148,R=118;
   if(full){ bg(); natLastFull=millis(); lastMin=t.tm_min;
@@ -701,7 +701,7 @@ static bool todayIs(){
 }
 static bool comic(){
   bg(); char title_[96], alt[320]; int num=0;
-  title("COMIC OF THE DAY","xkcd");
+  title("JOKE OF THE DAY","xkcd");
   if(!comicCopy(title_,sizeof title_,alt,sizeof alt,&num)){
     center(AY+140,"Getting today's comic...",u8g2_font_helvB18_tf,DIMc()); return true; }
   char b[64]; snprintf(b,sizeof b,"#%d",num);
@@ -711,18 +711,49 @@ static bool comic(){
   center(AY+AH-36,"xkcd.com - CC BY-NC 2.5 (title + alt text; art on the web)",u8g2_font_6x10_tf,DIMc());
   return true;
 }
+// Cheap content signature per slow page: redraw only when what's shown
+// actually changes (3.6.36). The old every-4s full bg+text redraw of static
+// pages (Comic/History/Today) was the double-draw flicker in Wayne's video.
+static uint32_t sig(int p){
+  uint32_t s = 2166136261u;
+  auto mix=[&](uint32_t v){ s=(s^v)*16777619u; };
+  switch(p){
+    case P_STATUS:
+      mix(staOK?1:apActive?2:0); mix(firstSetup); mix(onSD);
+      if(staOK){ mix(WiFi.RSSI()/5); mix((uint32_t)WiFi.localIP()); }
+      mix(storeTotal? (uint32_t)(storeUsed>>20) : 0); mix(hostName.length());
+      break;
+    case P_TEMP:
+      mix((uint32_t)lroundf(temperatureRead())); mix(millis()/60000); mix(ESP.getFreeHeap()>>16);
+      break;
+    case P_WXGRAPH: { static float v[WX_HOURS]; uint32_t st=0; int n=wxHistoryCopy(v,WX_HOURS,&st);
+      mix(n); mix(st); if(n) mix((uint32_t)lroundf(v[n-1]*2)); break; }
+    case P_HISTORY: { static char ev[1][HIST_LEN]; int n=historyCopy(ev,1);
+      mix(n); if(n) mix(strlen(ev[0])); break; }
+    case P_TODAY: { struct tm tm_; localNow(&tm_); mix(tm_.tm_yday); mix(tm_.tm_year); break; }
+    case P_COMIC: { char ti[96],al[64]; int num=0; bool ok=comicCopy(ti,sizeof ti,al,sizeof al,&num);
+      mix(ok); mix(num); if(ok) mix(strlen(ti)); break; }
+    default: mix(p); break;
+  }
+  return s;
+}
 static bool draw(int p){
-  static uint32_t lastSlow=0;
+  static uint32_t lastSig=0, lastDrawAt=0, lastCheck=0;
   bool r=false;
+  p4lcd::Batch batch;   // compose whole page in shadow, present once
   switch(p){case P_WATCH:r=watch();break;case P_CLOCK:r=clock();break;
     case P_HISTORY: case P_TODAY: case P_COMIC:
-    case P_WXGRAPH: case P_TEMP: case P_STATUS:
-      if(p!=natLastPage || millis()-lastSlow>4000){ lastSlow=millis();
+    case P_WXGRAPH: case P_TEMP: case P_STATUS: {
+      bool force = p!=natLastPage || pageAreaDirty || millis()-lastDrawAt>120000;
+      if(!force && millis()-lastCheck<1000){ r=true; break; }
+      lastCheck=millis();
+      uint32_t s=sig(p);
+      if(force || s!=lastSig){ lastSig=s; lastDrawAt=millis();
         r = p==P_WXGRAPH?wx():p==P_TEMP?temp():p==P_HISTORY?history():p==P_TODAY?todayIs():p==P_COMIC?comic():status(); }
-      else r=true;   // unchanged: keep what's on screen (no full-redraw flicker)
-      break;
+      else r=true;   // unchanged: keep what's on screen (no redraw at all)
+      break; }
     default:return false;}
-  if(r) natLastPage=p;
+  if(r){ natLastPage=p; pageAreaDirty=false; }
   return r;
 }
 } // namespace nat
@@ -772,11 +803,13 @@ static void drawScreen() {
   // things to show right away: joining the Wi-Fi, setup, a Coms message, a song that just started
   bool urgent = firstSetup || (!staOK && !apActive) || (comsLastAt && now - comsLastAt < 15000);
   #if defined(SHELF_P4)
-  if (urgent && (staOK || apActive) && !(comsLastAt && now - comsLastAt < 15000)) { nat::status(); p4lcd::lastValid = false; return; }
+  if (urgent && (staOK || apActive) && !(comsLastAt && now - comsLastAt < 15000)) { nat::draw(P_STATUS); p4lcd::lastValid = false; return; }
 #endif
   if (urgent) { drawStatusPage(); oled.sendBuffer(); return; }
   #if defined(SHELF_P4)
-  if (nowPlayingFresh()) { p4lcd::frameAround(); p4lcd::lastValid = false; }
+  { static bool wasFresh=false; bool fresh=nowPlayingFresh();
+    if (fresh && !wasFresh) { p4lcd::frameAround(); p4lcd::invalidatePage(); }
+    wasFresh=fresh; }
 #endif
   if (nowPlayingFresh()) { drawNowPage(now - npAt); oled.sendBuffer(); return; }
   if (skip || (!pageHeld && now - pageAt >= pageLen) || !pageReady(page)) {   // held: two presses still turn it
