@@ -1067,11 +1067,11 @@ static void memoryWait() {
 
 // Boot-loop guard (3.6.66, after the 3.6.65 reboot cycle): count boots that
 // never reached 60 s uptime. After 3 rapid boots, safe mode: no
-// auto-visualizer, plain home, and (3.6.67) NO home-Wi-Fi auto-connect --
+// auto-visualizer, plain home, and (3.6.68) NO home-Wi-Fi auto-connect --
 // 3.6.66 still rebooted at "Connecting 3s", and safe mode that retries the
 // crashing join is no safe mode at all. Own Wi-Fi (AP) + web stay up so it
 // can be updated/fixed. Cleared after 60 s healthy.
-// Bare mode (3.6.67): the boot menu's "Safe Mode (no settings)" tile sets
+// Bare mode (3.6.68): the boot menu's "Safe Mode (no settings)" tile sets
 // tidyboot/safeshelf for one boot: Shelf ignores saved settings/credentials
 // (hotspot only) without erasing anything.
 static bool s_safeMode = false, s_bareMode = false;
@@ -1208,6 +1208,7 @@ void setup() {
   mem.mdns = prefs.getBool("m_mdns", true);
 #endif
   firstSetup = !s_bareMode && !hotspotMode && !wifiSSID.length();
+  wxInit(); shelfTempInit();   // cache weather place/ZIP + temp offset here (internal stack); home-page draw must never open NVS on its PSRAM stack
   adminBegin();
   locksBegin();
 
@@ -1285,7 +1286,7 @@ void setup() {
     markMusicDirty();
   }
   lastActivity = millis();
-  if (mem.screen) shelfTaskPsram(screenTask, "screen", 6144, 1, 0);   // draws only, no flash writes: PSRAM stack on P4
+  if (mem.screen) shelfTaskPsram(screenTask, "screen", 16384, 1, 0);   // draws only, no flash writes: PSRAM stack on P4
   else if (oledOK) { oledMsg("Screen off", "to save memory", "(board settings)"); delay(1500); oledPower(1); oledOK = false; }
   mile("setup done"); Serial.printf("[shelf] setup done at %lu ms, screen %s\n", (unsigned long)millis(), oledOK ? "on" : "off");
 }

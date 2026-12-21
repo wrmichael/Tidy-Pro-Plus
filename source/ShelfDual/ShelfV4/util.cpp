@@ -800,12 +800,17 @@ bool writeBlockRetry(File& f, const char* path, const uint8_t* buf, size_t n, ui
 #endif
 static float s_tempOff = NAN;
 float shelfTempOffsetC() {
-  if (isnan(s_tempOff)) {
-    Preferences pr;
-    if (pr.begin("shelfui", true)) { s_tempOff = pr.getFloat("tempoff", 0.0f); pr.end(); }
-    else s_tempOff = 0.0f;
-  }
-  return s_tempOff;
+  // Loaded once in setup() (loop task, internal stack). Never open NVS here:
+  // the temp card draws on the screen task's PSRAM stack, and flash access
+  // with the cache disabled makes that stack unreachable (3.6.68 reboot).
+  return isnan(s_tempOff) ? 0.0f : s_tempOff;
+}
+void shelfTempInit() {
+  if (!isnan(s_tempOff)) return;
+  Preferences pr;
+  if (pr.begin("shelfui", true)) { s_tempOff = pr.getFloat("tempoff", 0.0f); pr.end(); }
+  else s_tempOff = 0.0f;
+  if (!isfinite(s_tempOff)) s_tempOff = 0.0f;
 }
 void shelfSetTempOffsetC(float off) {
   if (off < -15.0f) off = -15.0f;

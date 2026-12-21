@@ -286,9 +286,9 @@ void logBegin(const char * who, const char * root)
   }
   s_ready = true;
   esp_log_set_vprintf(idfLog);
-  // SD-card writes only, never flash: PSRAM stack saves 4 KB of internal RAM.
-  xTaskCreatePinnedToCoreWithCaps(writerTask, "seriallog", 4096, nullptr, 1, nullptr, 0,
-                                  MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  // Internal stack (3.6.68): a flash write on the other core asserts if this
+  // core's current task stack is in PSRAM, even though we only write SD.
+  xTaskCreatePinnedToCore(writerTask, "seriallog", 4096, nullptr, 1, nullptr, 0);
   Serial.printf("[log] writing %s (kept %d days)\n", s_path.c_str(), KEEP_DAYS);
 }
 #endif

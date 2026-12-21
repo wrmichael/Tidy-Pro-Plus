@@ -127,8 +127,13 @@ struct UploadCtx {           // multipart uploads (also freed with free())
 #include <freertos/idf_additions.h>
 static inline BaseType_t shelfTaskPsram(TaskFunction_t fn, const char* name, uint32_t stack,
                                         UBaseType_t prio, BaseType_t core) {
-  return xTaskCreatePinnedToCoreWithCaps(fn, name, stack, nullptr, prio, nullptr, core,
-                                         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  // 3.6.68: INTERNAL stack despite the name. A flash/NVS write on either core
+  // asserts esp_task_stack_is_sane_cache_disabled() if the OTHER core's
+  // current task has a PSRAM stack (Wayne serial log: Core0 SP=0x48294730
+  // while home pages scrolled to weather). "This task never writes flash"
+  // was not enough -- it only has to be running when another task does.
+  (void)0;
+  return xTaskCreatePinnedToCore(fn, name, stack, nullptr, prio, nullptr, core);
 }
 #else
 static inline BaseType_t shelfTaskPsram(TaskFunction_t fn, const char* name, uint32_t stack,
@@ -291,6 +296,7 @@ String wxPlaceName();
 bool wxSetZip(const String& zip);         // validate + geocode in a task, save as manual location
 int wxHistoryCopy(float* out, int max, uint32_t* startUtc);   // hourly °F, oldest first
 bool wxOutside(float& tempF, uint32_t& ageMin);   // current outside °F (Open-Meteo, cached); false = none yet
+void wxInit();                            // preload cached place/ZIP in setup (internal stack); draw never opens NVS
 void wxHistoryTick();
 void wxFromGps(double lat, double lon);
 // the top news headlines, for the screen
@@ -325,7 +331,8 @@ bool gpsScreen(double& lat, double& lon, float& altM, float& kmh, int& sats, int
 bool handleGpsApi(AsyncWebServerRequest* r, const String& url, WebRequestMethod m);
 const char* wxStatusText();   // something opened from a shelf: show its name on the screen
 float shelfCpuTempC();        // CPU die temperature °C (approx, offset applied); NAN if unavailable
-float shelfTempOffsetC();     // user calibration offset, °C
+float shelfTempOffsetC();     // user calibration offset, °C (cached; draw-safe)
+void shelfTempInit();         // preload offset in setup (internal stack)
 void shelfSetTempOffsetC(float off);
 void screenSleep();
 bool screenIsOn();

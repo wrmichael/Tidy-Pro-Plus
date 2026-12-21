@@ -212,7 +212,7 @@ static void drawTempPage() {
   header("TEMPERATURE");
   char b[40];
   float outF; uint32_t ageMin = 0;
-  if (wxOutside(outF, ageMin)) {
+  if (!shelfSafeMode() && wxOutside(outF, ageMin) && isfinite(outF)) {
     snprintf(b, sizeof b, "%.0f\xC2\xB0" "F outside", outF);
     oled.setFont(u8g2_font_helvB18_tf);
     oled.drawUTF8((128 - oled.getUTF8Width(b)) / 2, 32, b);
@@ -496,6 +496,7 @@ static bool wx(){
   bg(); char b[64];
   if(n<2){title("OUTSIDE - LAST 4 DAYS"); center(AY+130,"Outside temperature",u8g2_font_helvB18_tf,INKc());
     center(AY+180,wxStatusText(),u8g2_font_helvR18_tf,DIMc()); return true;}
+  for(int i=0;i<n;i++) if(!isfinite(v[i])||v[i]<-100||v[i]>160) v[i]=i?v[i-1]:60;   // never graph NaN/garbage
   float lo=v[0],hi=v[0]; for(int i=1;i<n;i++){lo=min(lo,v[i]);hi=max(hi,v[i]);}
   float dlo=lo,dhi=hi; if(lo<45&&hi>20){dlo=min(dlo,32.0f);dhi=max(dhi,32.0f);}
   if(dhi-dlo<10){float m=(dhi+dlo)/2;dlo=m-5;dhi=m+5;}
@@ -557,7 +558,7 @@ static bool temp(){
   // ---- outside, from the weather service (Open-Meteo by ZIP/location)
   float outF; uint32_t ageMin = 0;
   text(AX+22, AY+72, "OUTSIDE", u8g2_font_helvB18_tf, ACC(), rgb(12,26,42));
-  String place = wxPlaceName();
+  String place = shelfSafeMode() ? String("") : wxPlaceName();   // safe mode: no weather fetch, no place, placeholder below
   if (place.length()) {
     int pw = textW(place.c_str(), u8g2_font_helvR18_tf);
     if (pw > 380) { place = place.substring(0, 34); pw = textW(place.c_str(), u8g2_font_helvR18_tf); }
@@ -573,8 +574,9 @@ static bool temp(){
     else snprintf(b, sizeof b, "Weather service, updated %u h ago (offline?)", (unsigned)(ageMin / 60));
     text(AX+22, AY+216, b, u8g2_font_helvR18_tf, DIMc(), rgb(8,18,30));
   } else {
-    text(AX+22, AY+120, "No outside reading yet", u8g2_font_helvB24_tf, DIMc(), rgb(11,24,40));
-    snprintf(b, sizeof b, "%s - set Weather ZIP in Settings", wxStatusText());
+    text(AX+22, AY+120, shelfSafeMode() ? "Safe mode - weather off" : "No outside reading yet", u8g2_font_helvB24_tf, DIMc(), rgb(11,24,40));
+    if (shelfSafeMode()) snprintf(b, sizeof b, "Normal boot fetches outside temp");
+    else snprintf(b, sizeof b, "%s - set Weather ZIP in Settings", wxStatusText());
     text(AX+22, AY+176, b, u8g2_font_helvR18_tf, DIMc(), rgb(10,22,36), 1, AW-44);
   }
   gradV(AX+22, AY+248, AW-44, 2, rgb(40,80,105), rgb(20,45,65));
@@ -751,10 +753,10 @@ static uint32_t sig(int p){
       mix(storeTotal? (uint32_t)(storeUsed>>20) : 0); mix(hostName.length());
       break;
     case P_TEMP:
-      mix((uint32_t)lroundf(shelfCpuTempC())); mix(millis()/60000); mix(ESP.getFreeHeap()>>16);
+      { float tc=shelfCpuTempC(); mix(isfinite(tc)?(uint32_t)lroundf(tc):0); } mix(millis()/60000); mix(ESP.getFreeHeap()>>16);
       break;
     case P_WXGRAPH: { static float v[WX_HOURS]; uint32_t st=0; int n=wxHistoryCopy(v,WX_HOURS,&st);
-      mix(n); mix(st); if(n) mix((uint32_t)lroundf(v[n-1]*2)); break; }
+      mix(n); mix(st); if(n&&isfinite(v[n-1])) mix((uint32_t)lroundf(v[n-1]*2)); break; }
     case P_HISTORY: { static char ev[1][HIST_LEN]; int n=historyCopy(ev,1);
       mix(n); if(n) mix(strlen(ev[0])); break; }
     case P_TODAY: { struct tm tm_; localNow(&tm_); mix(tm_.tm_yday); mix(tm_.tm_year); break; }

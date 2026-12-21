@@ -230,6 +230,12 @@ static void wxOpen() {
   wxManual = wxp.getBool("manual", false); wxPlace = wxp.getString("place", "");
   wxZip = wxp.getString("zip", "");
 }
+// Preload the cached place/ZIP once in setup(), on the loop task's internal
+// stack. The home-page draw runs on the screen task with a PSRAM stack and
+// must never open NVS/flash there: a flash operation disables the cache, and
+// a PSRAM stack is unreachable while it does (3.6.68 weather-card reboot,
+// both safe mode -- where no fetch had pre-opened wx -- and regular).
+void wxInit() { wxOpen(); }
 void wxRemember(double lat, double lon) {
   wxOpen();
   if (wxManual) return;
@@ -250,8 +256,8 @@ static String urlEnc(const String& v) {
 //   GET  /api/board/location               {lat, lon, place, manual}
 //   GET  /api/board/location/search?q=...  places with that name (Open-Meteo's geocoding)
 //   POST /api/board/location               {lat, lon, place}  set it by hand;  {auto:true}  back to the browser's
-String wxZipCode() { wxOpen(); return wxZip; }
-String wxPlaceName() { wxOpen(); return wxPlace; }
+String wxZipCode() { return wxZip; }   // cached by wxInit(); never opens NVS from a draw
+String wxPlaceName() { return wxPlace; }   // cached by wxInit(); never opens NVS from a draw
 // ZIP code setting: geocode via Open-Meteo (name=ZIP matches postcodes),
 // save lat/lon as the manual weather location. Runs in its own task.
 static String zipPending; static volatile bool zipBusy = false;
@@ -371,6 +377,7 @@ bool handleLocationApi(AsyncWebServerRequest* r, const String& url, WebRequestMe
   return true;
 }
 const char* wxStatusText() {                        // the screen's graph page, while it has nothing to draw
+  if (shelfSafeMode()) return "Safe mode - weather off";
   if (!staOK) return "Needs home Wi-Fi";
   if (wxErr.length()) return wxErr.c_str();
   if (isnan(wxLat)) return "Finding where the board is...";
@@ -388,7 +395,7 @@ void wxFromGps(double lat, double lon) {
     if (isnan(wxLat) || histAt) histAt = 0;
   }
 }
-bool wxLocation(float& lat, float& lon) { wxOpen(); lat = wxLat; lon = wxLon; return !isnan(wxLat); }
+bool wxLocation(float& lat, float& lon) { lat = wxLat; lon = wxLon; return isfinite(wxLat) && isfinite(wxLon); }
 int wxHistoryCopy(float* out, int max, uint32_t* startUtc) {
   portENTER_CRITICAL(&histMux);
   int n = std::min(histN, max);
@@ -398,7 +405,7 @@ int wxHistoryCopy(float* out, int max, uint32_t* startUtc) {
   return n;
 }
 bool wxOutside(float& tempF, uint32_t& ageMin) {   // current outside temp for the screen
-  if (!curAt || isnan(curF)) return false;
+  if (!curAt || !isfinite(curF) || curF < -100 || curF > 160) return false;
   tempF = curF; ageMin = (millis() - curAt) / 60000;
   return true;
 }
@@ -428,7 +435,7 @@ static bool storeHours(JsonArray t, JsonArray v) {
   static float tmp[WX_HOURS]; int n = 0; uint32_t first = 0;
   for (size_t i = 0; i < t.size() && i < v.size(); i++) {
     uint32_t ts = t[i] | 0u;
-    if (!ts || ts > now || v[i].isNull()) continue;                 // past hours only
+    if (!ts || ts > now || v[i].isNull() || !isfinite(v[i].as<float>()) || v[i].as<float>() < -100 || v[i].as<float>() > 160) continue;   // past, sane hours only
     if (n == WX_HOURS) { memmove(tmp, tmp + 1, (n - 1) * sizeof(float)); n--; first += 3600; }
     if (!n) first = ts;
     tmp[n++] = v[i].as<float>();
@@ -499,7 +506,7 @@ static void wxTask(void*) {
   vTaskDelete(nullptr);
 }
 void wxHistoryTick() {
-  if (!mem.wx || !staOK || histBusy || newsBusy || time(nullptr) < 1700000000) return;   // one secure fetch at a time
+  if (shelfSafeMode() || !mem.wx || !staOK || histBusy || newsBusy || time(nullptr) < 1700000000) return;   // one secure fetch at a time
   wxOpen();
   if (histAt && millis() - histAt < 1800000) return;   // refresh outside temp every 30 min
   if (!tlsRoom("weather")) { histAt = millis() - 3300000; return; }           // try again in 5 minutes
@@ -572,7 +579,7 @@ static void newsTask(void*) {
   vTaskDelete(nullptr);
 }
 void newsTick() {
-  if (!mem.news || !staOK || newsBusy || histBusy || (newsAt && millis() - newsAt < 1800000)) return;   // (one secure fetch at a time)
+  if (shelfSafeMode() || !mem.news || !staOK || newsBusy || histBusy || (newsAt && millis() - newsAt < 1800000)) return;   // (one secure fetch at a time)
   if (!tlsRoom("news")) { newsAt = millis() - 1500000; return; }                            // try again in 5 minutes
   newsBusy = true;
   if (xTaskCreatePinnedToCore(newsTask, "news", 12288, nullptr, 1, nullptr, 1) != pdPASS) { newsBusy = false; newsAt = millis() - 1500000; }
@@ -733,7 +740,7 @@ void sundayComicStart() {
 }
 
 void dailyTick() {
-  if (!staOK || dailyBusy || histBusy || newsBusy || time(nullptr) < 1700000000) return;
+  if (shelfSafeMode() || !staOK || dailyBusy || histBusy || newsBusy || time(nullptr) < 1700000000) return;
   time_t lt = time(nullptr) + (time_t)shelfTzMin() * 60;
   struct tm tmv; gmtime_r(&lt, &tmv);
   if (dailyDay == tmv.tm_yday) return;                          // got today's already
@@ -980,7 +987,7 @@ static void wxPush(AsyncWebServerRequest* r) {
     String pl = b["place"] | ""; if (pl.length()) { wxPlace = pl + " (from your internet address)"; wxp.putString("place", wxPlace); }
   }
   if (b["time"].is<JsonArray>() && storeHours(b["time"], b["temp"])) { histAt = millis() | 1; wxErr = ""; }
-  if (!b["now"]["f"].isNull()) { curF = b["now"]["f"]; curCode = b["now"]["code"] | -1; curDay = (b["now"]["day"] | 1) != 0; curAt = millis() | 1; }
+  if (!b["now"]["f"].isNull() && isfinite(b["now"]["f"].as<float>())) { curF = b["now"]["f"]; curCode = b["now"]["code"] | -1; curDay = (b["now"]["day"] | 1) != 0; curAt = millis() | 1; }
   sendJson(r, 200, "{\"ok\":true}");
 }
 
