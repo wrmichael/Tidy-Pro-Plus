@@ -4204,6 +4204,7 @@ static bool autoVizEligible() {
   return true;                                                  // main screen
 }
 static void autoVizTick() {
+  if (shelfSafeMode()) return;   // boot-loop guard: plain home only
   autoVizRefresh();
   if (!spkActive()) { autoVizPendingKey = ""; autoVizSuppressedKey = ""; return; }
   if (!autoVizOn || saverOpen) { autoVizPendingKey = ""; return; }

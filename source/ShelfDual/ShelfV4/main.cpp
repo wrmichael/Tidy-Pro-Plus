@@ -1050,6 +1050,29 @@ static void memoryWait() {
   if (now - since > 2500) { since = 0; Serial.printf("[shelf] out of memory (free %u, largest block %u)\n", ESP.getFreeHeap(), ESP.getMaxAllocHeap()); throw std::bad_alloc(); }
   vTaskDelay(pdMS_TO_TICKS(25));
 }
+
+// Boot-loop guard (3.6.66, after the 3.6.65 reboot cycle): count boots that
+// never reached 60 s uptime. After 3 rapid boots, safe mode: no
+// auto-visualizer (the likeliest state-dependent crash path), plain home,
+// web still up so it can be updated/fixed. Cleared after 60 s healthy.
+static bool s_safeMode = false;
+bool shelfSafeMode() { return s_safeMode; }
+static void bootGuardBegin() {
+  Preferences pr; if (!pr.begin("bootguard", false)) return;
+  bool pending = pr.getBool("pending", false);
+  int n = pending ? pr.getInt("rapid", 0) + 1 : 0;
+  pr.putInt("rapid", n); pr.putBool("pending", true); pr.end();
+  s_safeMode = n >= 3;
+  esp_rom_printf("[shelf] boot guard: rapid boots=%d safeMode=%d\n", n, (int)s_safeMode);
+}
+static void bootGuardTick(uint32_t now) {
+  static bool cleared = false;
+  if (cleared || now < 60000) return;
+  cleared = true;
+  Preferences pr; if (pr.begin("bootguard", false)) { pr.putInt("rapid", 0); pr.putBool("pending", false); pr.end(); }
+  esp_rom_printf("[shelf] boot guard: 60s healthy, counter cleared\n");
+}
+
 void crashBegin(); void crashReport();   // crashlog.cpp (Tidy Pro Plus)
 void setup() {
 #if defined(SHELF_P4)
@@ -1069,6 +1092,9 @@ void setup() {
   { extern void* shelfHeapReserve;
     shelfHeapReserve = heap_caps_malloc(16 * 1024, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
 #endif
+
+
+  bootGuardBegin();
   crashBegin();
   Serial.begin(115200);
   Serial.printf("\n[shelf] The Shelf %s for %s starting\n", FW_VERSION, BOARD_NAME);
@@ -1212,6 +1238,7 @@ int onlinePeerCount();
 void loop() {
   { extern bool loopTaskWDTEnabled; loopTaskWDTEnabled = false; }  // see setup(): never let core loopTask feed an unsubscribed WDT
   uint32_t now = millis();
+  bootGuardTick(now);
   { static int told = 0; if ((told == 0 && now > 5000) || (told == 1 && now > 30000)) { told++; crashReport(); } }   // (twice: the USB console may reconnect late)
   if (apActive) dns.processNextRequest();
   if (!staOK && WiFi.status() == WL_CONNECTED) { onJoined(); apOffAt = now + 90000; }

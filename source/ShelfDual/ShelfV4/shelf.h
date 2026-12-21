@@ -46,7 +46,8 @@ String uniqueName(const String& dir, const String& name);
 // each file (opening each one searches the folder again, which crawls with hundreds of songs).
 struct DirEnt { String name; uint64_t size; uint64_t mtimeMs; bool dir; };
 bool listDir(const String& path, std::vector<DirEnt>& out, size_t max = 20000);
-String fatPath(const String& path);   // "0:/Music/..." for direct FatFS opens (same names listDir returns)
+String fatPath(const String& path);
+bool shelfSafeMode();   // boot-loop guard tripped: minimal home, no auto-visualizer (main.cpp)   // "0:/Music/..." for direct FatFS opens (same names listDir returns)
 // Just the names in a folder, sorted, for quick "does this thumbnail exist" checks.
 std::vector<String> dirNames(const String& path);
 std::vector<uint64_t> dirHashes(const String& path);          // art/thumbnail folders, as numbers

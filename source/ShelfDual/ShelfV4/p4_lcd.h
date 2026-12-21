@@ -47,7 +47,12 @@ inline bool IRAM_ATTR vsyncCb(esp_lcd_panel_handle_t, esp_lcd_dpi_panel_event_da
 inline bool waitVsync(uint32_t timeoutMs) {
   if (!vsyncCount) return false;
   uint32_t c = vsyncCount, t0 = millis();
-  while (vsyncCount == c && millis() - t0 < timeoutMs) delayMicroseconds(200);
+  // YIELD while waiting (3.6.66 boot-loop fix): the 3.6.65 busy-wait
+  // (delayMicroseconds, no yield) ran on EVERY presentRect flush while
+  // holding drawLock, so a screen built from many small unbatched flushes
+  // (icons/text) could spin the loop core for seconds without ever
+  // letting idle/other tasks run. delay(1) hands the core over.
+  while (vsyncCount == c && millis() - t0 < timeoutMs) delay(1);
   return vsyncCount != c;
 }
 inline uint8_t last[1024];
@@ -118,7 +123,10 @@ inline void presentRect(int x, int y, int w, int h)
   // bleeding through). The shadow is the source of truth, so copying the
   // widened box from it is always correct.
   int x0 = x & ~31, x1 = (x + w + 31) & ~31; if (x1 > W) x1 = W;
-  waitVsync(20);   // present in blanking: mid-scan copy = thin white tear line across the card (Wayne 2026-12-21)
+  // Present in blanking only for card-sized-or-bigger rects (the tear line
+  // Wayne saw was across the clock card). Small flushes (text, icons) must
+  // NOT each wait a frame: that was the 3.6.65 regression.
+  if (w >= 200 && h >= 80) waitVsync(20);
   if (fb != realFb)
     for (int j = y; j < y + h; ++j) memcpy(realFb + (size_t)j * W + x0, fb + (size_t)j * W + x0, (x1 - x0) * 2);
   esp_cache_msync(realFb + (size_t)y * W + x0, (size_t)(h - 1) * W * 2 + (x1 - x0) * 2,
