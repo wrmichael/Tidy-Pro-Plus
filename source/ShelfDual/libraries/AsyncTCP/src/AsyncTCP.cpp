@@ -1555,11 +1555,13 @@ void AsyncServer::end(){
 // once) can use up memory, and an allocation that fails here or in the web server aborts the
 // board. With less than this much in one free block, a new connection is turned away instead;
 // the browser tries again.
-#define SHELF_MIN_FREE_BLOCK 10240
+// MALLOC_CAP_INTERNAL, not 8BIT: 8BIT includes PSRAM, so on a PSRAM board
+// this guard never fired while internal RAM (mutexes, pcbs) ran dry.
+#define SHELF_MIN_FREE_BLOCK 4096
 
 int8_t AsyncServer::_accept(tcp_pcb* pcb, int8_t err){
     //ets_printf("+A: 0x%08x\n", pcb);
-    if(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < SHELF_MIN_FREE_BLOCK){
+    if(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) < SHELF_MIN_FREE_BLOCK){
         tcp_abort(pcb);
         return ERR_ABRT;
     }
@@ -1578,7 +1580,7 @@ int8_t AsyncServer::_accept(tcp_pcb* pcb, int8_t err){
 }
 
 int8_t AsyncServer::_accepted(AsyncClient* client){
-    if(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < SHELF_MIN_FREE_BLOCK){   // still short: turn it away
+    if(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) < SHELF_MIN_FREE_BLOCK){   // still short: turn it away
         delete client;
         return ERR_OK;
     }

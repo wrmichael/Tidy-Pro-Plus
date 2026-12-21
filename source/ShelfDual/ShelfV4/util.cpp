@@ -703,7 +703,7 @@ void* cardBufAlloc(size_t n) {
   // board aborted (2026-12-20). When internal RAM is already tight, take the
   // buffer from PSRAM instead: card writes through it are a little slower,
   // which beats rebooting. (free() releases either kind.)
-  if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) < 64 * 1024) {
+  if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) < 24 * 1024) {   // 64 KB was above normal free: every buffer went PSRAM and SDMMC bounced it sector-wise
     void* q = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (q) return q;
   }

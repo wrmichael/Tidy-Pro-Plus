@@ -683,20 +683,21 @@ $('pick').onchange=e=>{files=[...e.target.files].filter(f=>!f.name.startsWith('.
  $('stat').textContent=files.length+' files, '+mb+' MB. Ready.';$('go').disabled=!files.length;};
 function rel(f){let p=f.webkitRelativePath||f.name;
  if($('drop').checked&&p.includes('/'))p=p.slice(p.indexOf('/')+1);return p;}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function fetchT(url,opts,ms){const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),ms);
+ try{return await fetch(url,{...(opts||{}),signal:ctl.signal});}finally{clearTimeout(to);}}
 async function uploadChunked(f){
  const CH=256*1024,qs='category='+encodeURIComponent($('cat').value)+'&name='+encodeURIComponent(f.name)
   +'&relpath='+encodeURIComponent(rel(f))+'&total='+f.size;
  let offset=0;
- const status=async()=>{const st=await(await fetch('/api/upload-status?'+qs)).json();
+ const status=async()=>{const st=await(await fetchT('/api/upload-status?'+qs,{},10000)).json();
   if(st.done)return st;offset=Math.min(st.have||0,f.size);return null;};
  try{const d=await status();if(d)return'skipped';}catch(e){}
  let fails=0;
- while(offset<f.size){
+ while(offset<f.size&&!stopped){
   const end=Math.min(f.size,offset+CH);
   try{
-   const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),60000);
-   const res=await fetch('/api/upload-chunk?'+qs+'&offset='+offset,{method:'POST',body:f.slice(offset,end),signal:ctl.signal});
-   clearTimeout(to);
+   const res=await fetchT('/api/upload-chunk?'+qs+'&offset='+offset,{method:'POST',body:f.slice(offset,end)},60000);
    const j=await res.json().catch(()=>({}));
    if(res.status===409){offset=Math.min(j.have||0,f.size);continue;}
    if(!res.ok)throw new Error(j.error||('HTTP '+res.status));
@@ -704,26 +705,39 @@ async function uploadChunked(f){
    offset=Math.max(end,Math.min(j.have||end,f.size));fails=0;
    $('stat').textContent=cur+' / '+files.length+'  '+rel(f)+'  '+Math.round(100*offset/f.size)+'%';
   }catch(e){
-   if(++fails>8)return'failed';
+   // Keep retrying through a board reboot / Wi-Fi rejoin (~minutes), resyncing
+   // from the .part size each time: never restart the file, let alone the folder.
+   if(++fails>24)return'failed';
    $('log').textContent='connection dropped, retrying '+rel(f)+' ('+fails+')\n'+$('log').textContent.slice(0,4000);
-   await new Promise(r=>setTimeout(r,Math.min(15000,1000*Math.pow(2,fails))));
+   await sleep(Math.min(15000,1000*Math.pow(2,Math.min(fails,4))));
    try{const d=await status();if(d)return'skipped';}catch(_){}
   }
  }
- return'saved';}
+ return stopped?'failed':'saved';}
 function send(f){return f.size?uploadChunked(f).catch(()=>'failed'):Promise.resolve('skipped');}
 let cur=0;
 $('stop').onclick=()=>{stopped=true;};
 $('go').onclick=async()=>{stopped=false;$('go').disabled=true;$('stop').disabled=false;
- let saved=0,skipped=0,failed=[];
- for(cur=1;cur<=files.length&&!stopped;cur++){const f=files[cur-1];
-  let r=await send(f); if(r=='failed'&&!stopped)r=await send(f);
-  if(r=='saved')saved++;else if(r=='skipped')skipped++;else failed.push(rel(f));
-  $('bar').value=Math.round(100*cur/files.length);
-  $('log').textContent=r+'  '+rel(f)+'\n'+$('log').textContent.slice(0,4000);}
+ let saved=0,skipped=0,done=new Set(),remaining=files.map((f,i)=>i);
+ // Up to 3 passes, each over ONLY the files still missing: completed files are
+ // never re-sent (the board also answers skipped for full-size files, and a
+ // part file resumes from its .part size), so a drop never restarts the folder.
+ for(let pass=1;pass<=3&&remaining.length&&!stopped;pass++){
+  if(pass>1){$('stat').textContent='Retrying '+remaining.length+' missing file(s), pass '+pass+'...';await sleep(5000);}
+  const still=[];
+  for(const i of remaining){if(stopped){still.push(i);continue;}
+   cur=done.size+1;const f=files[i];
+   const r=await send(f);
+   if(r=='saved'){saved++;done.add(i);}
+   else if(r=='skipped'){skipped++;done.add(i);}
+   else still.push(i);
+   $('bar').value=Math.round(100*done.size/files.length);
+   $('log').textContent=r+'  '+rel(f)+'\n'+$('log').textContent.slice(0,4000);}
+  remaining=still;}
+ const failed=remaining.map(i=>rel(files[i]));
  $('stat').textContent=(stopped?'Stopped. ':'Done. ')+saved+' saved, '+skipped+
   ' skipped (already there), '+failed.length+' failed.'+
-  (failed.length?' Run it again to retry only the missing ones.':'');
+  (failed.length?' Run it again: only the missing ones are retried.':'');
  if(failed.length)$('log').textContent='FAILED:\n'+failed.join('\n')+'\n'+$('log').textContent;
  $('go').disabled=false;$('stop').disabled=true;};
 </script></body>)HTML";

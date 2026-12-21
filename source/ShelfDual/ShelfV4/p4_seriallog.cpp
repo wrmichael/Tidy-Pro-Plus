@@ -14,6 +14,7 @@
 #include <Preferences.h>
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
+#include <freertos/idf_additions.h>
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_system.h"
@@ -285,7 +286,9 @@ void logBegin(const char * who, const char * root)
   }
   s_ready = true;
   esp_log_set_vprintf(idfLog);
-  xTaskCreatePinnedToCore(writerTask, "seriallog", 4096, nullptr, 1, nullptr, 0);
+  // SD-card writes only, never flash: PSRAM stack saves 4 KB of internal RAM.
+  xTaskCreatePinnedToCoreWithCaps(writerTask, "seriallog", 4096, nullptr, 1, nullptr, 0,
+                                  MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   Serial.printf("[log] writing %s (kept %d days)\n", s_path.c_str(), KEEP_DAYS);
 }
 #endif

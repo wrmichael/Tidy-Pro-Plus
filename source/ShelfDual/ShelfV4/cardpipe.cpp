@@ -18,7 +18,13 @@
 #define PIPE_BLOCKS 40                 // most blocks there can be (PSRAM pool: 40 x 16 KB = 640 KB)
 #define PIPE_FAST_MAX 16               // internal-RAM pool: up to 16 blocks...
 #define PIPE_FAST_MIN 8                // ...and at least 8 (4 connections each filling one, plus a queue)
+#if defined(SHELF_P4)
+#define PIPE_KEEP_FREE (160 * 1024)    // P4: never take the internal pool (baseline free is far below this);
+                                       // PSRAM pool + 4 KB bounce instead of pinning 128 KB of DMA RAM
+#else
 #define PIPE_KEEP_FREE (96 * 1024)     // internal DMA memory left for Wi-Fi, lwIP, mutexes and web handlers (36 KB starved them: 2026-12-20 abort)
+#endif
+#define PIPE_BOUNCE (4 * 1024)         // PSRAM-pool bounce block (was a whole 16 KB UPLOAD_BUF pinned in DMA RAM)
 #define PIPE_SLOTS  8                  // requests writing at once
 #define SPEED_FILE  TMP_ROOT "/speed/pipe.bin"
 
@@ -61,8 +67,10 @@ static void writerTask(void*) {
       case J_BIG: {
         uint32_t q = uxQueueMessagesWaiting(jobQ) + 1; if (q > stMaxQueued) stMaxQueued = q;
         uint32_t t = millis();
-        const uint8_t* src = poolFast ? j.blk : (memcpy(bounce, j.blk, j.len), bounce);
-        ok = bigPipeWrite(s.id, j.off, src, j.len);
+        if (poolFast) ok = bigPipeWrite(s.id, j.off, j.blk, j.len);
+        else { ok = true; for (uint32_t o = 0; ok && o < j.len; o += PIPE_BOUNCE) {
+                 uint32_t n = std::min<uint32_t>(PIPE_BOUNCE, j.len - o);
+                 memcpy(bounce, j.blk + o, n); ok = bigPipeWrite(s.id, j.off + o, bounce, n); } }
         stWriteMs += millis() - t; stBlocks++;
         break; }
       case J_MARK:
@@ -71,9 +79,11 @@ static void writerTask(void*) {
       case J_SPEED: {
         uint32_t q = uxQueueMessagesWaiting(jobQ) + 1; if (q > stMaxQueued) stMaxQueued = q;
         uint32_t t = millis();
-        const uint8_t* src = poolFast ? j.blk : (memcpy(bounce, j.blk, j.len), bounce);
         if (!speedF) { mkdirs(TMP_ROOT "/speed"); speedF = store->open(SPEED_FILE, FILE_WRITE); }
-        ok = speedF && speedF.write(src, j.len) == j.len;
+        if (poolFast) ok = speedF && speedF.write(j.blk, j.len) == j.len;
+        else { ok = speedF; for (uint32_t o = 0; ok && o < j.len; o += PIPE_BOUNCE) {
+                 uint32_t n = std::min<uint32_t>(PIPE_BOUNCE, j.len - o);
+                 memcpy(bounce, j.blk + o, n); ok = speedF.write(bounce, n) == n; } }
         stWriteMs += millis() - t; stBlocks++;
         break; }
       case J_SPEED_CLOSE:
@@ -115,7 +125,7 @@ static bool poolFill() {               // with poolMux held, and no blocks out
   } else {
     blkSize = UPLOAD_BUF;
     if (!psPool) psPool = (uint8_t*)heap_caps_malloc(PIPE_BLOCKS * UPLOAD_BUF, MALLOC_CAP_SPIRAM);
-    if (!bounce) bounce = (uint8_t*)heap_caps_malloc(UPLOAD_BUF, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+    if (!bounce) bounce = (uint8_t*)heap_caps_malloc(PIPE_BOUNCE, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
     if (!psPool || !bounce) { Serial.println("[shelf] card writer: not enough memory, writing directly"); return false; }
     for (int i = 0; i < PIPE_BLOCKS; i++) { uint8_t* b = psPool + i * UPLOAD_BUF; xQueueSend(freeQ, &b, 0); }
     poolFast = false; poolBlocks = PIPE_BLOCKS;
@@ -148,7 +158,7 @@ static bool pipeStart() {              // the queues and the writer task, once
   SemaphoreHandle_t mx = xSemaphoreCreateMutex();
   if (!fq || !jq || !mx) { pipeFailed = true; return false; }
   freeQ = fq; poolMux = mx; jobQ = jq;
-  xTaskCreatePinnedToCore(writerTask, "cardwriter", 10240, nullptr, 3, nullptr, 1);   // network is on core 0
+  shelfTaskPsram(writerTask, "cardwriter", 10240, 3, 1);   // SD writes only, no flash: PSRAM stack on P4; network is on core 0
   return true;
 }
 

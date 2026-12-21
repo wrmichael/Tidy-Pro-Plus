@@ -18,7 +18,7 @@ if [ "${1:-all}" = shelf ] || [ "${1:-all}" = all ]; then
   rm -rf "$B/src-shelfp4"; mkdir -p "$B/src-shelfp4"; cp -a source/ShelfDual/ShelfV4 "$B/src-shelfp4/"
   cp source/TidyOSPro/partitions-p4.csv "$B/src-shelfp4/ShelfV4/partitions.csv"
   ARDUINO_DIRECTORIES_USER="$P4U" arduino-cli compile -j 0 "${TP[@]}" --fqbn "$F" --library "$PWD/source/ShelfDual/libraries/AsyncTCP" \
-    --build-property "compiler.cpp.extra_flags=-DCONFIG_ASYNC_TCP_RUNNING_CORE=0 -DCONFIG_ASYNC_TCP_STACK_SIZE=16384 -DCONFIG_ASYNC_TCP_QUEUE_SIZE=256 -DSHELF_DUALBOOT -DSHELF_P4 -DHAVE_CONFIG_H -DFIXED_POINT=1 -DOPUS_BUILD -DUSE_ALLOCA -DDISABLE_FLOAT_API" \
+    --build-property "compiler.cpp.extra_flags=-DCONFIG_ASYNC_TCP_RUNNING_CORE=0 -DCONFIG_ASYNC_TCP_STACK_SIZE=16384 -DCONFIG_ASYNC_TCP_QUEUE_SIZE=64 -DSHELF_DUALBOOT -DSHELF_P4 -DHAVE_CONFIG_H -DFIXED_POINT=1 -DOPUS_BUILD -DUSE_ALLOCA -DDISABLE_FLOAT_API" \
     --build-property "compiler.c.extra_flags=-DSHELF_P4 -DHAVE_CONFIG_H -DFIXED_POINT=1 -DOPUS_BUILD -DUSE_ALLOCA -DDISABLE_FLOAT_API" \
     --build-property "upload.maximum_size=3145728" --build-path "$B/b-shelfp4" "$B/src-shelfp4/ShelfV4"
 fi

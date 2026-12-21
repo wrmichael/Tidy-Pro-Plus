@@ -33,6 +33,16 @@ static int s_vol = 70;
 static bool s_muted = false;
 static String s_titleOverride;
 static Preferences s_pref;
+static String s_lvDir; static int s_lvIdx = 0; static uint32_t s_lvPos = 0;
+static volatile bool s_lvPending = false;
+void spkTick() {   // loop task (internal stack): deferred LibriVox resume NVS write
+  if (!s_lvPending) return;
+  s_lvPending = false;
+  Preferences pr;
+  if (pr.begin("lvresume", false)) {
+    pr.putString("dir", s_lvDir); pr.putInt("idx", s_lvIdx); pr.putUInt("pos", s_lvPos); pr.end();
+  }
+}
 static volatile uint32_t s_abortGen = 0;   // bumped on every stop/switch: blocked reads bail out
 static void spkAbort() { s_abortGen++; }
 
@@ -719,11 +729,10 @@ static void playerTask(void*) {
         if (s_at >= 0 && s_at < (int)s_order.size()) {
           String cur = s_list[s_order[s_at]];
           if (cur.startsWith("/Books/LibriVox/")) {
-            Preferences pr;
-            if (pr.begin("lvresume", false)) {
-              pr.putString("dir", cur.substring(0, cur.lastIndexOf('/')));
-              pr.putInt("idx", s_order[s_at]); pr.putUInt("pos", s_posMs); pr.end();
-            }
+            // Deferred to spkTick() on the loop task: this player task's stack
+            // is in PSRAM, and an NVS (flash) write disables the PSRAM cache.
+            s_lvDir = cur.substring(0, cur.lastIndexOf('/'));
+            s_lvIdx = s_order[s_at]; s_lvPos = s_posMs; s_lvPending = true;
           }
         } } }
   }
@@ -764,7 +773,7 @@ bool spkBegin() {
   // scratch on this task's stack (celt X ~3.8 KB + quant_all_bands norm ~2.5 KB
   // + its 1.8 KB frame + nested quant_band/silk/MP3). The old 8 KB overflowed
   // in quant_all_bands (bands.c ALLOC) and crashed the song task.
-  xTaskCreatePinnedToCore(playerTask, "speaker", 32768, nullptr, 5, nullptr, 1);
+  shelfTaskPsram(playerTask, "speaker", 32768, 5, 1);   // 32 KB stack in PSRAM, not internal (no flash writes here: see spkTick)
   s_ok = true; s_err = ""; s_changed++;
   Serial.println("[speaker] ES8311 ready, amplifier on GPIO 53");
   return true;

@@ -54,6 +54,7 @@ static uint32_t rebootAt = 0;
 static const char* AP_PASS = "theshelf";
 
 static AsyncWebServer server80(80), server8080(8080);
+void* shelfHeapReserve = nullptr;   // emergency internal-RAM reserve (see setup/loop)
 static DNSServer dns;
 static Preferences prefs;
 #if CONFIG_IDF_TARGET_ESP32
@@ -67,6 +68,7 @@ static SPIClass sdSPI(FSPI);
 SET_LOOP_TASK_STACK_SIZE(16 * 1024);              // (the touch buttons draw from the loop task)
 #include "p4_lcd.h"                                // the 7" panel shows this 128x64 picture 5x bigger, with touch buttons
 void p4UiBegin(); bool p4UiTick(); void p4UiRedraw(); bool p4UiListOpen();   // p4_touchui.cpp
+void spkTick();   // p4_speaker.cpp: deferred NVS writes from the (PSRAM-stacked) player task
 static U8G2_P4 oled;
 #else
 static U8G2_SSD1306_128X64_NONAME_F_HW_I2C oled(U8G2_R0, OLED_RST, OLED_SCL, OLED_SDA);
@@ -877,8 +879,13 @@ class ShelfHandler : public AsyncWebHandler {
     // (2026-12-20, async_tcp in lock_init_generic). Refuse new web work with a
     // retryable 503 while internal RAM is critical, keeping a margin for the
     // system itself. Board info, the log and the update page stay available.
-    if (ESP.getFreeHeap() < 40 * 1024 &&
+    // Upload chunks/status are exempt: they are small, resumable, and refusing
+    // them mid-folder-upload (the old 40 KB threshold was above the board's
+    // normal free heap, so every chunk got a 503 after its bytes were saved)
+    // is what dropped folder uploads partway.
+    if (ESP.getFreeHeap() < 24 * 1024 && ESP.getMaxAllocHeap() < 8 * 1024 &&
         url != "/api/board/info" && url != "/log" && url != "/api/log" &&
+        url != "/api/upload-chunk" && url != "/api/upload-status" && url != "/upload-folder" &&
         url != "/update" && !url.startsWith("/api/board/update/")) {
       Serial.printf("[shelf] low internal heap (%u free, largest %u): 503 for %s\n",
                     ESP.getFreeHeap(), ESP.getMaxAllocHeap(), url.c_str());
@@ -1030,6 +1037,23 @@ static void memoryWait() {
 }
 void crashBegin(); void crashReport();   // crashlog.cpp (Tidy Pro Plus)
 void setup() {
+#if defined(SHELF_P4)
+  // Internal RAM is the scarce resource on the P4 (hosted Wi-Fi SDIO queues,
+  // lwIP, task stacks, SD DMA all live there; 32 MB of PSRAM sits idle).
+  // The prebuilt sdkconfig prefers internal for every malloc <= 4096, so
+  // Strings/JSON/HTTP buffers fragmented it until a mutex allocation aborted
+  // async_tcp (2026-12-20, twice). Prefer PSRAM above 512 bytes instead:
+  // explicit DMA/internal allocations are unaffected, small objects and
+  // FreeRTOS queues/mutexes stay internal. Must run before display/storage/
+  // Wi-Fi/server allocate anything.
+  heap_caps_malloc_extmem_enable(512);
+  // Emergency internal reserve, taken NOW while internal RAM is still plentiful
+  // (the old loop() reserve armed only above 110 KB free, which the running
+  // board never reached, so it never existed). Released in loop() only when
+  // internal RAM is truly critical, so mutex/lock allocations can succeed.
+  { extern void* shelfHeapReserve;
+    shelfHeapReserve = heap_caps_malloc(16 * 1024, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
+#endif
   crashBegin();
   Serial.begin(115200);
   Serial.printf("\n[shelf] The Shelf %s for %s starting\n", FW_VERSION, BOARD_NAME);
@@ -1162,7 +1186,7 @@ void setup() {
   moveOpusOffMusic();                               // Opus songs on Music: onto their own shelf
   markMusicDirty();
   lastActivity = millis();
-  if (mem.screen) xTaskCreatePinnedToCore(screenTask, "screen", 6144, nullptr, 1, nullptr, 0);
+  if (mem.screen) shelfTaskPsram(screenTask, "screen", 6144, 1, 0);   // draws only, no flash writes: PSRAM stack on P4
   else if (oledOK) { oledMsg("Screen off", "to save memory", "(board settings)"); delay(1500); oledPower(1); oledOK = false; }
   mile("setup done"); Serial.printf("[shelf] setup done at %lu ms, screen %s\n", (unsigned long)millis(), oledOK ? "on" : "off");
 }
@@ -1195,23 +1219,29 @@ void loop() {
   static uint32_t lastStats = 0;
   if (statsDirty || now - lastStats > 60000) { refreshStats(); lastStats = now; }
   musicMetaLoop();
+#if defined(SHELF_P4)
+  spkTick();
+#endif
   btTick();
   { // Internal-heap watch + emergency reserve. A mutex allocation failing in
     // async_tcp aborted the board on 2026-12-20; holding a reserve block and
     // handing it back when internal RAM gets critical keeps the system (Wi-Fi,
     // lwIP, locks) alive while web work is refused by the handler guard.
-    static void* heapReserve = nullptr;
     static uint32_t lastHeapLog = 0;
     uint32_t freeHeap = ESP.getFreeHeap();
-    if (!heapReserve && freeHeap > 110 * 1024)
-      heapReserve = heap_caps_malloc(24 * 1024, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    else if (heapReserve && freeHeap < 56 * 1024) {
-      free(heapReserve); heapReserve = nullptr;
+    if (!shelfHeapReserve && freeHeap > 80 * 1024)
+      shelfHeapReserve = heap_caps_malloc(16 * 1024, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    else if (shelfHeapReserve && (freeHeap < 20 * 1024 || ESP.getMaxAllocHeap() < 6 * 1024)) {
+      free(shelfHeapReserve); shelfHeapReserve = nullptr;
       Serial.printf("[shelf] low internal heap: released reserve (%u free, largest %u, lowest %u)\n",
                     freeHeap, ESP.getMaxAllocHeap(), ESP.getMinFreeHeap());
     }
     if (now - lastHeapLog > 30000) { lastHeapLog = now;
-      Serial.printf("[shelf] heap free %u, largest block %u, lowest %u\n", freeHeap, ESP.getMaxAllocHeap(), ESP.getMinFreeHeap()); }
+      Serial.printf("[shelf] heap free %u, largest block %u, lowest %u, dma free %u largest %u, psram free %u, reserve %s\n",
+                    freeHeap, ESP.getMaxAllocHeap(), ESP.getMinFreeHeap(),
+                    (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
+                    (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
+                    (unsigned)ESP.getFreePsram(), shelfHeapReserve ? "held" : "released"); }
   }
 
 #if !defined(SHELF_P4)

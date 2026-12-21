@@ -109,7 +109,29 @@ struct UploadCtx {           // multipart uploads (also freed with free())
   uint32_t lastLogMB;
   uint8_t buf[1];            // UPLOAD_BUF bytes (flexible size, same block)
 };
+#if defined(SHELF_P4)
+#define UPLOAD_BUF (8 * 1024)   // P4: internal DMA RAM is the scarce resource; 8 KB blocks halve the pin per upload
+#else
 #define UPLOAD_BUF (16 * 1024)
+#endif
+// Task with its stack in PSRAM (P4 only). ONLY for tasks that never write flash
+// (NVS/OTA/LittleFS/FFat): a flash write disables the cache PSRAM sits behind.
+// Plain xTaskCreate stacks are always internal RAM (IDF), which is how the
+// speaker (32 KB) + screen + serial log + card writer ate ~52 KB of it.
+#if defined(SHELF_P4)
+#include <esp_heap_caps.h>
+#include <freertos/idf_additions.h>
+static inline BaseType_t shelfTaskPsram(TaskFunction_t fn, const char* name, uint32_t stack,
+                                        UBaseType_t prio, BaseType_t core) {
+  return xTaskCreatePinnedToCoreWithCaps(fn, name, stack, nullptr, prio, nullptr, core,
+                                         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+}
+#else
+static inline BaseType_t shelfTaskPsram(TaskFunction_t fn, const char* name, uint32_t stack,
+                                        UBaseType_t prio, BaseType_t core) {
+  return xTaskCreatePinnedToCore(fn, name, stack, nullptr, prio, nullptr, core);
+}
+#endif
 // Buffers whose contents get written to the card. On the V4 MMC they're kept in internal RAM:
 // the SD/MMC host's DMA can't read PSRAM (where big mallocs land), and from PSRAM the driver
 // writes one 512-byte sector at a time, which is far slower.
