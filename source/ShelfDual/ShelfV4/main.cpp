@@ -1115,6 +1115,7 @@ void setup() {
   // internal RAM is truly critical, so mutex/lock allocations can succeed.
   { extern void* shelfHeapReserve;
     shelfHeapReserve = heap_caps_malloc(16 * 1024, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
+  otaReserveStack();   // 3.6.70: OTA task stack, before internal RAM fragments
 #endif
 
 

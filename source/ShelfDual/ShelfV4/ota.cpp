@@ -370,18 +370,55 @@ static bool devInstall() {
   ESP.restart();
   return true;
 }
+// 3.6.70: the OTA task's stack is reserved at boot, before internal RAM
+// fragments. 3.6.68 moved screen/speaker/cardwriter stacks internal (PSRAM
+// stacks assert on any flash write), leaving no contiguous 16 KB for
+// xTaskCreate -- Wayne: "Couldn't start the update task" on 1.22.42.
+// The stack must stay internal (OTA writes flash), so: allocate it early,
+// create the task statically from that buffer, never free it.
+static StackType_t* otaStack = nullptr;
+static StaticTask_t otaTcb;
+static volatile uint32_t devEndedAt = 0;
+void otaReserveStack() {
+  if (!otaStack) otaStack = (StackType_t*)heap_caps_malloc(16384, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  Serial.printf("[ota] stack reserve %s\n", otaStack ? "held (16 KB internal)" : "FAILED");
+}
 static void devTask(void* arg) {
   bool install = arg != nullptr;
   if (install) devInstall(); else devCheck();
+  Serial.printf("[ota] done, stack high-water free %u, internal free %u largest %u\n",
+                (unsigned)uxTaskGetStackHighWaterMark(nullptr),
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+  devEndedAt = millis();
   devBusy = false;
   vTaskDelete(nullptr);
 }
 static void devStart(bool install) {
   if (devBusy) return;
+  // static TCB/stack are reused: give the previous task a beat to finish deleting
+  if (devEndedAt && millis() - devEndedAt < 500) delay(500 - (millis() - devEndedAt));
   devBusy = true;
-  if (xTaskCreatePinnedToCore(devTask, "ota-dev", 16384, install ? (void*)1 : nullptr, 2, nullptr, 0) != pdPASS) {
-    devBusy = false; devSay("Couldn't start the update task.");
+  Serial.printf("[ota] start %s: internal free %u largest %u, reserve %s\n", install ? "install" : "check",
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                otaStack ? "held" : "none");
+  if (otaStack && xTaskCreateStaticPinnedToCore(devTask, "ota-dev", 16384 / sizeof(StackType_t),
+                  install ? (void*)1 : nullptr, 2, otaStack, &otaTcb, 0)) return;
+  // No reserve (boot alloc failed): free the emergency heap reserve and retry
+  // dynamic, then smaller. 12 KB is the floor -- TLS + gunzip need the room.
+  { extern void* shelfHeapReserve;
+    if (shelfHeapReserve) { free(shelfHeapReserve); shelfHeapReserve = nullptr;
+      Serial.println("[ota] released heap reserve for update task"); } }
+  for (uint32_t sz : {16384u, 12288u}) {
+    if (xTaskCreatePinnedToCore(devTask, "ota-dev", sz, install ? (void*)1 : nullptr, 2, nullptr, 0) == pdPASS) {
+      Serial.printf("[ota] dynamic task started, stack %u\n", (unsigned)sz); return;
+    }
+    Serial.printf("[ota] task create failed at stack %u (internal free %u largest %u)\n", (unsigned)sz,
+                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
   }
+  devBusy = false; devSay("Couldn't start the update task (out of memory). Reboot and try again.");
 }
 void otaDeviceCheck() { devStart(false); }
 void otaDeviceInstall() { devStart(true); }

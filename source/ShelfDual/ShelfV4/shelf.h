@@ -197,6 +197,7 @@ void otaBody(AsyncWebServerRequest* r, uint8_t* data, size_t len, size_t index, 
 bool handleOtaApi(AsyncWebServerRequest* r, const String& url, WebRequestMethod m);
 // ota.cpp: on-device update (Settings > System on the P4 touch screen): the board itself
 // fetches the OTA JSON + .gz pieces from SHELF_OTA_BASE, gunzips and installs them.
+void otaReserveStack();                // ota.cpp: grab the OTA task stack at boot (3.6.70)
 void otaDeviceCheck();                 // start a check on its own task (no-op if busy)
 void otaDeviceInstall();               // check (if needed) + download + install + restart
 bool otaDeviceBusy();
