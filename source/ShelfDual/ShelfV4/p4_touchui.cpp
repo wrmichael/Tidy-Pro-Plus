@@ -25,7 +25,7 @@
 
 void shelfUiNextPage();                             // main.cpp
 void shelfUiToggleHold();
-bool shelfUiHeld();
+bool shelfUiHeld(); bool shelfUiOnHamClock();
 void shelfUiStatusPage();
 void shelfUiShowSlide(int which);   // 0 history, 1 comic
 
@@ -1181,7 +1181,7 @@ static void drawSaver() {
   const int CX = 512, CY = 280;
   if (vizPhotoEnabled() && vizBg && p4lcd::fb)
     memcpy(p4lcd::fb, vizBg, (size_t)p4lcd::W * p4lcd::H * 2);   // photo background
-  else
+  else if (mode != 24)   // coaster gradient covers 0..548 itself (3.6.69)
     p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK, false);
   switch (mode) {
     case 0: { // music bars: interpolated, gradient, falling peak caps + callsign
@@ -1642,7 +1642,7 @@ static void drawSaver() {
       const uint16_t* grad = vizGradient(palOff);
       const int base = 512;
       float px = 0, py = base;
-      for (int x = 0; x < 1024; x += 2) {
+      for (int x = 0; x < 1024; x += 3) {
         float v = vizBandAt(x / 1023.0f);
         float y = base - 30 - v * v * 400 - lvl * 26 * sinf(x * 0.01f + t * 3);
         if (y < 56) y = 56;
@@ -1654,7 +1654,7 @@ static void drawSaver() {
           for (int j = 0; j < hh; j++) {
             uint16_t* row = p4lcd::fb + (size_t)(yy + j) * p4lcd::W + x;
             uint16_t cc = p4lcd::blend565(c, row[0], a);
-            row[0] = cc; row[1] = cc;
+            row[0] = cc; row[1] = cc; if (x + 2 < 1024) row[2] = cc;
           }
         }
         if (x) {
@@ -1668,7 +1668,7 @@ static void drawSaver() {
       break; }
     case 20: { // Particle Flow: embers with fading trails, music-driven
       struct FP { float x, y, vx, vy, life; uint8_t hue; float hx[7], hy[7]; };
-      static FP parts[200]; static bool seeded = false;
+      static FP parts[150]; static bool seeded = false;
       if (!seeded) { seeded = true; for (auto& q : parts) q.life = 0; }
       const uint16_t* grad = vizGradient(palOff);
       int emit = (int)(lvl * 14) + 2;
@@ -1754,11 +1754,11 @@ static void drawSaver() {
       float sway = sinf(t * 0.55f) * 58, bob = cosf(t * 0.42f) * 32;
       int ox = CX + (int)sway, oy = CY + (int)bob;
       // deep-space backdrop glow
-      p4lcd::discAA(ox, oy, 300 + lvl * 90, p4lcd::blend565(grad[(int)(t * 20) & 255], BLACK, 26));
-      p4lcd::discAA(ox, oy, 190 + lvl * 60, p4lcd::blend565(grad[(int)(t * 20 + 70) & 255], BLACK, 40));
+      // one backdrop glow disc (3.6.69: r300+r190 discs were ~390k px/frame)
+      p4lcd::discAA(ox, oy, 230 + lvl * 70, p4lcd::blend565(grad[(int)(t * 20 + 70) & 255], BLACK, 34));
       // rotating tunnel rings, rushing outward, hue cycling blue->purple->pink
-      for (int i = 16; i >= 1; i--) {
-        float z = fmodf(i / 16.0f + t * (0.16f + lvl * 0.14f), 1.0f);
+      for (int i = 13; i >= 1; i--) {
+        float z = fmodf(i / 13.0f + t * (0.16f + lvl * 0.14f), 1.0f);
         float r = 10 + z * z * 470;
         int cx = ox + (int)((CX - ox) * z * z), cy = oy + (int)((CY - oy) * z * z);
         uint16_t c = grad[(int)(z * 200 + t * 36) & 255];
@@ -1775,7 +1775,7 @@ static void drawSaver() {
       }
       // streaking stars spiralling past the camera
       struct VS { float ang, z, spin; };
-      static VS stars[150]; static bool vseed = false;
+      static VS stars[120]; static bool vseed = false;
       if (!vseed) { vseed = true; for (auto& s : stars) { s.ang = (esp_random() % 628) / 100.0f; s.z = (esp_random() % 100) / 100.0f; s.spin = 0.6f + (esp_random() % 80) / 100.0f; } }
       for (auto& s : stars) {
         s.z += dt * (0.22f + lvl * 0.55f) * spd;
@@ -1807,21 +1807,29 @@ static void drawSaver() {
       // smooth sky -> horizon glow -> dark ground (2px rows, no hue stripes)
       uint16_t skyTop = p4lcd::blend565(grad[(int)(t * 6) & 255], BLACK, 30);
       uint16_t horizon = p4lcd::blend565(grad[(int)(t * 6 + 90) & 255], BLACK, 95);
-      for (int y = 0; y < 548; y += 2) {
+      // 4px gradient rows written directly (3.6.69: was 274 fill() calls,
+      // each taking drawLock; the black full-screen fill before the switch
+      // is also skipped for this mode -- gradient covers 0..548).
+      for (int y = 0; y < 548; y += 4) {
         uint16_t c;
         if (y < vy) c = p4lcd::blend565(horizon, skyTop, (int)(y * 255 / (vy > 1 ? vy : 1)));
         else { float f = (y - vy) / (548 - vy); c = p4lcd::blend565(BLACK, horizon, (int)((1 - f) * 120)); }
-        p4lcd::fill(0, y, 1024, 2, c, false);
+        uint32_t c32 = ((uint32_t)c << 16) | c;
+        int hh = 548 - y < 4 ? 548 - y : 4;
+        for (int j = 0; j < hh; j++) {
+          uint32_t* row = (uint32_t*)(p4lcd::fb + (size_t)(y + j) * p4lcd::W);
+          for (int i = 0; i < p4lcd::W / 2; i++) row[i] = c32;
+        }
       }
       // colour tunnel rings centred on the track axis, expanding toward viewer
-      for (int i = 9; i >= 1; i--) {
-        float z = fmodf(i / 9.0f + t * (0.13f + lvl * 0.12f) * spd, 1.0f);
+      for (int i = 7; i >= 1; i--) {
+        float z = fmodf(i / 7.0f + t * (0.13f + lvl * 0.12f) * spd, 1.0f);
         float zz = z * z;
         float r = 24 + zz * 430;
         float cx = vx + (CX - vx) * zz, cy = vy + (CY + 30 - vy) * zz;
         uint16_t c = grad[(int)(i * 28 + t * 44) & 255];
         int a = 55 + (int)(z * 175); if (a > 255) a = 255;
-        p4lcd::ringAA(cx, cy, r, p4lcd::blend565(c, BLACK, a), 3 + z * (6 + lvl * 7));
+        p4lcd::ringAA(cx, cy, r, p4lcd::blend565(c, BLACK, a), 3 + z * (5 + lvl * 5));
       }
       // track geometry at depth d (0 = vanishing point, 1 = camera):
       // centre lerps VP->screen centre, half-width and y grow with d^2.4 so
@@ -1834,8 +1842,8 @@ static void drawSaver() {
         y = vy + (railBot - vy) * dd + side * roll * half * dd;
       };
       // sleepers: short cross-ties between the rails only (+small overhang)
-      for (int i = 0; i < 20; i++) {
-        float d = fmodf(i / 20.0f + t * (0.30f + lvl * 0.35f) * spd, 1.0f);
+      for (int i = 0; i < 16; i++) {
+        float d = fmodf(i / 16.0f + t * (0.30f + lvl * 0.35f) * spd, 1.0f);
         if (d < 0.04f) continue;
         float x0, y0, x1, y1, half;
         trackPt(d, -1.12f, x0, y0, half); trackPt(d, 1.12f, x1, y1, half);
@@ -1847,17 +1855,17 @@ static void drawSaver() {
       // twin steel rails converging to the vanishing point
       for (int side = -1; side <= 1; side += 2) {
         float px = vx, py = vy, ph;
-        for (int i = 1; i <= 28; i++) {
-          float x, y, half; trackPt(i / 28.0f, side, x, y, half);
-          float dd = powf(i / 28.0f, 2.4f);
+        for (int i = 1; i <= 20; i++) {
+          float x, y, half; trackPt(i / 20.0f, side, x, y, half);
+          float dd = powf(i / 20.0f, 2.4f);
           p4lcd::lineAA(px, py, x, y, p4lcd::blend565(0xFFFF, BLACK, 130), 2 + dd * 7);
           p4lcd::lineAA(px, py, x, y, 0xFFFF, 1 + dd * 2.6f);
           px = x; py = y; ph = half;
         }
       }
       // side light posts just outside the rails, whipping past
-      for (int i = 0; i < 10; i++) {
-        float d = fmodf(i / 10.0f + t * (0.30f + lvl * 0.35f) * spd, 1.0f);
+      for (int i = 0; i < 8; i++) {
+        float d = fmodf(i / 8.0f + t * (0.30f + lvl * 0.35f) * spd, 1.0f);
         if (d < 0.05f) continue;
         float dd = powf(d, 2.4f);
         float lx, ly, rx, ry, half;
@@ -2271,15 +2279,16 @@ static void frameNext() {
     if (store->exists(side)) spkPlayList({side},0,false);   // sidecar audio
   }
 }
-// eqslOnly: eQSL cards only, from the eQSL shelf. photosOnly: front-page
-// Photo Slide - photographs from Pictures only (no cards, no videos/sidecar
-// audio, so music keeps playing under it). Otherwise Photo Frame:
-// Pictures + Videos (still no cards), random, tap to exit.
+// eqslOnly: eQSL cards only, from the eQSL shelf. Otherwise photographs
+// only (JPG/PNG from Pictures - no cards, no videos/sidecar audio, so music
+// keeps playing under it). Photo Frame used to mix in /Videos MJPEGs;
+// Wayne: "went to photo frame and it played a video. hmm." Videos live in
+// the Videos app only. photosOnly kept for the front-page Photo Slide.
 static void frameStart(bool eqslOnly = false, bool photosOnly = false) {
+  (void)photosOnly;
   frameFiles.clear(); FsGuard g;
-  if (eqslOnly) frameScanDir("/eQSL",0);
-  else if (photosOnly) frameScanDir("/Pictures",0,true);
-  else { frameScanDir("/Pictures",0); frameScanDir("/Videos",0); }
+  if (eqslOnly) frameScanDir("/eQSL",0,true);
+  else frameScanDir("/Pictures",0,true);
   int unsup = frameFiles.empty() && !eqslOnly ? unsupportedPhotoCount() : 0;
   Serial.printf("[frame] %u files (%d AVIF/WebP/HEIC not displayable)\n",(unsigned)frameFiles.size(),unsup);
   if (frameFiles.empty()) { if (setOpen) drawSettings(); else if (appsOpen) drawLauncher();
@@ -2287,7 +2296,7 @@ static void frameStart(bool eqslOnly = false, bool photosOnly = false) {
     std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock());
     String msg = eqslOnly ? "No eQSL cards yet - download them in Settings, Accounts."
                        : unsup ? String(unsup) + " AVIF/WebP/HEIC photo(s) cannot display here - convert in web page: Pictures, Shrink."
-                       : photosOnly ? "No JPG/PNG photos in Pictures yet." : "No JPEG/MJPEG in Pictures or Videos yet.";
+                       : "No JPG/PNG photos in Pictures yet.";
     // Banner sits in a strip reserved on each screen, never over its buttons:
     // Apps: between the tile grid (ends 466) and Close (534); Settings: right
     // of Back/Close; main: over the music title, clear of the music buttons.
@@ -3354,6 +3363,7 @@ static void drawDaily() {
 
 // ---- touches
 static int pressedId = -1;                                       // what the finger went down on
+static int pressX = -1, pressY = -1;                             // where it went down (release-hit tolerance)
 static bool fingerOnPage = false, swallow = false;
 // Touch ID map (keep ranges disjoint; range IDs are base+index):
 //   0-7 music buttons (M_*), 20-25 settings categories, 26 settings Back,
@@ -4340,16 +4350,18 @@ bool p4UiTick() {
   static bool down = false;
   static int fx = 0, fy = 0;
   uint32_t now = millis();
-  if (now - lastPoll >= (saverOpen || radioOpen ? 8 : 20)) {   // smooth slider drags
+  if (now - lastPoll >= (saverOpen || radioOpen || gameIsOpen() ? 8 : 20)) {   // smooth slider drags
     lastPoll = now;
     int x, y;
     bool d = p4lcd::touchPanel(x, y);
     if (d) { fx = x; fy = y; autoVizLastTouchAt = now; }   // auto-viz waits for 4 s idle
     if (d && !down) {                                            // finger down
-      Serial.printf("[shelf touch] down raw %d,%d mapped %d,%d screenOn %d list %d\n", p4lcd::gtRawX, p4lcd::gtRawY, x, y, (int)screenIsOn(), (int)listOpen);
-      esp_rom_printf("[shelf touch %lu ms] down raw %d,%d mapped %d,%d n %d screenOn %d list %d\n",
-                     (unsigned long)millis(), p4lcd::gtRawX, p4lcd::gtRawY, x, y, p4lcd::gtN,
-                     (int)screenIsOn(), (int)listOpen);
+      if (!gameIsOpen()) {   // 3.6.69: touch log spam itself cost ms per tap in games
+        Serial.printf("[shelf touch] down raw %d,%d mapped %d,%d screenOn %d list %d\n", p4lcd::gtRawX, p4lcd::gtRawY, x, y, (int)screenIsOn(), (int)listOpen);
+        esp_rom_printf("[shelf touch %lu ms] down raw %d,%d mapped %d,%d n %d screenOn %d list %d\n",
+                       (unsigned long)millis(), p4lcd::gtRawX, p4lcd::gtRawY, x, y, p4lcd::gtN,
+                       (int)screenIsOn(), (int)listOpen);
+      }
       if (kbOpen) { int k = kbHit(x, y);
         if (k == -2) kbShift = !kbShift;
         else if (k == -7) kbSym = !kbSym;
@@ -4420,10 +4432,24 @@ bool p4UiTick() {
       }
       else if (saverOpen) { swallow = true; closeSaverToApp(); }   // tap centre: back to the app
       else if (!screenIsOn()) { screenWake(); p4lcd::backlight(100); swallow = true; if (listOpen) drawList(); else if (digiOpen) drawDigi(); else if (kiwiOpen) drawKiwi(); else if (radioOpen) drawRadio(); }
-      else if (!masterStep && !listOpen && !radioOpen && !setOpen && !kbOpen && !booksOpen && !readerOpen && !kiwiOpen && !digiOpen && !saverOpen && !frameOpen && !appsOpen && !mediaOpen && !voiceOpen && !wxOpen && !newsOpen && !newsCatsOpen && !dailyOpen && hamOpen < 0 && !logOpen && !morseOpen && !gameIsOpen() && x >= p4lcd::X0 - 6 && x < p4lcd::X0 + 128 * p4lcd::SCALE + 6 && y >= p4lcd::Y0 - 6 && y < p4lcd::Y0 + 64 * p4lcd::SCALE + 6) { fingerOnPage = true; screenWake(); }
-      else { screenWake(); pressedId = hit(x, y);
-             esp_rom_printf("[shelf touch %lu ms] pressed id %d (%s)\n", (unsigned long)millis(), pressedId, idName(pressedId));
-             drawId(pressedId, true); }
+      else if (!masterStep && !listOpen && !radioOpen && !setOpen && !kbOpen && !booksOpen && !readerOpen && !kiwiOpen && !digiOpen && !saverOpen && !frameOpen && !appsOpen && !mediaOpen && !voiceOpen && !wxOpen && !newsOpen && !newsCatsOpen && !dailyOpen && hamOpen < 0 && !logOpen && !morseOpen && !gameIsOpen() && x >= p4lcd::X0 - 6 && x < p4lcd::X0 + 128 * p4lcd::SCALE + 6 && y >= p4lcd::Y0 - 6 && y < p4lcd::Y0 + 64 * p4lcd::SCALE + 6) {
+        if (shelfUiOnHamClock()) {   // Ham Clock card: tap opens the full screen
+          swallow = true; screenWake(); p4lcd::backlight(100);
+          hamOpen = HAM_CLOCK; hamStart(hamOpen); drawHam();
+        } else { fingerOnPage = true; screenWake(); }
+      }
+      else { screenWake(); pressedId = hit(x, y); pressX = x; pressY = y;
+             if (gameIsOpen() && pressedId >= ID_GAME && pressedId < ID_GAME + 256) {
+               // Fast path (3.6.69): games act on finger DOWN, not up --
+               // Wayne's log showed 60-110ms act cost stacked on up-wait.
+               int gid = pressedId; pressedId = -1; swallow = true;
+               uint32_t t0 = millis(); act(gid);
+               if (millis() - t0 > 150)
+                 esp_rom_printf("[shelf touch] slow game act %d %lu ms\n", gid, (unsigned long)(millis() - t0));
+             } else {
+               esp_rom_printf("[shelf touch %lu ms] pressed id %d (%s)\n", (unsigned long)millis(), pressedId, idName(pressedId));
+               drawId(pressedId, true);
+             } }
     }
     if (d && down && saverOpen && vizCtlDrag >= 0) vizCtlTouch(x, y, false);   // slider drag
     if (!d && down) {                                            // finger up
@@ -4432,11 +4458,24 @@ bool p4UiTick() {
         morseKey.up(millis()); spkKeyTone(false); swallow = false; drawMorse();
       }
       int id = pressedId; pressedId = -1;
-      esp_rom_printf("[shelf touch %lu ms] up at %d,%d id %d (%s) hit %d screenOn %d\n",
-                     (unsigned long)millis(), fx, fy, id, idName(id), hit(fx, fy), (int)screenIsOn());
+      // Release-hit tolerance (3.6.69): corner taps can press just outside
+      // a button (pressed id -1) and release inside it (hit Close) -- that
+      // tap used to do nothing. Accept the release hit when the press was
+      // nearby. swallow=true (frame/media/saver consumed the down) must
+      // NOT fall through to the button underneath.
+      int pdx = pressX >= 0 ? fx - pressX : 999, pdy = pressY >= 0 ? fy - pressY : 999;
+      bool nearPress = pdx * pdx + pdy * pdy <= 72 * 72;
+      if (id < 0 && !swallow && nearPress) {
+        int rh = hit(fx, fy);
+        if (rh >= 0) id = rh;
+      }
+      pressX = pressY = -1;
+      if (!gameIsOpen())
+        esp_rom_printf("[shelf touch %lu ms] up at %d,%d id %d (%s) hit %d screenOn %d\n",
+                       (unsigned long)millis(), fx, fy, id, idName(id), hit(fx, fy), (int)screenIsOn());
       if (id >= 0) {
         drawId(id, false);
-        if (hit(fx, fy) == id || listOpen) {   // song page: where the finger went down is the tap
+        if (hit(fx, fy) == id || listOpen || nearPress) {   // song page / finger drift: where the finger went down is the tap
           esp_rom_printf("[shelf touch %lu ms] act %d (%s) begin\n", (unsigned long)millis(), id, idName(id));
           Serial.printf("[shelf touch] act %d (%s) begin\n", id, idName(id));
           uint32_t genBefore = p4lcd::presentGen;

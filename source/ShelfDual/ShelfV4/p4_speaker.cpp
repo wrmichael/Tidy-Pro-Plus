@@ -77,6 +77,10 @@ struct LocalReader : SpkReader {
     String fp = fatPath(path);
     if (!fp.length()) { err = "no card volume"; return false; }
     FRESULT r = f_open(&f, fp.c_str(), FA_READ);
+    if (r == FR_DISK_ERR) {   // transient card contention: one retry
+      vTaskDelay(pdMS_TO_TICKS(120));
+      r = f_open(&f, fp.c_str(), FA_READ);
+    }
     lastErr = (int)r; isOpen = r == FR_OK;
     if (!isOpen) {
       err = "can't open (FatFS " + String(lastErr) + ") " + path.substring(path.lastIndexOf('/') + 1);
@@ -111,7 +115,8 @@ struct HttpReader : SpkReader {
       int port = colon < 0 ? (https ? 443 : 80) : hostport.substring(colon + 1).toInt();
       if (https) { tls.setInsecure(); c = &tls; } else c = &plain;
       c->setTimeout(6000);
-      if (!c->connect(host.c_str(), port)) { err = "stream didn't answer"; return false; }
+      if (!c->connect(host.c_str(), port)) { err = "stream didn't answer (" + host + ":" + String(port) + ")";
+        Serial.printf("[radio] connect %s:%d failed\n", host.c_str(), port); return false; }
       // Google Translate TTS refuses non-browser user agents.
       const char* ua = host.indexOf("google") >= 0
         ? "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"
@@ -134,7 +139,8 @@ struct HttpReader : SpkReader {
         else { err = "stream redirect not followed"; return false; }
         continue;
       }
-      if (code != 200) { err = "stream refused: " + line; return false; }
+      if (code != 200) { err = "stream refused HTTP " + String(code) + " (" + host + ")";
+        Serial.printf("[radio] %s -> HTTP %d\n", host.c_str(), code); return false; }
       return true;
     }
     err = "too many redirects"; return false;
@@ -752,6 +758,16 @@ static void codecRate(int rate) {
   if (s_codec) { p4lcd::I2CGuard g; es8311_sample_frequency_config(s_codec, rate * 256, rate); }
 }
 
+static int s_streamRetries = 0;                     // consecutive HTTP radio restarts (3.6.69)
+static uint32_t s_streamGoodSince = 0;
+static String altStreamUrl(const String& path, int attempt) {
+  // SomaFM runs ice1..ice3 mirrors of the same mount: rotate on retry.
+  int i = path.indexOf("ice"); 
+  if (path.indexOf("somafm.com") > 0 && i > 0 && path[i + 3] >= '1' && path[i + 3] <= '3') {
+    String u = path; u[i + 3] = char('1' + (attempt % 3)); return u;
+  }
+  return path;
+}
 static int s_kiwiRetries = 0;                       // consecutive Kiwi restarts without 10 s of good audio
 static uint32_t s_kiwiGoodSince = 0;
 static bool curIsKiwi() { std::lock_guard<std::mutex> lk(s_mx);
@@ -784,7 +800,7 @@ static void playerTask(void*) {
         SpkReader* reader = nullptr;
         if (path.startsWith("kiwi://")) { auto* k = new KiwiSrc(); if (k->open(path, err)) s = k; else delete k; }
         else if (path.startsWith("http://") || path.startsWith("https://")) {
-          auto* hr = new HttpReader(); if (hr->open(path, err)) { reader = hr; e = path.indexOf(".wav") >= 0 ? "wav" : "mp3"; } else delete hr;
+          auto* hr = new HttpReader(); if (hr->open(altStreamUrl(path, s_streamRetries), err)) { reader = hr; e = path.indexOf(".wav") >= 0 ? "wav" : "mp3"; } else delete hr;
         }
         else if (path.startsWith("smb:")) reader = smbOpenReader(path.substring(4), err);
         else { auto* lr = new LocalReader(); if (lr->open(path, err)) reader = lr; else delete lr; }
@@ -801,15 +817,35 @@ static void playerTask(void*) {
           if (s_pendingSeekMs) { if (src->seekMs(s_pendingSeekMs)) s_posMs = s_pendingSeekMs; s_pendingSeekMs = 0; } }
         else {
           Serial.printf("[speaker] can't play %s: %s\n", path.c_str(), err.c_str());
-          if (path.startsWith("kiwi://") && s_kiwiRetries < 5) {   // slot may not be free yet after a switch: retry, don't give up
+          if ((path.startsWith("http://") || path.startsWith("https://")) && s_streamRetries < 8 && !s_cmd) {
+            // Radio must not die on one refused connect (Wayne 2026-12-21:
+            // SomaFM played, then "stream didn't answer" and silence).
+            // Backoff 1.5/3/6/12/20s, rotate SomaFM mirror, keep error visible.
+            int waitS = s_streamRetries < 1 ? 2 : s_streamRetries < 2 ? 3 : s_streamRetries < 3 ? 6 : s_streamRetries < 5 ? 12 : 20;
+            s_streamRetries++;
+            { std::lock_guard<std::mutex> lk(s_mx); s_lastErr = err + " - retry " + String(s_streamRetries) + "/8"; }
+            Serial.printf("[radio] retry %d/8 in %d s (%s)\n", s_streamRetries, waitS, err.c_str());
+            for (int i = 0; i < waitS * 20 && !s_cmd; i++) vTaskDelay(pdMS_TO_TICKS(50));
+            if (!s_cmd) { std::lock_guard<std::mutex> lk(s_mx); queueStartLocked(); }
+          } else if (path.startsWith("kiwi://") && s_kiwiRetries < 5) {   // slot may not be free yet after a switch: retry, don't give up
             s_kiwiRetries++;
             Serial.printf("[kiwi] retry %d/5 in 1.5 s\n", s_kiwiRetries);
             for (int i = 0; i < 30 && !s_cmd; i++) vTaskDelay(pdMS_TO_TICKS(50));
             if (!s_cmd) { std::lock_guard<std::mutex> lk(s_mx); queueStartLocked(); }
           } else {
-            std::lock_guard<std::mutex> lk(s_mx);
-            if (++failures < (int)s_order.size() && s_at + 1 < (int)s_order.size()) { s_at++; queueStartLocked(); }   // try the next one
-            else { s_at = -1; s_opening = false; }
+            // Cap consecutive failures (3.6.69): rapid-skipping 271 songs on
+            // FR_DISK_ERR ended in abort(). Stop after 5, keep error visible.
+            if (++failures >= 5) {
+              std::lock_guard<std::mutex> lk(s_mx);
+              s_lastErr = err + " (stopped after 5 failures)";
+              s_at = -1; s_opening = false;
+              Serial.printf("[speaker] stopping after %d consecutive failures\n", failures);
+            } else {
+              vTaskDelay(pdMS_TO_TICKS(250));   // let the card settle between skips
+              std::lock_guard<std::mutex> lk(s_mx);
+              if (s_at + 1 < (int)s_order.size()) { s_at++; queueStartLocked(); }
+              else { s_at = -1; s_opening = false; }
+            }
           }
         }
       } else { std::lock_guard<std::mutex> lk(s_mx); s_at = -1; s_opening = false; }
@@ -832,10 +868,25 @@ static void playerTask(void*) {
     int n = src->read(buf, N);
     if (n > 0 && curIsKiwi()) { if (!s_kiwiGoodSince) s_kiwiGoodSince = millis();
       if (millis() - s_kiwiGoodSince > 10000) s_kiwiRetries = 0; }
+    if (n > 0 && s_streamRetries) { if (!s_streamGoodSince) s_streamGoodSince = millis();
+      if (millis() - s_streamGoodSince > 10000) { s_streamRetries = 0; s_streamGoodSince = 0; } }
     if (n <= 0) {                                    // the end of this song: on to the next, or stop
       bool wasKiwi = curIsKiwi();
-      delete src; src = nullptr; s_kiwiGoodSince = 0;
+      bool wasHttp = false;
+      { std::lock_guard<std::mutex> lk(s_mx);
+        wasHttp = s_at >= 0 && s_at < (int)s_order.size() &&
+                  (s_list[s_order[s_at]].startsWith("http://") || s_list[s_order[s_at]].startsWith("https://")); }
+      delete src; src = nullptr; s_kiwiGoodSince = 0; s_streamGoodSince = 0;
       if (s_cmd) continue;                           // a stop/switch is queued: let it win
+      if (wasHttp && s_streamRetries < 8) {          // radio stream dropped/underran: reconnect w/ backoff
+        int waitS = s_streamRetries < 1 ? 2 : s_streamRetries < 2 ? 3 : s_streamRetries < 3 ? 6 : s_streamRetries < 5 ? 12 : 20;
+        s_streamRetries++;
+        { std::lock_guard<std::mutex> lk(s_mx); s_lastErr = "stream dropped - retry " + String(s_streamRetries) + "/8"; }
+        Serial.printf("[radio] stream ended, retry %d/8 in %d s\n", s_streamRetries, waitS);
+        for (int i = 0; i < waitS * 20 && !s_cmd; i++) vTaskDelay(pdMS_TO_TICKS(50));
+        if (!s_cmd) { std::lock_guard<std::mutex> lk(s_mx); queueStartLocked(); continue; }
+        continue;
+      }
       if (wasKiwi && s_kiwiRetries < 5) {            // Kiwi dropped (too_busy, retune pause, network): reconnect
         s_kiwiRetries++;
         Serial.printf("[kiwi] stream ended, retry %d/5 in 1.5 s\n", s_kiwiRetries);

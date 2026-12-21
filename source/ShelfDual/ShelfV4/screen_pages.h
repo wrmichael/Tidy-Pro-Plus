@@ -9,7 +9,7 @@
 #include "daily_gen.h"
 #include "world_map.h"
 
-enum { P_STATUS, P_WATCH, P_NOW, P_EARTH, P_GPS, P_NEWS, P_AFFIRM, P_CLOCK, P_WXGRAPH, P_COLOR, P_TEMP, P_HISTORY, P_TODAY, P_COMIC, P_COUNT };
+enum { P_STATUS, P_WATCH, P_NOW, P_EARTH, P_GPS, P_NEWS, P_AFFIRM, P_CLOCK, P_WXGRAPH, P_COLOR, P_TEMP, P_HISTORY, P_TODAY, P_COMIC, P_HAMCLOCK, P_COUNT };
 static int page = P_STATUS;
 static uint32_t pageAt = 0, pageLen = 10000;
 static volatile bool nextPageNow = false;
@@ -414,6 +414,7 @@ static void drawNewsPage(uint32_t el) {
 }
 
 #if defined(SHELF_P4)
+#include "p4_ham.h"   // Ham Clock card data (band outlook)
 // ---- native 1024x600 rendering of clock/chart pages in the page area (24,24,640x320):
 // AA fonts, color gradients, smooth AA lines instead of the 128x64 mirror scaled 5x.
 namespace nat {
@@ -428,8 +429,8 @@ static void title(const char*t,const char*r=nullptr){
   if(r){int w=textW(r,u8g2_font_helvB18_tf); text(AX+AW-22-w,AY+18,r,u8g2_font_helvB18_tf,ACC(),rgb(14,30,46));}
   gradV(AX+22,AY+58,AW-44,3,ACC(),rgb(0,90,110));
 }
-static void center(int y,const char*t,const uint8_t*f,uint16_t c,int scale=1){
-  int w=textW(t,f,scale); text(AX+(AW-w)/2,y,t,f,c,rgb(10,22,36),scale);
+static void center(int y,const char*t,const uint8_t*f,uint16_t c,int scale=1,uint16_t bgc=0){
+  int w=textW(t,f,scale); text(AX+(AW-w)/2,y,t,f,c,bgc?bgc:rgb(10,22,36),scale);
 }
 static int natLastPage=-1; static uint32_t natLastFull=0;
 static bool watch(){
@@ -456,6 +457,10 @@ static bool watch(){
   hand(hr*(float)M_PI/6,R*0.52f,INKc(),11); hand(mn*(float)M_PI/30,R*0.78f,INKc(),8);
   hand(sec*(float)M_PI/30,R*0.86f,RED(),3.5f);
   discAA(cx,cy,9,GOLD()); discAA(cx,cy,4,rgb(20,30,40));
+  // Present the dial on its own (3.6.69): batching dial+calendar/time strip
+  // into one big union present each second left a tear line through the
+  // calendar/time column as scanout crossed the copy frontier.
+  if(batchDepth>0){ endBatch(); beginBatch(); }
   char b[48]; int dx=AX+360;
   gradV(dx,AY+248,260,40,rgb(7,15,26),rgb(6,12,22));
   snprintf(b,sizeof b,"%d:%02d:%02d %s",t.tm_hour%12?t.tm_hour%12:12,t.tm_min,t.tm_sec,t.tm_hour<12?"AM":"PM");
@@ -486,6 +491,7 @@ static bool clock(){
   for(int sec=from;sec<=t.tm_sec;sec++){float a=sec*(float)M_PI/30;
     discAA(cx+sinf(a)*R,cy-cosf(a)*R,4.2f,sec>53?RED():ACC());}
   lastSec=t.tm_sec;
+  if(batchDepth>0){ endBatch(); beginBatch(); }   // arc dots present apart from seconds strip (tear line)
   gradV((int)cx-52,AY+206,104,36,rgb(8,18,30),rgb(7,15,26));
   snprintf(b,sizeof b,":%02d",t.tm_sec);
   int w=textW(b,u8g2_font_helvB24_tf); text((int)cx-w/2,AY+208,b,u8g2_font_helvB24_tf,ACC(),rgb(8,18,30));
@@ -627,9 +633,9 @@ static bool status(){
   return true;
 }
 
-static int wrapText(int x,int y,int maxW,const char*t,const uint8_t*f,uint16_t c,int lh,int maxY){
+static int wrapText(int x,int y,int maxW,const char*t,const uint8_t*f,uint16_t c,int lh,int maxY,uint16_t bgc=0){
   String line, word;
-  auto flush=[&](){ if(line.length()&&y<maxY){ text(x,y,line.c_str(),f,c,rgb(9,20,34),1,maxW); y+=lh; line=""; } };
+  auto flush=[&](){ if(line.length()&&y<maxY){ text(x,y,line.c_str(),f,c,bgc?bgc:rgb(9,20,34),1,maxW); y+=lh; line=""; } };
   for(const char* p=t;;p++){
     if(*p==' '||*p=='\0'){
       if(word.length()){
@@ -740,6 +746,68 @@ static bool comic(){
   center(AY+AH-36,"xkcd.com - CC BY-NC 2.5 (title + alt text; art on the web)",u8g2_font_6x10_tf,DIMc());
   return true;
 }
+
+// Color of the Day, themed in the day's own color (Wayne: "color of the day
+// might as well be in the theme of the color its the day of"). Background is
+// the color; text black or white, whichever contrasts better by relative
+// luminance (WCAG ratio), so light colors (Cream, Lemon) get dark text and
+// dark ones (Navy, Eggplant) get white.
+static bool colorPage(){
+  int c=todaysColor();
+  int R=DAILY_COLOR_RGB[c][0], G=DAILY_COLOR_RGB[c][1], B=DAILY_COLOR_RGB[c][2];
+  auto lin=[](int v){ float f=v/255.0f; return f<=0.03928f?f/12.92f:powf((f+0.055f)/1.055f,2.4f); };
+  float lum=0.2126f*lin(R)+0.7152f*lin(G)+0.0722f*lin(B);
+  float vsBlack=(lum+0.05f)/0.05f, vsWhite=1.05f/(lum+0.05f);
+  bool dark=vsBlack>=vsWhite;                       // dark text on light color
+  uint16_t ink=dark?rgb(18,18,22):rgb(255,255,255);
+  uint16_t dim=dark?rgb(52,52,60):rgb(228,232,238);
+  uint16_t bgc=rgb(R,G,B);
+  auto shade=[&](float k){ return rgb(min(255,(int)(R*k)),min(255,(int)(G*k)),min(255,(int)(B*k))); };
+  gradV(AX,AY,AW,AH,shade(1.12f),shade(0.82f));     // the color, gently graded
+  center(AY+26,"COLOR OF THE DAY",u8g2_font_helvB18_tf,dim,1,bgc);
+  // name as big as fits
+  const char* nm=DAILY_COLOR_NAMES[c];
+  int scale=textW(nm,u8g2_font_helvB24_tf,3)<=AW-70?3:(textW(nm,u8g2_font_helvB24_tf,2)<=AW-70?2:1);
+  int nw=textW(nm,u8g2_font_helvB24_tf,scale);
+  // paint dot beside the name, ringed in the text color so it reads on itself
+  float dotR=scale==3?26:(scale==2?19:13);
+  discAA(AX+(AW-nw)/2-46,AY+118,dotR,bgc);
+  ringAA(AX+(AW-nw)/2-46,AY+118,dotR,ink,3);
+  text(AX+(AW-nw)/2,AY+118-18*scale,nm,u8g2_font_helvB24_tf,ink,bgc,scale);
+  char hex[40]; snprintf(hex,sizeof hex,"#%02X%02X%02X",R,G,B);
+  center(AY+178,hex,u8g2_font_helvB18_tf,dim,1,bgc);
+  // meaning, wrapped, centered-ish block
+  wrapText(AX+70,AY+222,AW-140,DAILY_COLOR_MEANINGS[c],u8g2_font_helvR18_tf,ink,30,AY+AH-18,bgc);
+  return true;
+}
+// Ham Clock as a home-page frame like the other clock (Wayne): UTC time +
+// band outlook tiles (green/yellow/red); tap the card for the full screen.
+static bool hamclock(){
+  hamStart(HAM_CLOCK);                              // no-op if fresh/busy
+  bg(); title("HAM CLOCK","tap for full screen");
+  time_t now=time(nullptr); struct tm u; gmtime_r(&now,&u);
+  char b[48]; snprintf(b,sizeof b,"%02d:%02d UTC",u.tm_hour,u.tm_min);
+  text(AX+22,AY+70,b,u8g2_font_helvB24_tf,GOLD(),rgb(12,26,42),2);
+  auto outlook=hamBandOutlook();
+  if(outlook.empty()){
+    center(AY+190,hamBusy(HAM_CLOCK)?"Fetching propagation from NOAA SWPC...":"No propagation data yet - tap for Ham Clock.",
+           u8g2_font_helvB18_tf,DIMc());
+    return true;
+  }
+  const uint16_t COL[4]={rgb(220,50,40),rgb(240,200,40),rgb(60,200,90),rgb(30,160,70)};
+  for(size_t i=0;i<outlook.size()&&i<9;i++){
+    int tx=AX+22+(int)(i%3)*205, ty=AY+140+(int)(i/3)*58;
+    int lv=outlook[i].level<0?0:outlook[i].level>3?3:outlook[i].level;
+    fill(tx,ty,192,50,COL[lv],false);
+    text(tx+12,ty+6,outlook[i].band.c_str(),u8g2_font_helvB18_tf,rgb(10,10,10),COL[lv],1,110);
+    text(tx+12,ty+28,outlook[i].cond.c_str(),u8g2_font_6x10_tf,rgb(10,10,10),COL[lv],1,168);
+    for(int seg=0;seg<4;seg++)
+      fill(tx+128+seg*15,ty+8,11,10,seg<=lv?rgb(10,10,10):rgb(90,90,90),false);
+  }
+  flush(AX+22,AY+140,AW-44,174);
+  return true;
+}
+
 // Cheap content signature per slow page: redraw only when what's shown
 // actually changes (3.6.36). The old every-4s full bg+text redraw of static
 // pages (Comic/History/Today) was the double-draw flicker in Wayne's video.
@@ -757,6 +825,8 @@ static uint32_t sig(int p){
       break;
     case P_WXGRAPH: { static float v[WX_HOURS]; uint32_t st=0; int n=wxHistoryCopy(v,WX_HOURS,&st);
       mix(n); mix(st); if(n&&isfinite(v[n-1])) mix((uint32_t)lroundf(v[n-1]*2)); break; }
+    case P_COLOR: mix(todaysColor()); break;
+    case P_HAMCLOCK: mix(hamVersion(HAM_CLOCK)); mix(millis()/60000); break;
     case P_HISTORY: { static char ev[1][HIST_LEN]; int n=historyCopy(ev,1);
       mix(n); if(n) mix(strlen(ev[0])); break; }
     case P_TODAY: { struct tm tm_; localNow(&tm_); mix(tm_.tm_yday); mix(tm_.tm_year); break; }
@@ -771,14 +841,14 @@ static bool draw(int p){
   bool r=false;
   p4lcd::Batch batch;   // compose whole page in shadow, present once
   switch(p){case P_WATCH:r=watch();break;case P_CLOCK:r=clock();break;
-    case P_HISTORY: case P_TODAY: case P_COMIC:
+    case P_HISTORY: case P_TODAY: case P_COMIC: case P_COLOR: case P_HAMCLOCK:
     case P_WXGRAPH: case P_TEMP: case P_STATUS: {
       bool force = p!=natLastPage || pageAreaDirty || millis()-lastDrawAt>120000;
       if(!force && millis()-lastCheck<1000){ r=true; break; }
       lastCheck=millis();
       uint32_t s=sig(p);
       if(force || s!=lastSig){ lastSig=s; lastDrawAt=millis();
-        r = p==P_WXGRAPH?wx():p==P_TEMP?temp():p==P_HISTORY?history():p==P_TODAY?todayIs():p==P_COMIC?comic():status(); }
+        r = p==P_WXGRAPH?wx():p==P_TEMP?temp():p==P_HISTORY?history():p==P_TODAY?todayIs():p==P_COMIC?comic():p==P_COLOR?colorPage():p==P_HAMCLOCK?hamclock():status(); }
       else r=true;   // unchanged: keep what's on screen (no redraw at all)
       break; }
     default:return false;}
@@ -792,7 +862,7 @@ static bool draw(int p){
 static bool pageReady(int p) {
   switch (p) {
     case P_NOW: return nowPlayingRecent() && npName[0];   // a song, game, program, video or picture
-    case P_WATCH: case P_CLOCK: case P_AFFIRM: case P_COLOR: case P_EARTH: return clockOK();
+    case P_WATCH: case P_CLOCK: case P_AFFIRM: case P_COLOR: case P_EARTH: case P_HAMCLOCK: return clockOK();
     case P_WXGRAPH: return clockOK();
     case P_HISTORY: { static char t[1][HIST_LEN]; return clockOK() && historyCopy(t,1)>0; }
     case P_TODAY: return clockOK();
@@ -815,6 +885,7 @@ static uint32_t pageDuration(int p) {
     case P_HISTORY: return 14000;
     case P_TODAY: return 8000;
     case P_COMIC: return 12000;
+    case P_HAMCLOCK: return 9000;
     case P_NOW: return 10000;
     case P_AFFIRM: oled.setFont(u8g2_font_helvB12_tf); return max<uint32_t>(7000, passMs(oled.getUTF8Width(todaysAffirmation())));
     case P_COLOR: oled.setFont(u8g2_font_6x10_tf); return max<uint32_t>(7000, passMs(oled.getUTF8Width(DAILY_COLOR_MEANINGS[todaysColor()])));

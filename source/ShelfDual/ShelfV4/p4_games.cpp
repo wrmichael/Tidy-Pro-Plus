@@ -353,7 +353,8 @@ static void mzStep(){ mzPPX=mzPX;mzPPY=mzPY;for(int i=0;i<4;i++){mzPGX[i]=mzGX[i
 struct Rock{float x,y,vx,vy;int r;bool on;}; static Rock asRock[24];
 struct Shot{float x,y,vx,vy;int life;bool on;}; static Shot asShot[8];
 static float asX,asY,asVX,asVY,asAng; static int asLives,asWave; static uint32_t asFrameAt=0,asInvuln=0;
-static void asSpawn(int n){int made=0;for(auto&r:asRock){if(made>=n)break;if(r.on)continue;
+static void asSpawn(int n){if(n>10)n=10;int made=0;   // cap wave size (3.6.69 freeze audit)
+  for(auto&r:asRock){if(made>=n)break;if(r.on)continue;
   r.x=rnd(900)+60;r.y=rnd(360)+90;if(fabsf(r.x-asX)<160)r.x+=300;
   float a=rnd(628)/100.0f,sp=0.7f+rnd(12)/10.0f;r.vx=cosf(a)*sp;r.vy=sinf(a)*sp;r.r=42;r.on=true;made++;}}
 static void asReset(){asX=380;asY=280;asVX=asVY=0;asAng=-1.57f;asLives=3;asWave=1;
@@ -367,13 +368,13 @@ static void asStep(){asX+=asVX;asY+=asVY;asVX*=0.995f;asVY*=0.995f;
     if(r.x<0)r.x=760;if(r.x>760)r.x=0;if(r.y<50)r.y=510;if(r.y>510)r.y=50;
     if(millis()>asInvuln&&fabsf(r.x-asX)<r.r&&fabsf(r.y-asY)<r.r){
       if(--asLives<=0){gOver=true;gMsg="Ship lost - tap Restart";saveBest();return;}
-      gMsg=String(asLives)+" ships left";asX=380;asY=280;asVX=asVY=0;asInvuln=millis()+2500;}}
+      gMsg=String(asLives)+" ships left";asX=380;asY=280;asVX=asVY=0;asInvuln=millis()+2500;break;}}
   for(auto&s:asShot){if(!s.on)continue;s.x+=s.vx;s.y+=s.vy;if(--s.life<=0){s.on=false;continue;}
     for(auto&r:asRock){if(r.on&&fabsf(r.x-s.x)<r.r&&fabsf(r.y-s.y)<r.r){s.on=false;gScore+=r.r>30?20:r.r>18?50:100;
       if(r.r>16){int nr=r.r/2;float vx=r.vx,vy=r.vy,x=r.x,y=r.y;r.r=nr;r.vx=-vy*1.4f;r.vy=vx*1.4f;
         for(auto&q:asRock)if(!q.on){q={x,y,vy*1.4f,-vx*1.4f,nr,true};break;}}
       else r.on=false;break;}}}
-  if(!alive){asWave++;gMsg="Wave "+String(asWave);asSpawn(3+asWave);}
+  if(!alive){asWave++;gMsg="Wave "+String(asWave);asSpawn(3+asWave>10?10:3+asWave);}
 }
 // ---------- Deep Delve (Moria-like) ----------
 // Fog of war: unexplored is black, explored is dim memory, only the lit
@@ -1243,9 +1244,16 @@ static void drawHeader() {
 
 void gameDraw() {
   if (gKind < 0) return;
+  p4lcd::skipVsyncUntil = millis() + 60;   // input latency over tearing (3.6.69)
   p4lcd::Batch batch;
   p4lcd::mirrorOn = false;
-  p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BG);
+  // Partial present (3.6.69): background fill doesn't dirty the whole
+  // screen; primitives/header flush their own boxes, so present copies
+  // only the union (was: full 1.2MB copy+msync every tap/frame).
+  static int lastDrawnKind = -2;
+  p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BG, false);
+  if (gKind != lastDrawnKind) { lastDrawnKind = gKind; p4lcd::flush(0, 0, p4lcd::W, p4lcd::H); }
+  else p4lcd::flush(0, 52, p4lcd::W, 456);   // play area only; header/footer static
   switch (gKind) {
     case GAME_SNAKE: {
       p4lcd::fill(SN_X - 4, SN_Y - 4, SN_W * SN_CELL + 8, SN_H * SN_CELL + 8, PLATE, false);

@@ -39,6 +39,8 @@ inline bool dirtyValid = false;
 inline bool pageAreaDirty = true;        // native page must fully redraw (main/overlay covered it)
 inline uint32_t presentGen = 0;          // bumps on every present (act-repaint check)
 inline volatile uint32_t vsyncCount = 0; // DPI vsyncs seen (0 = callback not running)
+inline uint32_t vsyncWaitedAt = 0;       // last waitVsync() return (no double-wait)
+inline uint32_t skipVsyncUntil = 0;      // games: present now, responsiveness > tearing
 inline bool IRAM_ATTR vsyncCb(esp_lcd_panel_handle_t, esp_lcd_dpi_panel_event_data_t*, void*) {
   vsyncCount++; return false;   // ISR context: counter only, no millis/flash calls
 }
@@ -53,6 +55,7 @@ inline bool waitVsync(uint32_t timeoutMs) {
   // (icons/text) could spin the loop core for seconds without ever
   // letting idle/other tasks run. delay(1) hands the core over.
   while (vsyncCount == c && millis() - t0 < timeoutMs) delay(1);
+  vsyncWaitedAt = millis();
   return vsyncCount != c;
 }
 inline uint8_t last[1024];
@@ -126,7 +129,9 @@ inline void presentRect(int x, int y, int w, int h)
   // Present in blanking only for card-sized-or-bigger rects (the tear line
   // Wayne saw was across the clock card). Small flushes (text, icons) must
   // NOT each wait a frame: that was the 3.6.65 regression.
-  if (w >= 200 && h >= 80) waitVsync(20);
+  // Skip if caller just waited (visualizer) or games asked for immediacy:
+  // the double wait cost up to a whole extra frame (3.6.69).
+  if (w >= 120 && h >= 40 && millis() >= skipVsyncUntil && millis() - vsyncWaitedAt > 18) waitVsync(20);  // 3.6.69: smaller rects too (clock strip tear line)
   if (fb != realFb)
     for (int j = y; j < y + h; ++j) memcpy(realFb + (size_t)j * W + x0, fb + (size_t)j * W + x0, (x1 - x0) * 2);
   esp_cache_msync(realFb + (size_t)y * W + x0, (size_t)(h - 1) * W * 2 + (x1 - x0) * 2,
@@ -488,13 +493,49 @@ inline void ringAA(float cx, float cy, float r, uint16_t c, float width=2.0f){
   flush((int)(cx-ro)-2,(int)(cy-ro)-2,(int)(2*ro)+5,(int)(2*ro)+5);
 }
 inline void lineAA(float x0,float y0,float x1,float y1,uint16_t c,float width=2.0f){
+  // Scanline thick line (3.6.69): rasterize the quad per row, span-fill the
+  // interior, blend only the 1px edges, disc caps at the ends. The old
+  // version stamped a discAA every ~1-4px along the line: Roller Coaster
+  // alone was ~4,800 disc stamps/frame (rails+sleepers+posts), each taking
+  // the recursive drawLock -- 6 fps on hardware. This is O(rows + area).
   std::lock_guard<std::recursive_mutex> lk(drawLock()); if(!fb)return;
   float dx=x1-x0,dy=y1-y0,len=sqrtf(dx*dx+dy*dy);
-  float step=width>2?width*0.45f:0.9f;
-  int steps=len>step?(int)(len/step):1;
-  float r=width/2;
-  for(int s=0;s<=steps;s++){float t=(float)s/steps;
-    discAA(x0+dx*t,y0+dy*t,r,c);}
+  float r=width/2; if(r<0.4f)r=0.4f;
+  if(len<0.5f){ discAA(x0,y0,r,c); return; }
+  float nx=-dy/len*r, ny=dx/len*r;               // half-width normal
+  float qx[4]={x0+nx,x1+nx,x1-nx,x0-nx};
+  float qy[4]={y0+ny,y1+ny,y1-ny,y0-ny};
+  float yMin=qy[0],yMax=qy[0];
+  for(int i=1;i<4;i++){ if(qy[i]<yMin)yMin=qy[i]; if(qy[i]>yMax)yMax=qy[i]; }
+  int ya=(int)ceilf(yMin), yb=(int)floorf(yMax);
+  uint32_t c32=((uint32_t)c<<16)|c;
+  for(int y=ya;y<=yb;y++){
+    if(y<0||y>=H)continue;
+    float fx0=1e9f,fx1=-1e9f;
+    for(int e=0;e<4;e++){
+      int f=(e+1)&3;
+      float ey0=qy[e],ey1=qy[f];
+      if((y<ey0&&y<ey1)||(y>ey0&&y>ey1))continue;
+      float den=ey1-ey0;
+      float x=den!=0?qx[e]+(y-ey0)/den*(qx[f]-qx[e]):qx[e];
+      if(x<fx0)fx0=x; if(x>fx1)fx1=x;
+    }
+    if(fx1<fx0)continue;
+    int xa=(int)ceilf(fx0), xb=(int)floorf(fx1);
+    int ix0=xa+1, ix1=xb-1;
+    uint16_t*row=fb+(size_t)y*W;
+    if(ix1>=ix0){
+      int cx0=ix0<0?0:ix0, cx1=ix1>=W?W-1:ix1;
+      int n=cx1-cx0+1, i=cx0;
+      if(i&1){row[i++]=c;n--;}
+      uint32_t*r32=(uint32_t*)(row+i);
+      for(int k=0;k<n/2;k++)r32[k]=c32;
+      if(n&1)row[cx1]=c;
+    }
+    pxBlend(xa-1,y,c,(int)((fx0-(xa-1))*255)); pxBlend(xa,y,c,200);
+    pxBlend(xb+1,y,c,(int)(((xb+1)-fx1)*255)); pxBlend(xb,y,c,200);
+  }
+  discAA(x0,y0,r,c); discAA(x1,y1,r,c);          // round caps
   flush((int)min(x0,x1)-4,(int)min(y0,y1)-4,(int)fabsf(dx)+9,(int)fabsf(dy)+9);
 }
 inline void roundRect(int x,int y,int w,int h,int rad,uint16_t c){
@@ -524,7 +565,7 @@ inline void roundRect(int x,int y,int w,int h,int rad,uint16_t c){
 }
 
 struct Btn { int x, y, w, h; };
-inline bool inBtn(const Btn & b, int px, int py) { return px >= b.x && px < b.x + b.w && py >= b.y && py < b.y + b.h; }
+inline bool inBtn(const Btn & b, int px, int py) { return px >= b.x - 4 && px < b.x + b.w + 4 && py >= b.y - 4 && py < b.y + b.h + 4; }  // 4px finger tolerance
 // a rounded-ish button with its label in the middle
 inline void button(const Btn & b, const char * label, const uint8_t * font, uint16_t face, uint16_t ink, uint16_t edge)
 {

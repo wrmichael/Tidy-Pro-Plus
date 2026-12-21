@@ -393,6 +393,7 @@ bool shelfUiHeld() { return pageHeld; }
 void shelfUiToggleHold() { screenWake(); pageHeld = !pageHeld; holdNoteAt = millis() | 1; }
 void shelfUiShowSlide(int which) { screenWake(); page = which == 0 ? P_HISTORY : P_COMIC; pageAt = millis(); pageLen = pageDuration(page); pageHeld = true; holdNoteAt = millis() | 1; }
 void shelfUiStatusPage() { screenWake(); page = P_STATUS; pageAt = millis(); pageLen = pageDuration(P_STATUS); pageHeld = true; holdNoteAt = millis() | 1; }
+bool shelfUiOnHamClock() { return page == P_HAMCLOCK; }   // tap on the card opens full Ham Clock
 #endif
 
 // ------------------------------------------------------------ storage

@@ -679,10 +679,12 @@ static uint64_t fatTimeMs(WORD fdate, WORD ftime) {
   return (uint64_t)mktime(&t) * 1000ULL;
 }
 String fatPath(const String& path) {
+  FsGuard g;   // recursive: safe under LocalReader's guard
   if (!fatDrive[0] && !findDrive()) return String();
   return String(fatDrive) + (path.startsWith("/") ? path : "/" + path);
 }
 bool listDir(const String& path, std::vector<DirEnt>& out, size_t max) {
+  FsGuard g;   // FatFS has no thread safety: serialize vs player/web (3.6.69)
   if (!fatDrive[0] && !findDrive()) return false;
   String fp = String(fatDrive) + (path.startsWith("/") ? path : "/" + path);
   FF_DIR* d = (FF_DIR*)psAlloc.allocate(sizeof(FF_DIR));
@@ -708,6 +710,7 @@ bool listDir(const String& path, std::vector<DirEnt>& out, size_t max) {
 // Calls fn for each entry (name, size, is-folder) one at a time, holding nothing else in memory.
 // fn returns false to stop early.
 void forEachEntry(const String& path, const std::function<bool(const char*, uint64_t, bool)>& fn) {
+  FsGuard g;
   if (!fatDrive[0] && !findDrive()) return;
   String fp = String(fatDrive) + (path.startsWith("/") ? path : "/" + path);
   FF_DIR* d = (FF_DIR*)psAlloc.allocate(sizeof(FF_DIR));
