@@ -371,45 +371,137 @@ static void asStep(){asX+=asVX;asY+=asVY;asVX*=0.995f;asVY*=0.995f;
   if(!alive){asWave++;gMsg="Wave "+String(asWave);asSpawn(3+asWave);}
 }
 // ---------- Deep Delve (Moria-like) ----------
+// Fog of war: unexplored is black, explored is dim memory, only the lit
+// radius around the player is fully visible (monsters/items only when lit).
+// Torches/lanterns are pickups; the best light auto-equips and auto-switches
+// when its fuel runs out (Wayne 2026-12-21). Difficulty: Hobbit (easy),
+// Ranger (medium), Balrog (hard) - Aux button cycles, remembered in NVS.
 static const int DV_W=34,DV_H=16; static char dvMap[DV_H][DV_W+1];
 static int dvX,dvY,dvHP,dvDepth,dvGold; static uint8_t dvMon[DV_W*DV_H],dvMonHP[DV_W*DV_H];
+static uint8_t dvSeen[DV_W*DV_H];
+static int dvDiff=-1;   // 0 Hobbit 1 Ranger 2 Balrog
+static const char* DV_DIFF[3]={"Hobbit","Ranger","Balrog"};
+static int dvMaxHP(){return dvDiff==0?36:dvDiff==1?26:20;}
+static int dvTorches=0,dvLanterns=0,dvFuel=0,dvLightKind=0;   // kind 0 none 1 torch 2 lantern
+static int dvRadius(){return dvLightKind==2?6:dvLightKind==1?4:2;}
+static void dvAutoLight(bool announce){
+  if(dvFuel>0&&dvLightKind)return;
+  if(dvLanterns>0){dvLanterns--;dvLightKind=2;dvFuel=140;if(announce)gMsg="Lantern lit (auto)";}
+  else if(dvTorches>0){dvTorches--;dvLightKind=1;dvFuel=70;if(announce)gMsg="Torch lit (auto)";}
+  else{dvLightKind=0;dvFuel=0;if(announce)gMsg="Your light died - darkness!";}
+}
+static bool dvVisible(int x,int y){
+  int dx=x-dvX,dy=y-dvY,r=dvRadius();
+  if(dx*dx+dy*dy>r*r+2)return false;
+  int steps=abs(dx)>abs(dy)?abs(dx):abs(dy); if(!steps)return true;
+  for(int i=1;i<steps;i++){int cx=dvX+dx*i/steps,cy=dvY+dy*i/steps;
+    if(dvMap[cy][cx]=='#')return false;}   // walls block sight (the wall itself shows)
+  return true;
+}
+static void dvMarkSeen(){for(int y=0;y<DV_H;y++)for(int x=0;x<DV_W;x++)
+  if(dvVisible(x,y))dvSeen[y*DV_W+x]=1;}
 static void dvGen(){for(int y=0;y<DV_H;y++){for(int x=0;x<DV_W;x++)dvMap[y][x]='#';dvMap[y][DV_W]=0;}
-  memset(dvMon,0,sizeof dvMon);
+  memset(dvMon,0,sizeof dvMon);memset(dvSeen,0,sizeof dvSeen);
   int x=2,y=2;dvX=x;dvY=y;
   for(int i=0;i<420;i++){dvMap[y][x]='.';int d=rnd(4);x+=d==1?-1:d==2?1:0;y+=d==0?-1:d==3?1:0;
     if(x<1)x=1;if(x>DV_W-2)x=DV_W-2;if(y<1)y=1;if(y>DV_H-2)y=DV_H-2;}
-  // rooms
   for(int r=0;r<6;r++){int rx=1+rnd(DV_W-8),ry=1+rnd(DV_H-5);
     for(int j=0;j<3;j++)for(int i=0;i<6;i++)dvMap[ry+j][rx+i]='.';}
   dvMap[dvY][dvX]='.';
   auto place=[&](char c,int n){int k=0,g=0;while(k<n&&g++<500){int px=1+rnd(DV_W-2),py=1+rnd(DV_H-2);
     if(dvMap[py][px]=='.'&&!(px==dvX&&py==dvY)){dvMap[py][px]=c;k++;}}};
-  place('>',1);place('$',6+dvDepth);place('!',3);
-  int nm=5+dvDepth*2;for(int i=0,g=0;i<nm&&g<500;g++){int px=1+rnd(DV_W-2),py=1+rnd(DV_H-2);
+  place('>',1);place('$',6+dvDepth);place('!',dvDiff==0?4:dvDiff==1?3:2);
+  place('t',2);place('L',1);place('+',3);   // torches, a lantern, doors
+  int nm=(dvDiff==0?3:dvDiff==1?5:7)+dvDepth*(dvDiff==0?1:dvDiff==1?2:3);
+  for(int i=0,g=0;i<nm&&g<500;g++){int px=1+rnd(DV_W-2),py=1+rnd(DV_H-2);
     if(dvMap[py][px]=='.'&&abs(px-dvX)+abs(py-dvY)>6&&!dvMon[py*DV_W+px]){
-      dvMon[py*DV_W+px]=1+rnd(3);dvMonHP[py*DV_W+px]=3+dvDepth+rnd(4);i++;}}
+      dvMon[py*DV_W+px]=1+rnd(3);
+      dvMonHP[py*DV_W+px]=(dvDiff==0?2:3)+dvDepth+rnd(4);i++;}}
+  dvMarkSeen();
 }
-static void dvReset(){dvHP=24;dvDepth=1;dvGold=0;gScore=0;dvGen();}
+static void dvReset(){
+  if(dvDiff<0){Preferences pr;dvDiff=0;
+    if(pr.begin("games",true)){dvDiff=pr.getInt("delveDiff",0);pr.end();}
+    if(dvDiff<0||dvDiff>2)dvDiff=0;}
+  dvHP=dvMaxHP();dvDepth=1;dvGold=0;gScore=0;
+  dvTorches=2;dvLanterns=0;dvFuel=0;dvLightKind=0;dvAutoLight(false);
+  gMsg=String(DV_DIFF[dvDiff])+" mode - find the stairs >";
+  dvGen();
+}
+static void dvCycleDiff(){dvDiff=(dvDiff+1)%3;
+  Preferences pr;if(pr.begin("games",false)){pr.putInt("delveDiff",dvDiff);pr.end();}
+  dvReset();}
+static void dvBurn(){if(dvLightKind&&--dvFuel<=0){dvLightKind=0;dvAutoLight(true);}}
 static void dvMove(int dx,int dy){int nx=dvX+dx,ny=dvY+dy;
   if(nx<0||ny<0||nx>=DV_W||ny>=DV_H||dvMap[ny][nx]=='#'){gMsg="Solid rock.";return;}
   int mi=ny*DV_W+nx;
-  if(dvMon[mi]){int dmg=2+rnd(5);dvMonHP[mi]-=dmg;
+  if(dvMon[mi]){int dmg=(dvDiff==0?3:2)+rnd(dvDiff==2?4:5);dvMonHP[mi]-=dmg;
     if(dvMonHP[mi]<=0){dvMon[mi]=0;int g=5+rnd(20)+dvDepth*3;dvGold+=g;gScore+=25+dvDepth*5;
       gMsg="Slain! +"+String(g)+" gold";}
     else gMsg="You hit for "+String(dmg);
   } else {dvX=nx;dvY=ny;char c=dvMap[ny][nx];
     if(c=='$'){int g=10+rnd(30);dvGold+=g;gScore+=10;dvMap[ny][nx]='.';gMsg="+"+String(g)+" gold";}
-    else if(c=='!'){dvHP+=8;if(dvHP>30)dvHP=30;dvMap[ny][nx]='.';gMsg="Potion! HP "+String(dvHP);}
-    else if(c=='>'){dvDepth++;gScore+=100;gMsg="Down to depth "+String(dvDepth);dvGen();return;}
+    else if(c=='!'){int heal=dvDiff==0?12:dvDiff==1?9:7;dvHP+=heal;if(dvHP>dvMaxHP())dvHP=dvMaxHP();
+      dvMap[ny][nx]='.';gMsg="Potion! HP "+String(dvHP);}
+    else if(c=='t'){dvTorches++;dvMap[ny][nx]='.';gMsg="Picked up a torch ("+String(dvTorches)+" spare)";
+      if(!dvLightKind)dvAutoLight(true);}
+    else if(c=='L'){dvLanterns++;dvMap[ny][nx]='.';gMsg="Picked up a lantern!";
+      if(dvLightKind<2){if(dvLightKind==1)dvTorches++;dvFuel=0;dvLightKind=0;dvAutoLight(true);}}
+    else if(c=='>'){dvDepth++;gScore+=100;gMsg="Down to depth "+String(dvDepth);dvBurn();dvGen();return;}
+    else if(c=='+')gMsg="Through the door...";
     else gMsg="";}
-  // monsters shuffle toward player if close
+  dvBurn();
   static uint8_t nm[DV_W*DV_H];memcpy(nm,dvMon,sizeof nm);
   for(int y=0;y<DV_H;y++)for(int x=0;x<DV_W;x++){int i=y*DV_W+x;if(!dvMon[i])continue;
-    if(abs(x-dvX)+abs(y-dvY)<=1){int dmg=1+rnd(3)+dvDepth/3;dvHP-=dmg;gMsg="Monster hits you for "+String(dmg);
-      if(dvHP<=0){gOver=true;gScore+=dvGold;gMsg="You died at depth "+String(dvDepth)+" - Restart";saveBest();return;}}
+    if(abs(x-dvX)+abs(y-dvY)<=1){int dmg=(dvDiff==0?0:dvDiff==1?1:2)+rnd(3)+dvDepth/3;if(dmg<1)dmg=1;
+      dvHP-=dmg;gMsg="Monster hits you for "+String(dmg);
+      if(dvHP<=0){gOver=true;gScore+=dvGold;gMsg="You died at depth "+String(dvDepth)+" ("+DV_DIFF[dvDiff]+") - Restart";saveBest();dvMarkSeen();return;}}
     else if(abs(x-dvX)+abs(y-dvY)<7&&rnd(2)){int mx=x+(dvX>x?1:dvX<x?-1:0),my=y+(dvY>y?1:dvY<y?-1:0);
       if(dvMap[my][mx]!='#'&&!nm[my*DV_W+mx]&&!(mx==dvX&&my==dvY)){nm[my*DV_W+mx]=dvMon[i];dvMonHP[my*DV_W+mx]=dvMonHP[i];nm[i]=0;}}}
   memcpy(dvMon,nm,sizeof nm);
+  dvMarkSeen();
+}
+// Original drawn tiles (Amiga-style stonework, no copied assets). dim=true
+// renders the explored-memory version.
+static uint16_t dvC(uint16_t c,bool dim){return dim?p4lcd::blend565(c,BLACK,64):c;}
+static void dvTile(int px,int py,char c,bool dim,int x,int y){
+  using namespace p4lcd;
+  if(c=='#'){ // brick wall: courses, offset joints, lit top edge
+    fill(px,py,20,26,dvC(0x39E7,dim),false);
+    for(int r=0;r<4;r++){int ry=py+r*7;
+      fill(px,ry,20,1,dvC(0x18C3,dim),false);
+      int jx=px+((r%2)?5:13);fill(jx,ry,1,7,dvC(0x18C3,dim),false);}
+    fill(px,py,20,2,dvC(0x6B4D,dim),false);
+    return;}
+  // flagstone floor, deterministic per-cell shade + speckle
+  uint32_t h=(uint32_t)(x*2654435761u^y*40503u);
+  fill(px,py,20,26,dvC((x+y)%2?0x2104:0x2945,dim),false);
+  fill(px,py,20,1,dvC(0x1082,dim),false);fill(px,py,1,26,dvC(0x1082,dim),false);
+  fill(px+3+(h%13),py+4+((h>>4)%17),2,2,dvC(0x39E7,dim),false);
+  if(dim)return;   // memory shows terrain only, not items
+  if(c=='$'){discAA(px+7,py+16,4,0xFFE0);discAA(px+13,py+11,4,0xFD20);discAA(px+10,py+19,4,0xFFE0);}
+  else if(c=='!'){roundRect(px+6,py+9,8,13,3,0xF81F);fill(px+8,py+5,4,5,0xC618,false);
+    discAA(px+9,py+13,2,0xFFFF);}
+  else if(c=='>'){for(int s=0;s<4;s++)fill(px+2+s*2,py+5+s*5,16-s*2,4,s%2?0x8C71:0xC618,false);}
+  else if(c=='+'){roundRect(px+3,py+2,14,23,2,0x8B45);fill(px+9,py+2,2,23,0x5A20,false);
+    fill(px+3,py+8,14,2,0x5A20,false);discAA(px+14,py+15,2,0xFFE0);}
+  else if(c=='t'){lineAA(px+10,py+23,px+10,py+11,0x8B45,3);
+    discAA(px+10,py+8,5,0xFD20);discAA(px+10,py+8,2,0xFFE0);}
+  else if(c=='L'){roundRect(px+5,py+7,10,15,2,0x5A20);fill(px+7,py+10,6,9,0xFFE0,false);
+    ringAA(px+10,py+5,3,0xC618,1.5f);}
+}
+static void dvMonster(int px,int py,int kind){
+  using namespace p4lcd;
+  if(kind==1){ // rat
+    discAA(px+10,py+16,7,0x8C71);discAA(px+16,py+13,4,0x8C71);
+    lineAA(px+4,py+19,px-1,py+23,0xF81F,2);discAA(px+17,py+12,1,0xF800);}
+  else if(kind==2){ // orc
+    discAA(px+10,py+11,7,0x2FE8);fill(px+1,py+6,4,3,0x2FE8,false);fill(px+15,py+6,4,3,0x2FE8,false);
+    discAA(px+7,py+10,1,0xF800);discAA(px+13,py+10,1,0xF800);
+    fill(px+6,py+15,8,2,0xFFFF,false);roundRect(px+5,py+18,10,7,2,0x5A20);}
+  else { // troll
+    discAA(px+10,py+10,8,0xA2FF);discAA(px+7,py+9,2,0xFFE0);discAA(px+13,py+9,2,0xFFE0);
+    fill(px+5,py+14,10,3,0xFFFF,false);roundRect(px+3,py+18,14,8,3,0x6020);}
 }
 
 // ---------- Invaders ----------
@@ -820,17 +912,23 @@ static void drawNewGame() {
       text(748,452,"Fire button shoots",F_INFO,DIM,0x0841); break; }
     case GAME_DELVE: {
       for(int y=0;y<DV_H;y++)for(int x=0;x<DV_W;x++){
-        int px=24+x*21,py=64+y*27;char c=dvMap[y][x];
-        if(c=='#')fill(px,py,20,26,0x2945,false);
-        else{fill(px,py,20,26,0x1082,false);
-          if(c=='$')text(px+4,py+3,"$",F_INFO,0xFFE0,0x1082);
-          if(c=='!')text(px+6,py+3,"!",F_INFO,0xF81F,0x1082);
-          if(c=='>')text(px+4,py+3,">",F_INFO,ACCENT,0x1082);}
+        int px=24+x*21,py=64+y*27;
+        bool vis=dvVisible(x,y);
+        if(!vis&&!dvSeen[y*DV_W+x]){fill(px,py,20,26,BLACK,false);continue;}
+        dvTile(px,py,dvMap[y][x],!vis,x,y);
         int mi=y*DV_W+x;
-        if(dvMon[mi])text(px+3,py+3,dvMon[mi]==1?"r":dvMon[mi]==2?"o":"T",F_INFO,0xF800,0x1082);
+        if(vis&&dvMon[mi])dvMonster(px,py,dvMon[mi]);
       }
-      text(24+dvX*21+3,64+dvY*27+3,"@",F_INFO,0xFFE0,0x1082);
-      drawPad(); break; }
+      {int px=24+dvX*21,py=64+dvY*27;   // hooded delver + light glow
+       discAA(px+10,py+13,13,p4lcd::blend565(0xFD20,BLACK,40));
+       discAA(px+10,py+9,6,0x07FF);discAA(px+10,py+10,4,0xFDC0);
+       roundRect(px+4,py+15,12,10,3,0x001F);}
+      drawPad();
+      text(748,420,dvLightKind==2?"Lantern lit":dvLightKind==1?"Torch lit":"Darkness!",F_INFO,
+           dvLightKind?WARN:0xF800,0x0841);
+      {char lb[64];snprintf(lb,sizeof lb,"fuel %d  spare T%d L%d",dvFuel,dvTorches,dvLanterns);
+       text(748,448,lb,F_INFO,DIM,0x0841);}
+      break; }
     case GAME_INVADERS: {
       const uint16_t AC[5]={0xF800,0xFD20,0xFFE0,0x07E0,0x07FF};
       for(int r=0;r<5;r++)for(int c=0;c<10;c++)if(ivAlien[r][c]){
@@ -1097,7 +1195,7 @@ static void drawHeader() {
   else if (gKind == GAME_MAZE)
     snprintf(b, sizeof b, "Score %d   Lives %d   Level %d   Best %d", gScore, mzLives, mzLevel, gBest[gKind]);
   else if (gKind == GAME_DELVE)
-    snprintf(b, sizeof b, "HP %d   Depth %d   Gold %d   Score %d", dvHP, dvDepth, dvGold, gScore);
+    snprintf(b, sizeof b, "%s  HP %d/%d  Depth %d  Gold %d  Score %d", DV_DIFF[dvDiff<0?0:dvDiff], dvHP, dvMaxHP(), dvDepth, dvGold, gScore);
   else if (gKind == GAME_ASTEROIDS || gKind == GAME_INVADERS || gKind == GAME_GALAGA)
     snprintf(b, sizeof b, "Score %d   Lives %d   Best %d", gScore,
              gKind == GAME_ASTEROIDS ? asLives : gKind == GAME_INVADERS ? ivLives : gdLives, gBest[gKind]);
@@ -1116,6 +1214,7 @@ static void drawHeader() {
                   : gKind == GAME_BLACKJACK ? "Hit"
                   : gKind == GAME_YAHTZEE ? "Roll"
                   : gKind == GAME_FROGGER ? (fgAI ? "AI: ON" : "AI plays")
+                  : gKind == GAME_DELVE ? "Mode: Hobbit/Ranger/Balrog"
                   : gKind == GAME_FLAPPY ? "Flap"
                   : gKind == GAME_BOMBER ? "Bomb"
                   : (gKind == GAME_SNAKE || gKind == GAME_BREAKOUT) ? (gPaused ? "Resume" : "Pause")
@@ -1386,6 +1485,7 @@ void gameAct(int code) {
       case GAME_FROGGER: fgAI = !fgAI; fgAIAt = millis() + 300;
         gMsg = fgAI ? "AI is driving - good luck, frog" : "Manual control"; break;
       case GAME_FLAPPY: flVY = -8.5f; break;
+      case GAME_DELVE: dvCycleDiff(); break;
       case GAME_BOMBER: if (bmBombX < 0) { bmBombX = bmX; bmBombY = bmY; bmBombAt = millis() + 1800; } break;
       case GAME_SNAKE: case GAME_BREAKOUT: gPaused = !gPaused; break;
       default: resetGame(); break;
