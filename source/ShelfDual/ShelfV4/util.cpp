@@ -487,7 +487,7 @@ void sendFileRanged(AsyncWebServerRequest* r, const String& p, bool download, bo
     // uncapped and could starve internal RAM until a mutex allocation aborted the
     // board (2026-12-20, async_tcp lock_init_generic). Cap all streams; big ones
     // (video/songs) still get the tighter limit, and the oldest gives way.
-    const size_t MAX_STREAMS = len > 256 * 1024 ? 2 : 6;
+    const size_t MAX_STREAMS = len > 256 * 1024 ? (lowMem() ? 2 : 4) : 6;  // PSRAM: audio + viz fetch + range probes
     while (streams.size() >= MAX_STREAMS) {             // the oldest stream gives way
       StreamGuard* old = streams.front();
       streams.erase(streams.begin());
@@ -521,7 +521,7 @@ void sendFileRanged(AsyncWebServerRequest* r, const String& p, bool download, bo
   auto st = std::make_shared<StreamState>();
   st->fh = f; st->base = start; st->len = len; st->small = small; st->guard = guard; st->t0 = millis();
   if (len > 256 * 1024 && !small)
-    st->ra = (uint8_t*)heap_caps_malloc(64 * 1024, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    st->ra = (uint8_t*)heap_caps_malloc(256 * 1024, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   AsyncWebServerResponse* res = r->beginResponse(mimeFor(p), len,
     [st](uint8_t* buf, size_t maxLen, size_t index) mutable -> size_t {
       if (index >= st->len) return 0;
@@ -533,7 +533,7 @@ void sendFileRanged(AsyncWebServerRequest* r, const String& p, bool download, bo
       int got = 0;
       if (st->ra) {
         if (index < st->raStart || index >= st->raStart + st->raLen) {
-          size_t fill = std::min((size_t)64 * 1024, st->len - index);
+          size_t fill = std::min((size_t)256 * 1024, st->len - index);
           { FsGuard g;   // SD/FatFS is not safe against the background scans/uploads without this
             if (st->fh.position() != st->base + index) st->fh.seek(st->base + index);
             got = st->fh.read(st->ra, fill); }
@@ -552,8 +552,12 @@ void sendFileRanged(AsyncWebServerRequest* r, const String& p, bool download, bo
       return got > 0 ? (size_t)got : 0;
     });
   res->addHeader("Accept-Ranges", "bytes");
-  // a versioned picture (?v=...) never changes under the same link: keep it (no reloading every visit)
-  res->addHeader("Cache-Control", immutable ? "public, max-age=31536000, immutable" : "no-cache");
+  // Songs/photos rarely change under the same name: let the browser cache
+  // and revalidate by size instead of re-streaming from the SD card on
+  // every play (slow starts after mass uploads, 2026-12-21).
+  String etag = String("\"") + size + "-" + (unsigned long)f.getLastWrite() + "\"";
+  res->addHeader("ETag", etag);
+  res->addHeader("Cache-Control", immutable ? "public, max-age=31536000, immutable" : "private, max-age=3600");
   if (ranged) { res->setCode(206); res->addHeader("Content-Range", String("bytes ") + start + "-" + end + "/" + size); }
   Serial.printf("[shelf] play/stream %s %s range %u-%u/%u mime %s\n", r->methodToString(), p.c_str(),
                 (unsigned)start, (unsigned)end, (unsigned)size, mimeFor(p));

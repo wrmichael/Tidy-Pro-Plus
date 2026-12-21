@@ -894,7 +894,8 @@ class ShelfHandler : public AsyncWebHandler {
     if (ESP.getFreeHeap() < 24 * 1024 && ESP.getMaxAllocHeap() < 8 * 1024 &&
         url != "/api/board/info" && url != "/log" && url != "/api/log" &&
         url != "/api/upload-chunk" && url != "/api/upload-status" && url != "/upload-folder" &&
-        url != "/update" && !url.startsWith("/api/board/update/")) {
+        url != "/update" && !url.startsWith("/api/board/update/") &&
+        !url.startsWith("/shared/")) {   // playback streams are stream-capped; 503-ing them reads as "music broken"
       Serial.printf("[shelf] low internal heap (%u free, largest %u): 503 for %s\n",
                     ESP.getFreeHeap(), ESP.getMaxAllocHeap(), url.c_str());
       sendErr(r, 503, "The board is short of memory right now. Try again in a moment.");

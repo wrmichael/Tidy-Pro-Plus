@@ -128,6 +128,19 @@ PATCHES = {
          "dropzone.addEventListener('drop', async (e) => {\n  e.preventDefault();\n  dropzone.style.borderColor = '';\n  uploadFiles(await droppedEntries(e.dataTransfer));\n});"),
         ('        uploadFiles(e.dataTransfer.files, cat.name);',
          '        droppedEntries(e.dataTransfer).then(entries => uploadFiles(entries, cat.name));'),
+        # 3.6.61: CRC-verified uploads, player error reporting, damaged-song badge
+        ('async function uploadChunked(file, category, relpath, onPct) {',
+         'const crcTab = (() => { const t = new Uint32Array(256); for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[i] = c >>> 0; } return t; })();\nasync function fileCrc(file) {\n  let crc = 0xFFFFFFFF; const CH = 1024 * 1024;\n  for (let o = 0; o < file.size; o += CH) {\n    const b = new Uint8Array(await file.slice(o, Math.min(file.size, o + CH)).arrayBuffer());\n    for (let i = 0; i < b.length; i++) crc = crcTab[(crc ^ b[i]) & 255] ^ (crc >>> 8);\n  }\n  return (crc ^ 0xFFFFFFFF) >>> 0;\n}\nasync function uploadChunked(file, category, relpath, onPct) {'),
+        ("  const qs = 'category=' + encodeURIComponent(category) + '&name=' + encodeURIComponent(file.name) +\n             '&relpath=' + encodeURIComponent(relpath || '') + '&total=' + file.size;",
+         "  const qs = 'category=' + encodeURIComponent(category) + '&name=' + encodeURIComponent(file.name) +\n             '&relpath=' + encodeURIComponent(relpath || '') + '&total=' + file.size + '&crc=' + await fileCrc(file);"),
+        ('      if (res.status === 409) { offset = Math.min(j.have || 0, file.size); continue; }',
+         "      if (res.status === 409) { offset = Math.min(j.have || 0, file.size); continue; }\n      if (res.status === 422) { offset = 0; if (++fails > 24) throw new Error('checksum mismatch'); continue; }"),
+        ('function playTrackFile(f, renderedIndex) {\n  musicIntentPlaying = true;\n  audio.src = f.url;\n  audio.play().catch(() => { /* superseded by a newer track before it started -- expected when skipping quickly */ });',
+         "function playTrackFile(f, renderedIndex) {\n  musicIntentPlaying = true;\n  const ext = (f.name.split('.').pop() || '').toLowerCase();\n  const mime = { opus: 'audio/ogg; codecs=opus', ogg: 'audio/ogg', oga: 'audio/ogg', mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac' }[ext];\n  const unplayable = mime && document.createElement('audio').canPlayType(mime) === '';\n  audio.src = f.url;\n  audio.play().catch(e => {\n    if (e && e.name === 'AbortError') return;   // superseded by a newer track\n    el('#miniTitle').textContent = (f.bad ? 'Damaged file - re-upload: '\n      : unplayable ? 'This browser cannot play ' + ext.toUpperCase() + ' (try Chrome, or the board speaker): '\n      : 'Could not play: ') + f.name;\n    setPlayPauseIcon(false);\n  });\n  if (f.bad || unplayable) setTimeout(() => {\n    if (audio.paused && state.currentTrackName === f.name)\n      el('#miniTitle').textContent = (f.bad ? 'Damaged file - re-upload: '\n        : 'This browser cannot play ' + ext.toUpperCase() + ' (try Chrome, or the board speaker): ') + f.name;\n  }, 1500);"),
+        ('          <span class="track-meta">${f.sizeLabel}</span>',
+         '          <span class="track-meta">${f.bad ? \'<b title="Header does not match the file type - re-upload this song">&#9888; damaged</b> \' : \'\'}${f.sizeLabel}</span>'),
+        ('    const res = await fetch(src);',
+         '    // Let playback get going first: fetching the whole song for the bars\n    // at the same moment as the <audio> range requests starves the start\n    // (slow load / failed start on a busy board, 2026-12-21).\n    await new Promise(r => setTimeout(r, 4000));\n    if (pcmViz.src !== src) return;\n    const res = await fetch(src);'),
     ],
     'board.js.gz': [
         ("// The Shelf for Heltec V4 (and V3): small touches on top of The Shelf's own page.",
@@ -214,6 +227,9 @@ def main():
         assert 'convertVideoForBoard' in app and "return 'video'" in app
         assert 'createMediaElementSource' in app and 'MediaRecorder' in app and 'extractWavSidecar' not in app
         assert 'droppedEntries' in app and 'uploadFilesOnce' in app and 'fails > 24' in app
+        assert 'fileCrc' in app and '&crc=' in app and 'checksum mismatch' in app
+        assert 'Let playback get going first' in app
+        assert 'cannot play' in app and 'Damaged file' in app and 'f.bad' in app
         assert 'Convert ${un} photo' in app and 'converted to JPEG - displays on the board' in app
         assert '(!unsupported && !out._scaled && out.size >= file.size)' in app and "state.category !== 'eQSL'" in app and 'uploadChunked(out, cat, out.name' in app
         assert "waitEvent(v, 'seeked'" not in app and 'await v.play()' in app  # playback capture, not seek

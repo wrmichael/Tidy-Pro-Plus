@@ -16,6 +16,7 @@
 #include <esp32s3/rom/miniz.h>
 #endif
 #include <algorithm>
+#include <map>
 
 static const char* PLAYS_FILE = DATA_ROOT "/play-counts.json";
 static const char* META_FILE  = DATA_ROOT "/music-meta.json";
@@ -179,6 +180,43 @@ struct ListState {
   ~ListState() { if (reader) musicReaders--; }
 };
 
+// A song whose header doesn't match its extension is corrupt (truncated or
+// hybrid mass-upload, wrong bytes under the name): flag it in the listing so
+// the web UI can mark it for re-upload instead of silently failing to play.
+// Cached by name+size+mtime; only the first bytes are read.
+static bool audioHeaderBad(const String& cat, const DirEnt& e) {
+  String ext = extOf(e.name); ext.toLowerCase();
+  static const char* const EXTS[] = {"mp3","opus","ogg","oga","wav","flac","m4a","aac","mid","midi",nullptr};
+  bool known = false; for (int i = 0; EXTS[i]; i++) if (ext == EXTS[i]) known = true;
+  if (!known) return false;
+  if (e.size < 1024) return true;
+  static std::map<String,bool> cache;
+  String key = cat + "/" + e.name + "|" + String((unsigned long long)e.size) + "|" + String((unsigned long long)e.mtimeMs);
+  auto it = cache.find(key);
+  if (it != cache.end()) return it->second;
+  uint8_t h[512]; int n = 0;
+  { FsGuard g; File f = store->open(catDir(cat) + "/" + e.name, FILE_READ);
+    if (f) { n = f.read(h, sizeof h); f.close(); } }
+  bool ok = false;
+  auto has = [&](const char* magic, int at) {
+    size_t m = strlen(magic); return n >= at + (int)m && !memcmp(h + at, magic, m); };
+  auto find = [&](const char* magic, int within) {
+    size_t m = strlen(magic);
+    for (int i = 0; i + (int)m <= n && i < within; i++) if (!memcmp(h + i, magic, m)) return true;
+    return false; };
+  if (ext == "mp3") ok = has("ID3", 0) || find("\xff\xfb", 256) || find("\xff\xf3", 256) || find("\xff\xf2", 256);
+  else if (ext == "opus") ok = has("OggS", 0) && find("OpusHead", 128);
+  else if (ext == "ogg" || ext == "oga") ok = has("OggS", 0);
+  else if (ext == "wav") ok = has("RIFF", 0) && has("WAVE", 8);
+  else if (ext == "flac") ok = has("fLaC", 0);
+  else if (ext == "m4a") ok = has("ftyp", 4);
+  else if (ext == "aac") ok = has("ADIF", 0) || has("ftyp", 4) || (n > 1 && h[0] == 0xFF && (h[1] & 0xF6) == 0xF0);
+  else if (ext == "mid" || ext == "midi") ok = has("MThd", 0);
+  if (cache.size() > 4096) cache.clear();
+  cache[key] = !ok;
+  return !ok;
+}
+
 static void entryJson(ListState& s, const DirEnt& e, String& o) {
   const String& cat = s.cat;
   String url = "/shared/" + cat + "/";
@@ -195,6 +233,7 @@ static void entryJson(ListState& s, const DirEnt& e, String& o) {
               (unsigned long long)e.mtimeMs, (unsigned long long)e.mtimeMs, fileKind(e.name).c_str(), jsonEsc(extOf(e.name)).c_str(),
               jsonEsc(url).c_str(), pc);
   if (isSongShelf(cat)) {
+    if (audioHeaderBad(cat, e)) out->print(",\"bad\":true");
     String art = thumbPath("album-art", cat, e.name);
     if (hasHash(s.haveArt, art.substring(art.lastIndexOf('/') + 1))) out->printf(",\"artUrl\":\"/data-files/album-art/%s?v=%llx-%x\"", art.substring(art.lastIndexOf('/') + 1).c_str(), (unsigned long long)e.mtimeMs, artGen());
     else out->print(",\"artUrl\":null");
@@ -393,6 +432,7 @@ void filesUploadDone(AsyncWebServerRequest* r) {
 struct ChunkCtx {
   uint32_t magic;
   int code;                    // 0 ok, else HTTP error to answer
+  uint32_t crc; bool hasCrc;
   uint64_t offset, total, have;
   size_t fill;
   uint32_t synced;
@@ -443,6 +483,40 @@ static bool chunkTarget(AsyncWebServerRequest* r, String& cat, String& finalPath
   }
   return finalPath.length() < 230;
 }
+// CRC32 (IEEE) of a whole file, streamed: mass uploads verify the landed
+// bytes against the browser's CRC before .part becomes the final file, so a
+// truncated/hybrid upload is rejected and retried, never listed as good.
+static uint32_t crc32Update(uint32_t crc, const uint8_t* d, size_t n) {
+  crc = ~crc;
+  for (size_t i = 0; i < n; i++) {
+    crc ^= d[i];
+    for (int k = 0; k < 8; k++) crc = (crc >> 1) ^ (0xEDB88320u & (uint32_t)-(int32_t)(crc & 1));
+  }
+  return ~crc;
+}
+static bool fileCrc32(const String& p, uint32_t& out) {
+  FsGuard g;
+  File f = store->open(p, FILE_READ);
+  if (!f) return false;
+  uint8_t buf[1024]; uint32_t crc = 0; int n;
+  while ((n = f.read(buf, sizeof buf)) > 0) crc = crc32Update(crc, buf, n);
+  f.close(); out = crc; return true;
+}
+// The .part sidecar records which file (total+CRC) the partial bytes belong
+// to. Resuming a stale .part from a different file under the same name used
+// to splice two files into one corrupt hybrid of exactly the right size.
+static bool partMatches(const String& part, uint64_t total, bool hasCrc, uint32_t crc) {
+  if (!hasCrc) return true;                       // old client: size-only resume
+  File f = store->open(part + ".meta", FILE_READ);
+  if (!f) return false;
+  char buf[48] = {0}; f.read((uint8_t*)buf, sizeof buf - 1); f.close();
+  unsigned long long t = 0; unsigned long c = 0;
+  return sscanf(buf, "%llu %lu", &t, &c) == 2 && t == total && (uint32_t)c == crc;
+}
+static void partWriteMeta(const String& part, uint64_t total, uint32_t crc) {
+  File f = store->open(part + ".meta", FILE_WRITE);
+  if (f) { f.printf("%llu %lu", (unsigned long long)total, (unsigned long)crc); f.close(); }
+}
 static uint64_t fileSizeOf(const String& p) {
   if (!store->exists(p)) return 0;
   File f = store->open(p, FILE_READ);
@@ -454,10 +528,14 @@ static bool chunkStatus(AsyncWebServerRequest* r) {
   String cat, finalPath, saved;
   if (!chunkTarget(r, cat, finalPath, saved)) { sendErr(r, 400, "Invalid category or name"); return true; }
   uint64_t total = r->hasParam("total") ? strtoull(r->getParam("total")->value().c_str(), nullptr, 10) : 0;
+  bool hasCrc = r->hasParam("crc");
+  uint32_t crc = hasCrc ? (uint32_t)strtoul(r->getParam("crc")->value().c_str(), nullptr, 10) : 0;
   uint64_t fin = fileSizeOf(finalPath);
   bool done = total && fin == total;
+  if (done && hasCrc) { uint32_t fc; done = fileCrc32(finalPath, fc) && fc == crc; }
   uint64_t have = done ? total : fileSizeOf(finalPath + ".part");
   if (have > total && total) have = 0;                 // stale .part from a different file
+  if (have && !partMatches(finalPath + ".part", total, hasCrc, crc)) have = 0;
   sendJson(r, 200, String("{\"have\":") + (unsigned long long)have + ",\"done\":" + (done ? "true" : "false") +
                    ",\"skipped\":" + (done ? "true" : "false") + "}");
   return true;
@@ -481,10 +559,19 @@ void chunkBody(AsyncWebServerRequest* r, uint8_t* data, size_t len, size_t index
     strlcpy(c->saved, saved.c_str(), sizeof c->saved);
     strlcpy(c->finalPath, finalPath.c_str(), sizeof c->finalPath);
     strlcpy(c->part, (finalPath + ".part").c_str(), sizeof c->part);
+    c->hasCrc = r->hasParam("crc");
+    c->crc = c->hasCrc ? (uint32_t)strtoul(r->getParam("crc")->value().c_str(), nullptr, 10) : 0;
     uint64_t fin = fileSizeOf(finalPath);
-    if (fin == c->total) { c->skipped = true; c->done = true; c->have = c->total; return; }
+    if (fin == c->total) {
+      uint32_t fc;
+      if (!c->hasCrc || (fileCrc32(finalPath, fc) && fc == c->crc)) {
+        c->skipped = true; c->done = true; c->have = c->total; return;
+      }   // same size, wrong bytes: fall through and re-upload over it
+    }
     uint64_t have = fileSizeOf(c->part);
-    if (have > c->total) { store->remove(c->part); have = 0; }
+    if (have > c->total || (have && !partMatches(c->part, c->total, c->hasCrc, c->crc))) {
+      store->remove(c->part); store->remove(String(c->part) + ".meta"); have = 0;
+    }
     if (c->offset > have) { c->code = 409; c->have = have; return; }   // client resyncs to have
     // offset <= have: fresh chunk, or a retry rewriting bytes already saved
     String dir = finalPath.substring(0, finalPath.lastIndexOf('/'));
@@ -496,6 +583,7 @@ void chunkBody(AsyncWebServerRequest* r, uint8_t* data, size_t len, size_t index
       return;
     }
     c->synced = (uint32_t)c->offset;
+    if (c->hasCrc) partWriteMeta(c->part, c->total, c->crc);
     if (c->offset == 0) Serial.printf("[shelf] chunk upload start %s/%s (%llu bytes)\n", c->cat, c->saved, (unsigned long long)c->total);
   }
   ChunkCtx* c = chunkOf(r);
@@ -513,10 +601,20 @@ void chunkBody(AsyncWebServerRequest* r, uint8_t* data, size_t len, size_t index
     if (c->fill && !writeBlockRetry(r->_tempFile, c->part, c->buf, c->fill, c->synced)) { c->code = 500; return; }
     c->fill = 0;
     r->_tempFile.flush(); r->_tempFile.close();
-    c->have = fileSizeOf(c->part);
-    if (c->offset + total >= c->total && c->have >= c->total) {
+    c->have = c->offset + total;
+    if (c->offset + total >= c->total) {
+      uint64_t partSize = fileSizeOf(c->part);
+      uint32_t pc = 0;
+      if (partSize != c->total || (c->hasCrc && (!fileCrc32(c->part, pc) || pc != c->crc))) {
+        Serial.printf("[shelf] chunk upload REJECT %s/%s size %llu/%llu crc %lu/%lu - discarding .part\n",
+                      c->cat, c->saved, (unsigned long long)partSize, (unsigned long long)c->total,
+                      (unsigned long)pc, (unsigned long)c->crc);
+        store->remove(c->part); store->remove(String(c->part) + ".meta");
+        c->code = 422; c->have = 0; return;
+      }
       if (store->exists(c->finalPath)) store->remove(c->finalPath);
       if (!store->rename(c->part, c->finalPath)) { c->code = 500; return; }
+      store->remove(String(c->finalPath) + ".part.meta");
       c->done = true; c->have = c->total;
       invalidateCounts();
       if (isSongShelf(String(c->cat))) markMusicDirty();
@@ -530,6 +628,10 @@ static bool chunkDone(AsyncWebServerRequest* r) {
   if (r->_tempFile) r->_tempFile.close();
   if (c->code == 409) {
     sendJson(r, 409, String("{\"have\":") + (unsigned long long)c->have + ",\"error\":\"resync\"}");
+    return true;
+  }
+  if (c->code == 422) {
+    sendJson(r, 422, "{\"have\":0,\"error\":\"checksum mismatch - re-upload from the start\"}");
     return true;
   }
   if (c->code) { sendErr(r, c->code, c->code == 403 ? "Read-only mode is on." : "Chunk upload failed; retrying is safe."); return true; }
@@ -710,9 +812,14 @@ function rel(f){let p=f.webkitRelativePath||f.name;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function fetchT(url,opts,ms){const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),ms);
  try{return await fetch(url,{...(opts||{}),signal:ctl.signal});}finally{clearTimeout(to);}}
+const crcTab=(()=>{const t=new Uint32Array(256);for(let i=0;i<256;i++){let c=i;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[i]=c>>>0;}return t;})();
+async function fileCrc(f){let crc=0xFFFFFFFF;const CH=1024*1024;
+ for(let o=0;o<f.size;o+=CH){const b=new Uint8Array(await f.slice(o,Math.min(f.size,o+CH)).arrayBuffer());
+  for(let i=0;i<b.length;i++)crc=crcTab[(crc^b[i])&255]^(crc>>>8);}
+ return (crc^0xFFFFFFFF)>>>0;}
 async function uploadChunked(f,rp){
  const CH=256*1024,qs='category='+encodeURIComponent($('cat').value)+'&name='+encodeURIComponent(f.name)
-  +'&relpath='+encodeURIComponent(rp||rel(f))+'&total='+f.size;
+  +'&relpath='+encodeURIComponent(rp||rel(f))+'&total='+f.size+'&crc='+await fileCrc(f);
  let offset=0;
  const status=async()=>{const st=await(await fetchT('/api/upload-status?'+qs,{},10000)).json();
   if(st.done)return st;offset=Math.min(st.have||0,f.size);return null;};
@@ -724,6 +831,7 @@ async function uploadChunked(f,rp){
    const res=await fetchT('/api/upload-chunk?'+qs+'&offset='+offset,{method:'POST',body:f.slice(offset,end)},60000);
    const j=await res.json().catch(()=>({}));
    if(res.status===409){offset=Math.min(j.have||0,f.size);continue;}
+   if(res.status===422){offset=0;if(++fails>24)return'failed';continue;}  // landed bytes failed CRC: resend whole file
    if(!res.ok)throw new Error(j.error||('HTTP '+res.status));
    if(j.done)return j.skipped?'skipped':'saved';
    offset=Math.max(end,Math.min(j.have||end,f.size));fails=0;
