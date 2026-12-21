@@ -449,14 +449,21 @@ static void pgStep(){pgBX+=pgVX;pgBY+=pgVY;
   if(pgPS>=7||pgAS>=7){gOver=true;gWon=pgPS>pgAS;gMsg=gWon?"You win!":"AI wins - Restart";saveBest();}
 }
 // ---------- Simon Says ----------
-static uint8_t smSeq[64]; static int smLen,smPos,smShow; static uint32_t smAt=0; static bool smInput=false;
+// Playback state machine: smLit is the pad currently lit (-1 = none/gap),
+// smAt is when the current phase ends. The old code derived "lit" in draw
+// from millis()>smAt after tick had already pushed smAt 520ms into the
+// future, so the lit condition was never true while a step played and the
+// pads never lit (Wayne: "does not seem to show what simon did").
+static uint8_t smSeq[64]; static int smLen,smPos,smShow,smLit=-1; static uint32_t smAt=0; static bool smInput=false;
 static const int SM_FREQ[4]={392,523,659,784};
-static void smTone(int i){int seg[2]={260,-40};std::vector<int> v(seg,seg+2);spkToneSegments(v,SM_FREQ[i]);}
-static void smReset(){smLen=1;smSeq[0]=rnd(4);smPos=0;smShow=0;smInput=false;smAt=millis()+700;gMsg="Watch...";}
-static void smTap(int i){if(!smInput||gOver)return;smTone(i);
+static int smLitMs(){int ms=450-(smLen-1)*15;return ms<260?260:ms;}   // speeds up per round
+static int smGapMs(){int ms=150-(smLen-1)*5;return ms<90?90:ms;}
+static void smTone(int i,int ms){int seg[2]={ms,-40};std::vector<int> v(seg,seg+2);spkToneSegments(v,SM_FREQ[i]);}
+static void smReset(){smLen=1;smSeq[0]=rnd(4);smPos=0;smShow=0;smLit=-1;smInput=false;smAt=millis()+700;gMsg="Watch...";}
+static void smTap(int i){if(!smInput||gOver)return;smTone(i,260);smLit=i;smAt=millis()+260;
   if(i!=smSeq[smPos]){gOver=true;gMsg="Wrong pad - Restart";saveBest();return;}
   if(++smPos>=smLen){gScore=smLen*50;smLen++;if(smLen>64)smLen=64;smSeq[smLen-1]=rnd(4);
-    smPos=0;smShow=0;smInput=false;smAt=millis()+800;gMsg="Watch...";}}
+    smPos=0;smShow=0;smLit=-1;smInput=false;smAt=millis()+800;gMsg="Watch...";}}
 // ---------- Falling Blocks ----------
 static uint8_t tbWell[20][10]; static int tbX,tbY,tbRot,tbKind,tbNext; static uint32_t tbStepAt=0;
 static const uint8_t TB_SHAPE[7][4][4]={
@@ -479,14 +486,32 @@ static void tbLock(){for(int y=0;y<4;y++)for(int x=0;x<4;x++)if(tbCell(tbKind,tb
 static void tbDrop(bool hard){if(gOver)return;if(hard){while(!tbHit(tbX,tbY+1,tbRot))tbY++;tbLock();}
   else if(!tbHit(tbX,tbY+1,tbRot))tbY++;else tbLock();}
 // ---------- Frogger ----------
-static int fgX,fgY,fgLives,fgHome; static uint32_t fgFrameAt=0;
-static void fgReset(){fgX=6;fgY=11;fgLives=3;fgHome=0;fgFrameAt=millis();}
-static int fgLaneOff(int row){int sp=(row%3)+1;int dir=row%2?1:-1;
-  return (int)((millis()/140*sp*dir)%13+13)%13;}
-static bool fgDanger(int x,int y){if(y<1||y>9)return false;
-  int o=fgLaneOff(y);int v=(x+o)%13;return v==0||v==1||v==6||v==7;}
+// Lane period was 140/(1..3) ms per cell (fastest 47ms: unplayable, Wayne
+// "way too fast lol"). Now 700/580/460ms per cell at level 1, -45ms per
+// frog home, floor 240ms. AI demo: timing lookahead, can still die.
+static int fgX,fgY,fgLives,fgHome; static uint32_t fgFrameAt=0,fgAIAt=0,fgCarryAt=0;
+static bool fgAI=false;
+static void fgReset(){fgX=6;fgY=11;fgLives=3;fgHome=0;fgAI=false;fgFrameAt=millis();fgAIAt=millis()+600;fgCarryAt=millis();}
+static int fgPeriod(int row){int ms=700-(row%3)*120-fgHome*45;return ms<240?240:ms;}
+static int fgLaneOffAt(int row,uint32_t t){int dir=row%2?1:-1;
+  return (int)(((int64_t)(t/fgPeriod(row))*dir)%13+13)%13;}
+static int fgLaneOff(int row){return fgLaneOffAt(row,millis());}
+static bool fgDangerAt(int x,int y,uint32_t t){if(y<1||y>9||x<0||x>12)return x<0||x>12;
+  int o=fgLaneOffAt(y,t);int v=(x+o)%13;bool veh=(v==0||v==1||v==6||v==7);
+  return y<5?!veh:veh;}   // river: danger = not on a log; road: danger = vehicle
+static bool fgDanger(int x,int y){return fgDangerAt(x,y,millis());}
+static bool fgSafeSoon(int x,int y){uint32_t t=millis();
+  return !fgDangerAt(x,y,t)&&!fgDangerAt(x,y,t+300)&&!fgDangerAt(x,y,t+600);}
+static void fgMove(int dx,int dy);
+static void fgAIThink(){   // prefer up, then sideways to safety, else wait
+  if(fgSafeSoon(fgX,fgY-1)){fgMove(0,-1);return;}
+  int side=fgX<6?1:-1;
+  if(fgSafeSoon(fgX+side,fgY)){fgMove(side,0);return;}
+  if(fgSafeSoon(fgX-side,fgY)){fgMove(-side,0);return;}
+  if(!fgSafeSoon(fgX,fgY)&&fgY<11)fgMove(0,1);   // retreat if doomed here
+}
 static void fgStep(){ // river rows 1..4 carry, road 6..9 kill
-  if(fgY>=1&&fgY<=4){if(!fgDanger(fgX,fgY)){if(--fgLives<=0){gOver=true;gMsg="Splash! Restart";saveBest();}
+  if(fgY>=1&&fgY<=4){if(fgDanger(fgX,fgY)){if(--fgLives<=0){gOver=true;gMsg="Splash! Restart";saveBest();}
       else{fgX=6;fgY=11;gMsg=String(fgLives)+" frogs left";}}}
   else if(fgY>=6&&fgY<=9&&fgDanger(fgX,fgY)){
     if(--fgLives<=0){gOver=true;gMsg="Squished! Restart";saveBest();}
@@ -824,12 +849,15 @@ static void drawNewGame() {
       drawPad(); text(748,420,"Pad up/down or",F_INFO,DIM,0x0841);
       text(748,452,"hold finger to move",F_INFO,DIM,0x0841); break; }
     case GAME_SIMON: {
-      const uint16_t SC[4]={0x07E0,0xF800,0xFFE0,0x001F};
-      int lit=-1;
-      if(!smInput&&smShow<smLen&&millis()>smAt)lit=smSeq[smShow];
+      const uint16_t DIMC[4]={0x0320,0x6000,0x6320,0x0010};    // resting pads: dim
+      const uint16_t LITC[4]={0x07E0,0xF800,0xFFE0,0x04FF};    // lit pad: full bright
       for(int i=0;i<4;i++){int x=170+(i%2)*230,y=84+(i/2)*200;
-        roundRect(x,y,210,180,24,lit==i?0xFFFF:SC[i]);}
-      char b[48];snprintf(b,sizeof b,"Round %d",smLen);text(330,478,b,F_INFO,INK,0x0841);
+        if(smLit==i){roundRect(x-6,y-6,222,192,28,0xFFFF);roundRect(x,y,210,180,24,LITC[i]);}
+        else roundRect(x,y,210,180,24,DIMC[i]);}
+      char b[96];
+      if(spkMuted())snprintf(b,sizeof b,"Round %d   Speaker is OFF - tap Unmute",smLen);
+      else snprintf(b,sizeof b,"Round %d   %s",smLen,smInput?"Your turn":"Watch...");
+      text(170,478,b,F_INFO,spkMuted()?WARN:INK,0x0841);
       break; }
     case GAME_TETRIS: {
       const uint16_t TC[8]={PLATE,0x07FF,0x001F,0xFD20,0xFFE0,0x07E0,0xF81F,0xF800};
@@ -845,7 +873,7 @@ static void drawNewGame() {
     case GAME_FROGGER: {
       for(int y=0;y<12;y++){uint16_t bg=y==0?0x07E0:y<5?0x001F:y==5?0x2945:y<10?0x2104:0x2945;
         fill(60,64+y*36,520,34,bg,false);
-        if(y>=1&&y<=9)for(int x=0;x<13;x++)if(fgDanger(x,y)){
+        if(y>=1&&y<=9)for(int x=0;x<13;x++)if(y<5?!fgDanger(x,y):fgDanger(x,y)){  // log present / vehicle present
           int px=60+x*40;
           if(y<5)roundRect(px+2,64+y*36+6,36,22,8,0x8B45);
           else roundRect(px+2,64+y*36+5,36,24,6,y%2?0xF800:0xFD20);}}
@@ -1087,6 +1115,7 @@ static void drawHeader() {
                   : gKind == GAME_TETRIS ? "Drop"
                   : gKind == GAME_BLACKJACK ? "Hit"
                   : gKind == GAME_YAHTZEE ? "Roll"
+                  : gKind == GAME_FROGGER ? (fgAI ? "AI: ON" : "AI plays")
                   : gKind == GAME_FLAPPY ? "Flap"
                   : gKind == GAME_BOMBER ? "Bomb"
                   : (gKind == GAME_SNAKE || gKind == GAME_BREAKOUT) ? (gPaused ? "Resume" : "Pause")
@@ -1095,6 +1124,8 @@ static void drawHeader() {
                 gKind == GAME_MINES && msFlagMode ? BLACK : INK, EDGE);
   if (gKind == GAME_BLACKJACK) p4lcd::button(bAux2, "Stand", F_BTN, FACE, INK, EDGE);
   if (gKind == GAME_YAHTZEE) p4lcd::button(bAux2, "Score", F_BTN, FACE, INK, EDGE);
+  if ((gKind == GAME_CALLSIGN || gKind == GAME_SIMON) && spkMuted())
+    p4lcd::button(bAux2, "Unmute", F_BTN, WARN, BLACK, EDGE);
   p4lcd::button(bCloseG, "Close", F_BTN, FACE, INK, EDGE);
 }
 
@@ -1194,7 +1225,10 @@ void gameDraw() {
       break; }
     case GAME_CALLSIGN: {
       p4lcd::text(24, 80, "Listen to the callsign in Morse, then tap the match.", F_INFO, INK, BG);
-      p4lcd::text(24, 116, "20 WPM, Farnsworth spacing. Play again replays it.", F_INFO, DIM, BG);
+      if (spkMuted())
+        p4lcd::text(24, 116, "Speaker is OFF - tap Unmute to hear the call.", F_INFO, WARN, BG);
+      else
+        p4lcd::text(24, 116, "20 WPM, Farnsworth spacing. Play again replays it.", F_INFO, DIM, BG);
       for (int i = 0; i < 4; i++) {
         p4lcd::Btn b = {24 + (i % 2) * 492, 180 + (i / 2) * 130, 468, 110};
         p4lcd::roundRect(b.x, b.y, b.w, b.h, 16, EDGE);
@@ -1234,13 +1268,26 @@ void gameTick() {
     case GAME_PONG: if (now - pgFrameAt >= 16) { pgFrameAt = now; int x, y;
       if (p4lcd::touchPanel(x, y) && x < 400 && y > 64 && y < 510) pgPY = y;
       pgStep(); gameDraw(); } break;
-    case GAME_SIMON: if (!smInput && now >= smAt) {
-        if (smShow < smLen) { smTone(smSeq[smShow]); smShow++; smAt = now + 520; gameDraw(); }
-        else { smInput = true; smPos = 0; gMsg = "Your turn"; gameDraw(); } }
-      else if (!smInput && smShow > 0 && smShow <= smLen) { /* lit pad redrawn on step */ }
+    case GAME_SIMON: if (now >= smAt) {
+        if (smInput) { if (smLit >= 0) { smLit = -1; gameDraw(); } }  // tap flash off
+        else if (smLit >= 0) {           // lit phase done -> gap, or hand over
+          smLit = -1;
+          if (smShow >= smLen) { smInput = true; smPos = 0; gMsg = "Your turn"; }
+          else smAt = now + smGapMs();
+          gameDraw();
+        } else if (smShow < smLen) {     // gap done -> light next pad + tone
+          smLit = smSeq[smShow++]; smTone(smLit, smLitMs()); smAt = now + smLitMs(); gameDraw();
+        } }
       break;
     case GAME_TETRIS: if (now >= tbStepAt) { tbStepAt = now + max(140, 520 - gScore / 25); tbDrop(false); gameDraw(); } break;
-    case GAME_FROGGER: if (now - fgFrameAt >= 140) { fgFrameAt = now; fgStep(); gameDraw(); } break;
+    case GAME_FROGGER: {
+        if (fgY >= 1 && fgY <= 4 && now - fgCarryAt >= (uint32_t)fgPeriod(fgY)) {
+          fgCarryAt = now; fgX += fgY % 2 ? -1 : 1;   // ride the log
+          if (fgX < 0 || fgX > 12) fgStep(); else gameDraw();
+        }
+        if (fgAI && now >= fgAIAt) { fgAIAt = now + 340; fgAIThink(); gameDraw(); }
+        else if (now - fgFrameAt >= 140) { fgFrameAt = now; fgStep(); gameDraw(); }
+      } break;
     case GAME_MISSILE: if (now - mcFrameAt >= 16) { mcFrameAt = now; mcStep(); gameDraw(); } break;
     case GAME_LANDER: if (now - llFrameAt >= 16) { llFrameAt = now; llStep(); gameDraw(); } break;
     case GAME_CENTIPEDE: if (now - ctFrameAt >= 16) { ctFrameAt = now;
@@ -1271,7 +1318,7 @@ int gameHit(int x, int y) {
   if (p4lcd::inBtn(bCloseG, x, y)) return 1;
   if (p4lcd::inBtn(bRestart, x, y)) return 2;
   if (p4lcd::inBtn(bAux, x, y)) return 3;
-  if ((gKind == GAME_BLACKJACK || gKind == GAME_YAHTZEE) && p4lcd::inBtn(bAux2, x, y)) return 20;
+  if ((gKind == GAME_BLACKJACK || gKind == GAME_YAHTZEE || ((gKind == GAME_CALLSIGN || gKind == GAME_SIMON) && spkMuted())) && p4lcd::inBtn(bAux2, x, y)) return 20;
   gTapX = x; gTapY = y;
   if (gKind == GAME_SNAKE || gKind == GAME_2048 || gKind == GAME_MAZE || gKind == GAME_ASTEROIDS ||
       gKind == GAME_DELVE || gKind == GAME_INVADERS || gKind == GAME_PONG || gKind == GAME_TETRIS ||
@@ -1315,7 +1362,11 @@ void gameAct(int code) {
   if (gKind < 0) return;
   if (code == 2) { spkToneStop(); resetGame(); gameDraw(); return; }
   if (code == 20) {
-    if (gKind == GAME_BLACKJACK && !bjStand) bjFinish();
+    if ((gKind == GAME_CALLSIGN || gKind == GAME_SIMON) && spkMuted()) {
+      spkSetMuted(false);
+      if (gKind == GAME_CALLSIGN) ccPlay(); else smReset();   // replay now audible
+    }
+    else if (gKind == GAME_BLACKJACK && !bjStand) bjFinish();
     else if (gKind == GAME_BLACKJACK) bjDeal();
     else if (gKind == GAME_YAHTZEE) yzScore();
     gameDraw(); return;
@@ -1332,6 +1383,8 @@ void gameAct(int code) {
       case GAME_BLACKJACK: if (!bjStand) { bjP[bjNP++] = bjDeck[bjAt++];
           if (bjVal(bjP, bjNP) > 21) bjFinish(); } else bjDeal(); break;
       case GAME_YAHTZEE: yzRoll(); break;
+      case GAME_FROGGER: fgAI = !fgAI; fgAIAt = millis() + 300;
+        gMsg = fgAI ? "AI is driving - good luck, frog" : "Manual control"; break;
       case GAME_FLAPPY: flVY = -8.5f; break;
       case GAME_BOMBER: if (bmBombX < 0) { bmBombX = bmX; bmBombY = bmY; bmBombAt = millis() + 1800; } break;
       case GAME_SNAKE: case GAME_BREAKOUT: gPaused = !gPaused; break;
@@ -1363,7 +1416,7 @@ void gameAct(int code) {
         else if (dir == 0 && !tbHit(tbX, tbY, (tbRot + 1) % 4)) tbRot = (tbRot + 1) % 4;
         else if (dir == 3) tbDrop(false);
         gameDraw(); break;
-      case GAME_FROGGER: fgMove(DX[dir], DY[dir]); gameDraw(); break;
+      case GAME_FROGGER: fgAI = false; fgMove(DX[dir], DY[dir]); gameDraw(); break;
       case GAME_LANDER:
         if (llFuel > 0) { llFuel -= 2;
           if (dir == 0) llVY -= 0.55f; else if (dir == 1) llVX -= 0.35f;
@@ -1395,6 +1448,8 @@ void gameAct(int code) {
       case GAME_YAHTZEE: if (cell < 5) yzHold[cell] = !yzHold[cell]; break;
       case GAME_HANGMAN: if (cell < 26) hmTap(cell); break;
       case GAME_MISSILE: mcLaunch(gTapX, gTapY); break;
+      case GAME_FROGGER: fgAI = !fgAI; fgAIAt = millis() + 300;
+        gMsg = fgAI ? "AI is driving - good luck, frog" : "Manual control"; break;
       case GAME_FLAPPY: flVY = -8.5f; break;
       default: break;
     }
