@@ -511,6 +511,18 @@ void sendFileRanged(AsyncWebServerRequest* r, const String& p, bool download, bo
     // board (2026-12-20, async_tcp lock_init_generic). Cap all streams; big ones
     // (video/songs) still get the tighter limit, and the oldest gives way.
     const size_t MAX_STREAMS = len > 256 * 1024 ? (lowMem() ? 2 : 4) : 6;  // PSRAM: audio + viz fetch + range probes
+    // Pictures: evicting the oldest stream breaks an <img> mid-load and the
+    // browser shows a broken tile with no retry (2026-12-21: pics fast on
+    // device, don't display in browser - queue loads 4 at once, plus music/
+    // preview streams push past the cap). Answer a retryable 503 instead;
+    // the web page re-asks pictures a moment later (board.js retry).
+    if (streams.size() >= MAX_STREAMS && String(mimeFor(p)).startsWith("image/")) {
+      f.close();
+      AsyncWebServerResponse* busy = r->beginResponse(503, "text/plain", "busy");
+      busy->addHeader("Retry-After", "1");
+      Serial.printf("[shelf] picture stream busy (%u streams): 503 %s\n", (unsigned)streams.size(), p.c_str());
+      r->send(busy); return;
+    }
     while (streams.size() >= MAX_STREAMS) {             // the oldest stream gives way
       StreamGuard* old = streams.front();
       streams.erase(streams.begin());
@@ -579,6 +591,13 @@ void sendFileRanged(AsyncWebServerRequest* r, const String& p, bool download, bo
   // and revalidate by size instead of re-streaming from the SD card on
   // every play (slow starts after mass uploads, 2026-12-21).
   String etag = String("\"") + size + "-" + (unsigned long)f.getLastWrite() + "\"";
+  if (!ranged && r->hasHeader("If-None-Match") && r->header("If-None-Match") == etag) {
+    f.close();
+    AsyncWebServerResponse* nm = r->beginResponse(304, "text/plain", "");
+    nm->addHeader("ETag", etag);
+    nm->addHeader("Cache-Control", immutable ? "public, max-age=31536000, immutable" : "private, max-age=3600");
+    r->send(nm); return;
+  }
   res->addHeader("ETag", etag);
   res->addHeader("Cache-Control", immutable ? "public, max-age=31536000, immutable" : "private, max-age=3600");
   if (ranged) { res->setCode(206); res->addHeader("Content-Range", String("bytes ") + start + "-" + end + "/" + size); }

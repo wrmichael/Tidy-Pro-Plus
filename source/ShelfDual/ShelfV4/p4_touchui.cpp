@@ -2193,7 +2193,7 @@ static int kbHit(int x,int y) {  // char, or -2 shift -4 del -5 ok -6 cancel -7 
 }
 // photo frame state
 static std::vector<String> frameFiles; static MjpegPlayer frameVid;
-static bool frameIsVideo=false; static uint32_t frameNextAt=0;
+static bool frameIsVideo=false; static uint32_t frameNextAt=0; static uint32_t frameFrameMs=100;
 static void frameScanDir(const String& dir,int depth,bool photosOnly=false){
   std::vector<DirEnt> v; listDir(dir,v,3000);
   for(auto& e:v){ if(e.name.startsWith("."))continue; String p=dir+"/"+e.name;
@@ -2247,7 +2247,7 @@ static void frameNext() {
     frameNextAt=millis()+6000;
   } else {
     if (!frameVid.open(p) || !frameVid.nextFrame()) { frameNextAt=millis()+500; return; }
-    frameIsVideo=true; frameNextAt=millis()+100;
+    frameIsVideo=true; frameFrameMs = e.indexOf(".15fps.") >= 0 ? 66 : 100; frameNextAt=millis()+frameFrameMs;
     String side=p.substring(0,p.lastIndexOf('.'))+".mp3";
     if (store->exists(side)) spkPlayList({side},0,false);   // sidecar audio
   }
@@ -2892,7 +2892,7 @@ static void morseAnswer(char c) {
 static int mediaKind = 1, mediaTop = 0;   // 0 photos, 1 videos/movies
 static std::vector<String> mediaFiles;
 static int mediaUnsup = 0;
-static MjpegPlayer mediaVid; static uint32_t mediaNextAt = 0;
+static MjpegPlayer mediaVid; static uint32_t mediaNextAt = 0; static uint32_t mediaFrameMs = 100;
 static void mediaScanDir(const String& dir, int depth) {
   std::vector<DirEnt> v; listDir(dir, v, 3000);
   for (auto& e : v) { if (e.name.startsWith(".")) continue; String p = dir + "/" + e.name;
@@ -2953,7 +2953,7 @@ static void mediaPlay(int i) {
     p4lcd::text(36, 508, "MOV/MP4 cannot play on the board - re-upload via the web page (Shrink on) to convert.", F_INFO, BLACK, WARN, 1, 792);
     return; }
   if (!mediaVid.open(p) || !mediaVid.nextFrame()) { mediaVid.close(); drawMedia(); return; }
-  mediaView = true; mediaNextAt = millis() + 100;
+  mediaView = true; mediaFrameMs = e.indexOf(".15fps.") >= 0 ? 66 : 100; mediaNextAt = millis() + mediaFrameMs;
   String base = p.substring(0, p.lastIndexOf('.'));
   for (const char* ext : {".mp3", ".wav", ".opus"})   // .wav = web-converted MOV/MP4 audio
     if (store->exists(base + ext)) { spkPlayList({base + ext}, 0, false); break; }
@@ -4267,22 +4267,23 @@ bool p4UiTick() {
     wxOpen = true; drawWeather();   // bring the alert on screen
   }
   if (mediaView && mediaKind == 1 && (int32_t)(millis() - mediaNextAt) >= 0) {
-    // 10 fps schedule from the previous due time (not from now), dropping
-    // frames when decode/SD falls behind so audio stays in sync.
+    // Frame schedule from the previous due time (not from now), dropping
+    // frames when decode/SD falls behind so audio stays in sync. Web
+    // conversions are 15 fps (.15fps. in the name); older files are 10.
     int skips = 0;
     while (mediaView && (int32_t)(millis() - mediaNextAt) > 300 && skips < 30) {
       if (!mediaVid.nextFrame(false)) { mediaView = false; mediaVid.close(); drawMedia(); break; }
-      mediaNextAt += 100; skips++;
+      mediaNextAt += mediaFrameMs; skips++;
     }
     if (mediaView) {
       if (mediaVid.nextFrame()) {
-        mediaNextAt += 100;
-        if ((int32_t)(millis() - mediaNextAt) > 1000) mediaNextAt = millis() + 100;
+        mediaNextAt += mediaFrameMs;
+        if ((int32_t)(millis() - mediaNextAt) > 1000) mediaNextAt = millis() + mediaFrameMs;
       } else { mediaView = false; mediaVid.close(); drawMedia(); }
     }
   }
   if (frameOpen && (int32_t)(millis() - frameNextAt) >= 0) {
-    if (frameIsVideo) { if (frameVid.nextFrame()) frameNextAt = millis() + 100; else frameNext(); }
+    if (frameIsVideo) { if (frameVid.nextFrame()) frameNextAt = millis() + frameFrameMs; else frameNext(); }
     else frameNext();
   }
   static bool down = false;
