@@ -124,9 +124,20 @@ inline void backlight(int pct)
 // frame keeps it to the tail of the scan.
 inline void invalidatePage();
 inline uint16_t* shadowFb = nullptr;
+inline uint16_t* backFb = nullptr;       // panel's second fb (num_fbs=2): viz back buffer
+inline esp_lcd_panel_handle_t panelH = nullptr;
 inline bool vizDirect = false;
+// Visualizer double-buffer (3.6.73): 3.6.72 drew straight into the scanned
+// panel buffer -- 17-18 fps but Wayne saw flicker/tearing, since scanout
+// showed the frame half-drawn. Now viz draws into the panel's BACK buffer
+// (not scanned) and presentRect flips it in at vsync via draw_bitmap with
+// the back-buffer pointer (driver swaps fbs in blanking). No 1.2MB copy,
+// no flicker. drawSaver waitVsync()s at frame start, so drawing into the
+// old front buffer only begins after the queued swap has landed.
 inline void setDirect(bool on) {
-  if (on && !vizDirect && fb && realFb && fb != realFb) { shadowFb = fb; fb = realFb; vizDirect = true; }
+  if (on && !vizDirect && fb && realFb && fb != realFb) {
+    shadowFb = fb; fb = backFb ? backFb : realFb; vizDirect = true;
+  }
   else if (!on && vizDirect) { fb = shadowFb; vizDirect = false; invalidatePage(); }
 }
 inline void presentRect(int x, int y, int w, int h)
@@ -146,6 +157,17 @@ inline void presentRect(int x, int y, int w, int h)
   // Skip if caller just waited (visualizer) or games asked for immediacy:
   // the double wait cost up to a whole extra frame (3.6.69).
   if (w >= 120 && h >= 40 && millis() >= skipVsyncUntil && millis() - vsyncWaitedAt > 18) waitVsync(20);  // 3.6.69: smaller rects too (clock strip tear line)
+  if (vizDirect && backFb && fb == backFb && panelH) {
+    // Flip: writeback the whole back buffer, queue the fb swap for vsync.
+    esp_cache_msync(backFb, (size_t)W * H * 2,
+                    ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+    if (esp_lcd_panel_draw_bitmap(panelH, 0, 0, W, H, backFb) == ESP_OK) {
+      uint16_t* old = realFb; realFb = backFb; backFb = old; fb = backFb;
+      presentGen++;
+      return;
+    }
+    // Flip refused: fall through to copying back->front below.
+  }
   if (fb != realFb)
     for (int j = y; j < y + h; ++j) memcpy(realFb + (size_t)j * W + x0, fb + (size_t)j * W + x0, (x1 - x0) * 2);
   esp_cache_msync(realFb + (size_t)y * W + x0, (size_t)(h - 1) * W * 2 + (x1 - x0) * 2,
@@ -247,7 +269,7 @@ inline bool begin()
   if (esp_err_t e = esp_lcd_new_panel_io_dbi(bus, &ioc, &io)) return why("DBI", e);
   esp_lcd_dpi_panel_config_t pc = {};
   pc.virtual_channel = 0; pc.dpi_clk_src = MIPI_DSI_DPI_CLK_SRC_DEFAULT; pc.dpi_clock_freq_mhz = 52;
-  pc.pixel_format = LCD_COLOR_PIXEL_FORMAT_RGB565; pc.num_fbs = 1;
+  pc.pixel_format = LCD_COLOR_PIXEL_FORMAT_RGB565; pc.num_fbs = 2;  // 3.6.73: viz back buffer flip
   pc.video_timing.h_size = W; pc.video_timing.v_size = H;
   pc.video_timing.hsync_pulse_width = 10; pc.video_timing.hsync_back_porch = 160; pc.video_timing.hsync_front_porch = 160;
   pc.video_timing.vsync_pulse_width = 1;  pc.video_timing.vsync_back_porch = 23;  pc.video_timing.vsync_front_porch = 12;
@@ -260,12 +282,19 @@ inline bool begin()
   for (auto & c : init) esp_lcd_panel_io_tx_param(io, c[0], &c[1], 1);
   esp_lcd_panel_io_tx_param(io, 0x11, nullptr, 0); delay(120);                       // sleep out
   if (esp_err_t e = esp_lcd_panel_init(panel)) return why("panel init", e);
-  void * f = nullptr;
-  if (esp_lcd_dpi_panel_get_frame_buffer(panel, 1, &f) != ESP_OK || !f) return why("frame buffer", ESP_FAIL);
+  void * f = nullptr; void * f2 = nullptr;
+  if (esp_lcd_dpi_panel_get_frame_buffer(panel, 2, &f, &f2) != ESP_OK || !f) {
+    // fall back to single-fb (viz draws direct, old behaviour)
+    if (esp_lcd_dpi_panel_get_frame_buffer(panel, 1, &f) != ESP_OK || !f) return why("frame buffer", ESP_FAIL);
+    f2 = nullptr;
+  }
+  panelH = panel;
   realFb = (uint16_t *)f;
+  backFb = (uint16_t *)f2;
   fb = (uint16_t *)heap_caps_malloc((size_t)W * H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (!fb) fb = realFb;                                    // no shadow: draw direct (old behaviour)
-  for (int i = 0; i < W * H; ++i) { fb[i] = 0; realFb[i] = 0; }
+  for (int i = 0; i < W * H; ++i) { fb[i] = 0; realFb[i] = 0; if (backFb) backFb[i] = 0; }
+  if (backFb) esp_cache_msync(backFb, W * H * 2, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
   esp_cache_msync(realFb, W * H * 2, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
   esp_rom_printf("[p4lcd] shadow fb %s\n", fb != realFb ? "on (double-buffered)" : "OFF (direct)");
   frameAround();
