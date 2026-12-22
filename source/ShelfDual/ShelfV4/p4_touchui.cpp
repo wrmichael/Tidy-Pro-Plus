@@ -1131,7 +1131,13 @@ static bool vizCtlTouch(int x, int y, bool downEdge) {
 }
 static void drawSaver() {
   uint32_t frameStart = millis();
-  p4lcd::Batch batch;   // compose in shadow, present once (no flicker)
+  // 3.6.72: draw straight into the panel buffer (Batch holds drawLock the
+  // whole frame, so no other screen can interleave). Skips the 1.2 MB
+  // shadow->panel memcpy that capped even light modes at ~12 fps.
+  p4lcd::waitVsync(20);
+  p4lcd::setDirect(true);
+  struct DirectOff { ~DirectOff() { p4lcd::setDirect(false); } } directOff;
+  p4lcd::Batch batch;   // present (writeback) once at frame end
   vizPhotoMaybeLoad();  // inside the Batch: the photo decode never presents alone
   uint8_t lv[16]; spkVizLevels(lv);
   int avg = 0; for (int i = 0; i < 16; i++) avg += lv[i]; avg /= 16;
@@ -1492,13 +1498,14 @@ static void drawSaver() {
       auto ramp = [&](float v) -> uint16_t {
         int n = (int)(v * 255); return rampL[n < 0 ? 0 : n > 255 ? 255 : n];
       };
-      const int CS = 4;
+      const int CS = 6;   // 3.6.72: 6px cells (was 4) + far-blob skip
       if (p4lcd::fb) for (int y = 0; y < 556 / CS; y++) {
         float py = y * CS + 2;
         for (int x = 0; x < p4lcd::W / CS; x++) {
           float px = x * CS + 2, field = 0;
           for (int i = 0; i < 8; i++) {
-            float dx = px - bx[i], dy = (py - by[i]) * 1.12f;   // slightly tall blobs
+            float dx = px - bx[i]; if (dx > 340 || dx < -340) continue;
+            float dy = (py - by[i]) * 1.12f; if (dy > 340 || dy < -340) continue;
             field += br[i] * br[i] / (dx * dx + dy * dy + 900);
           }
           float v = (field - 0.42f) / 1.5f;
@@ -1506,9 +1513,10 @@ static void drawSaver() {
           uint16_t pc = ramp(v * v * (3 - 2 * v));               // smoothstep
           if (vizPhotoEnabled() && vizBg)
             pc = p4lcd::blend565(pc, vizBg[(size_t)(y * CS + 2) * p4lcd::W + x * CS + 2], 165);
-          for (int j = 0; j < CS; j++) {
+          uint32_t pc32 = ((uint32_t)pc << 16) | pc;
+          for (int j = 0; j < CS && y * CS + j < 556; j++) {
             uint16_t* row = p4lcd::fb + (size_t)(y * CS + j) * p4lcd::W + x * CS;
-            row[0] = row[1] = row[2] = row[3] = pc;
+            *(uint32_t*)row = pc32; *(uint32_t*)(row + 2) = pc32; row[4] = pc; row[5] = pc;
           }
         }
       }
@@ -1518,7 +1526,7 @@ static void drawSaver() {
         p4lcd::lineAA(32, 78 + gy * 100, 992, 78 + gy * 100, p4lcd::blend565(EDGE, BLACK, 90), 1.5f);
       const uint16_t* grad = vizGradient(palOff);
       float py = CY;
-      for (int i = 0; i < 512; i++) {
+      for (int i = 0; i < 512; i += 2) {   // 3.6.72: every 2nd sample
         int x = 32 + i * 960 / 511;
         float y = CY - vizMicBuf[i] / 32768.0f * 230 * (1.0f + vizMicLvl) * vizGainS;
         if (y < 60) y = 60; if (y > 540) y = 540;
@@ -1577,7 +1585,7 @@ static void drawSaver() {
       break; }
     case 17: { // Voice Particles: embers rise faster/brighter as you speak.
       struct VP { float x, y, vx, vy, life; uint8_t hue; };
-      static VP parts[160];
+      static VP parts[110];   // 3.6.72: was 160
       static bool seeded = false;
       if (!seeded) { seeded = true; for (auto& p : parts) p.life = 0; }
       int emit = vizMicOnset ? 26 : (int)(vizMicLvl * 9);
@@ -1617,7 +1625,7 @@ static void drawSaver() {
         uint16_t base = grad[(rib * 52 + (int)(t * 14)) & 255];
         float amp = 46 + rib * 22 + lvl * 90;
         float yBase = 150 + rib * 78;
-        for (int x = 0; x < 1024; x += 2) {
+        for (int x = 0; x < 1024; x += 4) {   // 3.6.72: 4px columns (was 2)
           float u = x / 1024.0f;
           float band = vizBandAt(u);
           float yc = yBase + sinf(u * 6.28f * (1.1f + rib * 0.35f) + t * (0.9f + rib * 0.22f)) * amp
@@ -1631,8 +1639,9 @@ static void drawSaver() {
             int a = (int)(f * f * (120 + lvl * 110));
             uint16_t* row = p4lcd::fb + (size_t)y * p4lcd::W + x;
             uint16_t c = p4lcd::blend565(base, row[0], a > 255 ? 255 : a);
-            row[0] = c; row[1] = c;
-            if (y + 1 < 556) { uint16_t* r2 = row + p4lcd::W; r2[0] = c; r2[1] = c; }
+            uint32_t c32 = ((uint32_t)c << 16) | c;
+            *(uint32_t*)row = c32; *(uint32_t*)(row + 2) = c32;
+            if (y + 1 < 556) { uint16_t* r2 = row + p4lcd::W; *(uint32_t*)r2 = c32; *(uint32_t*)(r2 + 2) = c32; }
           }
         }
       }
@@ -1642,19 +1651,20 @@ static void drawSaver() {
       const uint16_t* grad = vizGradient(palOff);
       const int base = 512;
       float px = 0, py = base;
-      for (int x = 0; x < 1024; x += 3) {
+      for (int x = 0; x < 1024; x += 6) {   // 3.6.72: 6px columns (was 3)
         float v = vizBandAt(x / 1023.0f);
         float y = base - 30 - v * v * 400 - lvl * 26 * sinf(x * 0.01f + t * 3);
         if (y < 56) y = 56;
         int yi = (int)y;
-        for (int yy = yi; yy < base; yy += 4) {   // gradient fill under curve
-          int hh = base - yy < 4 ? base - yy : 4;
+        for (int yy = yi; yy < base; yy += 8) {   // gradient fill under curve
+          int hh = base - yy < 8 ? base - yy : 8;
           uint16_t c = grad[(x / 4 + (base - yy) / 3) & 255];
           int a = 60 + (base - yy) * 180 / 460; if (a > 240) a = 240;
           for (int j = 0; j < hh; j++) {
             uint16_t* row = p4lcd::fb + (size_t)(yy + j) * p4lcd::W + x;
             uint16_t cc = p4lcd::blend565(c, row[0], a);
-            row[0] = cc; row[1] = cc; if (x + 2 < 1024) row[2] = cc;
+            uint32_t c32 = ((uint32_t)cc << 16) | cc;
+            *(uint32_t*)row = c32; *(uint32_t*)(row + 2) = c32; if (x + 5 < 1024) { row[4] = cc; row[5] = cc; }
           }
         }
         if (x) {
@@ -1668,7 +1678,7 @@ static void drawSaver() {
       break; }
     case 20: { // Particle Flow: embers with fading trails, music-driven
       struct FP { float x, y, vx, vy, life; uint8_t hue; float hx[7], hy[7]; };
-      static FP parts[150]; static bool seeded = false;
+      static FP parts[100]; static bool seeded = false;   // 3.6.72: 100 (was 150)
       if (!seeded) { seeded = true; for (auto& q : parts) q.life = 0; }
       const uint16_t* grad = vizGradient(palOff);
       int emit = (int)(lvl * 14) + 2;
@@ -1692,8 +1702,8 @@ static void drawSaver() {
         if (q.life <= 0) continue;
         float fade = q.life > 1 ? 1 : q.life;
         uint16_t c = grad[(q.hue + (int)(t * 30)) & 255];
-        for (int k = 6; k >= 1; k--)   // trail: shrinking, fading segments
-          p4lcd::lineAA(q.hx[k], q.hy[k], q.hx[k - 1], q.hy[k - 1],
+        for (int k = 6; k >= 2; k -= 2)   // trail: 3 segments (3.6.72, was 6)
+          p4lcd::lineAA(q.hx[k], q.hy[k], q.hx[k - 2], q.hy[k - 2],
                         p4lcd::blend565(c, BLACK, (int)((7 - k) * 26 * fade)), 1.0f + (7 - k) * 0.55f);
         p4lcd::discAA(q.x, q.y, 5 + lvl * 6 * fade, p4lcd::blend565(c, BLACK, 110));  // glow
         p4lcd::discAA(q.x, q.y, 2.6f + lvl * 3 * fade, 0xFFFF);                        // core
@@ -1733,7 +1743,7 @@ static void drawSaver() {
         }
       }
       float px = 32, py = 250;
-      for (int x = 32; x < 992; x += 4) {   // smoothed waveform ribbon
+      for (int x = 32; x < 992; x += 8) {   // smoothed waveform ribbon (3.6.72)
         int i0 = (x - 32) * 511 / 960;
         float acc = 0; for (int k = 0; k < 4; k++) acc += vizMicBuf[i0 + k < 512 ? i0 + k : 511];
         float y = 250 - acc / 4 / 32768.0f * 190 * (1.0f + vizMicLvl) * vizGainS;

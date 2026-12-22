@@ -450,21 +450,26 @@ static bool storeHours(JsonArray t, JsonArray v) {
 // A GET that copes with https (Open-Meteo sends plain http over to https now, and the board's old
 // plain-http requests got a redirect instead of the weather). Runs in its own task: the secure
 // connection needs more stack than the web server's.
+static int wxLastCode = 0;   // last HTTP/TLS result, shown on the temp card (3.6.72)
 static bool getJson(const String& url, JsonDocument& doc, JsonDocument& filter) {
   HTTPClient http; http.setTimeout(12000); http.setUserAgent("TheShelf/1.22 (personal board; AC9HP)");
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   WiFiClientSecure tls; WiFiClient plain;
   bool ok;
   if (url.startsWith("https://")) { tls.setInsecure(); tls.setHandshakeTimeout(10); ok = http.begin(tls, url); } else ok = http.begin(plain, url);
-  if (!ok) { Serial.printf("[shelf] weather: begin failed %s\n", url.substring(0, 48).c_str()); return false; }
-  int code = http.GET();
+  if (!ok) { wxLastCode = -100; Serial.printf("[shelf] weather: begin failed %s\n", url.substring(0, 48).c_str()); return false; }
+  int code = http.GET(); wxLastCode = code;
   if (code != 200) { char eb[64] = ""; if (url.startsWith("https://")) tls.lastError(eb, sizeof eb);
     Serial.printf("[shelf] weather: %s answered %d tls:%s heap %u internal %u\n", url.substring(0, 48).c_str(), code, eb,
                   (unsigned)ESP.getFreeHeap(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     http.end(); return false; }
-  DeserializationError e = deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter));
-  http.end();
-  if (e) Serial.printf("[shelf] weather: bad JSON from %s (%s)\n", url.substring(0, 48).c_str(), e.c_str());
+  // getString, not getStream (3.6.72): HTTPClient's stream does not decode
+  // chunked transfer-encoding, so a chunked JSON body parsed as garbage.
+  // Bodies here are a few KB; the String frees before the next fetch.
+  String body = http.getString(); http.end();
+  if (!body.length()) { wxLastCode = -101; Serial.printf("[shelf] weather: empty body from %s\n", url.substring(0, 48).c_str()); return false; }
+  DeserializationError e = deserializeJson(doc, body, DeserializationOption::Filter(filter));
+  if (e) { wxLastCode = -102; Serial.printf("[shelf] weather: bad JSON from %s (%s, %u bytes)\n", url.substring(0, 48).c_str(), e.c_str(), (unsigned)body.length()); }
   return !e;
 }
 
@@ -487,15 +492,18 @@ static void wxTask(void*) {
     wxErr = "Couldn't work out where the board is. Set its location below.";
     histAt = millis() - 3000000; histBusy = false; vTaskDelete(nullptr); return;
   }
+  // Plain http FIRST (3.6.72): api.open-meteo.com answers http directly
+  // (verified 200, no redirect), so no TLS handshake competes with the
+  // radio stream for internal RAM. https is the fallback.
   char url[300];
-  snprintf(url, sizeof url, "https://api.open-meteo.com/v1/forecast?latitude=%.3f&longitude=%.3f&current=temperature_2m,weather_code,is_day&hourly=temperature_2m&past_days=4&forecast_days=1&temperature_unit=fahrenheit&timeformat=unixtime", wxLat, wxLon);
+  snprintf(url, sizeof url, "http://api.open-meteo.com/v1/forecast?latitude=%.3f&longitude=%.3f&current=temperature_2m,weather_code,is_day&hourly=temperature_2m&past_days=4&forecast_days=1&temperature_unit=fahrenheit&timeformat=unixtime", wxLat, wxLon);
   JsonDocument f; f["hourly"]["time"] = true; f["hourly"]["temperature_2m"] = true;
   f["current"]["temperature_2m"] = true; f["current"]["weather_code"] = true; f["current"]["is_day"] = true;
   JsonDocument j(&psAlloc);
   Serial.printf("[shelf] weather: fetching %.3f,%.3f\n", wxLat, wxLon);
   bool ok = getJson(url, j, f) && storeHours(j["hourly"]["time"], j["hourly"]["temperature_2m"]);
-  if (!ok) {   // plain http (redirects to https, but a fresh try sometimes gets through)
-    char u2[300]; snprintf(u2, sizeof u2, "http://api.open-meteo.com/v1/forecast?latitude=%.3f&longitude=%.3f&current=temperature_2m,weather_code,is_day&hourly=temperature_2m&past_days=4&forecast_days=1&temperature_unit=fahrenheit&timeformat=unixtime", wxLat, wxLon);
+  if (!ok) {   // https fallback
+    char u2[300]; snprintf(u2, sizeof u2, "https://api.open-meteo.com/v1/forecast?latitude=%.3f&longitude=%.3f&current=temperature_2m,weather_code,is_day&hourly=temperature_2m&past_days=4&forecast_days=1&temperature_unit=fahrenheit&timeformat=unixtime", wxLat, wxLon);
     JsonDocument j2(&psAlloc);
     if (getJson(u2, j2, f) && storeHours(j2["hourly"]["time"], j2["hourly"]["temperature_2m"])) { j = j2; ok = true; }
   }
@@ -503,7 +511,8 @@ static void wxTask(void*) {
   if (ok && !j["current"]["temperature_2m"].isNull()) {
     curF = j["current"]["temperature_2m"]; curCode = j["current"]["weather_code"] | -1; curDay = (j["current"]["is_day"] | 1) != 0; curAt = millis() | 1;
   }
-  wxErr = ok ? "" : "Couldn't get weather - retrying in 1 min";
+  if (ok) wxErr = "";
+  else { char eb[80]; snprintf(eb, sizeof eb, "Couldn't get weather (code %d) - retry 1 min", wxLastCode); wxErr = eb; }
   histAt = ok ? millis() | 1 : millis() - 1740000;                  // didn't work: try again in 1 minute (3.6.71)
   histBusy = false;
   vTaskDelete(nullptr);

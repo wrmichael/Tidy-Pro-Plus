@@ -44,10 +44,11 @@ static bool getJson(const String& url, JsonDocument& doc, JsonDocument* filter =
     Serial.printf("[ham] %s -> %d tls:%s heap %u internal %u\n", url.c_str(), code, eb,
                   (unsigned)ESP.getFreeHeap(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     http.end(); return false; }
-  DeserializationError e = filter ? deserializeJson(doc, http.getStream(), DeserializationOption::Filter(*filter))
-                                  : deserializeJson(doc, http.getStream());
-  http.end();
-  if (e) Serial.printf("[ham] bad JSON %s (%s)\n", url.c_str(), e.c_str());
+  String body = http.getString(); http.end();   // chunked-safe (3.6.72)
+  if (!body.length()) { Serial.printf("[ham] empty body %s\n", url.c_str()); return false; }
+  DeserializationError e = filter ? deserializeJson(doc, body, DeserializationOption::Filter(*filter))
+                                  : deserializeJson(doc, body);
+  if (e) Serial.printf("[ham] bad JSON %s (%s, %u bytes)\n", url.c_str(), e.c_str(), (unsigned)body.length());
   return !e;
 }
 static String field(JsonVariantConst o, std::initializer_list<const char*> keys) {
@@ -69,11 +70,12 @@ static void fetchClock() {
       sfi = j[j.size() - 1]["flux"] | -1.0;
   }
   {
-    JsonDocument f; f[0]["kp_index"] = true; f[0]["estimated_kp"] = true;
+    // 3-hourly Kp product is 4.3 KB vs 28 KB for the 1-minute file (3.6.72):
+    // less TLS/parse work while the radio streams. Field is "Kp".
+    JsonDocument f; f[0]["Kp"] = true;
     JsonDocument j(&psAlloc);
-    if (getJson("https://services.swpc.noaa.gov/json/planetary_k_index_1m.json", j, &f) && j.size()) {
-      JsonVariantConst last = j[j.size() - 1];
-      kp = last["estimated_kp"] | (last["kp_index"] | -1.0);
+    if (getJson("https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json", j, &f) && j.size()) {
+      kp = j[j.size() - 1]["Kp"] | -1.0;
     }
   }
   char b[128];

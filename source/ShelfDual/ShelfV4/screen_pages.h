@@ -568,8 +568,10 @@ static bool temp(){
   text(AX+22, AY+72, "OUTSIDE", u8g2_font_helvB18_tf, ACC(), rgb(12,26,42));
   String place = shelfSafeMode() ? String("") : wxPlaceName();   // safe mode: no weather fetch, no place, placeholder below
   if (place.length()) {
+    place.replace(" (from your internet address)", " (approx)");
+    while (place.length() > 4 && textW(place.c_str(), u8g2_font_helvR18_tf) > 330)
+      place = place.substring(0, place.length() - 1);
     int pw = textW(place.c_str(), u8g2_font_helvR18_tf);
-    if (pw > 380) { place = place.substring(0, 34); pw = textW(place.c_str(), u8g2_font_helvR18_tf); }
     text(AX+AW-22-pw, AY+72, place.c_str(), u8g2_font_helvR18_tf, DIMc(), rgb(12,26,42));
   }
   if (wxOutside(outF, ageMin)) {
@@ -584,24 +586,26 @@ static bool temp(){
   } else {
     text(AX+22, AY+120, shelfSafeMode() ? "Safe mode - weather off" : "No outside reading yet", u8g2_font_helvB24_tf, DIMc(), rgb(11,24,40));
     if (shelfSafeMode()) snprintf(b, sizeof b, "Normal boot fetches outside temp");
-    else snprintf(b, sizeof b, "%s - set Weather ZIP in Settings", wxStatusText());
+    else snprintf(b, sizeof b, "%s", wxStatusText());
     text(AX+22, AY+176, b, u8g2_font_helvR18_tf, DIMc(), rgb(10,22,36), 1, AW-44);
+    if (!shelfSafeMode()) text(AX+22, AY+206, "Set Weather ZIP in Settings if wrong place", u8g2_font_6x10_tf, DIMc(), rgb(9,20,34), 1, AW-44);
   }
-  gradV(AX+22, AY+248, AW-44, 2, rgb(40,80,105), rgb(20,45,65));
-  // ---- CPU die, small and labelled as silicon, not room temperature
+  gradV(AX+22, AY+238, AW-44, 2, rgb(40,80,105), rgb(20,45,65));
+  // ---- CPU die, small and labelled as silicon, not room temperature.
+  // Layout (3.6.72): text row, then full-width gauge below it, then uptime
+  // -- the old side-by-side gauge overlapped the CPU text (Wayne photo).
   float c = shelfCpuTempC();
   if (!isnan(c)) {
     snprintf(b, sizeof b, "CPU die %.0f\xC2\xB0" "C / %.0f\xC2\xB0" "F (approx)", c, c * 9 / 5 + 32);
-    text(AX+22, AY+262, b, u8g2_font_helvB18_tf, c < 60 ? ACC() : c < 75 ? GOLD() : RED(), rgb(8,18,30));
+    text(AX+22, AY+248, b, u8g2_font_helvB18_tf, c < 60 ? ACC() : c < 75 ? GOLD() : RED(), rgb(8,18,30), 1, AW-44);
     float frac = constrain((c - 20) / 70.0f, 0.03f, 1.0f);
-    int gx = AX+330, gw = 288;
-    roundRect(gx, AY+266, gw, 14, 7, rgb(30,55,78));
-    gradV(gx+3, AY+269, (int)((gw-6)*frac), 8, ACC(), BLUE());
+    roundRect(AX+22, AY+278, AW-44, 12, 6, rgb(30,55,78));
+    gradV(AX+25, AY+281, (int)((AW-50)*frac), 6, ACC(), BLUE());
   }
   uint32_t up = millis()/60000;
   if (up >= 1440) snprintf(b, sizeof b, "Up %ud %uh   %u KB free   %u MHz", (unsigned)(up/1440), (unsigned)(up%1440/60), (unsigned)(ESP.getFreeHeap()/1024), (unsigned)getCpuFrequencyMhz());
   else snprintf(b, sizeof b, "Up %uh %um   %u KB free   %u MHz", (unsigned)(up/60), (unsigned)(up%60), (unsigned)(ESP.getFreeHeap()/1024), (unsigned)getCpuFrequencyMhz());
-  center(AY+290, b, u8g2_font_helvR18_tf, DIMc());
+  center(AY+AH-24, b, u8g2_font_6x10_tf, DIMc());
   scrolling=true; return true;
 }
 static bool status(){
@@ -796,8 +800,10 @@ static bool hamclock(){
   text(AX+22,AY+70,b,u8g2_font_helvB24_tf,GOLD(),rgb(12,26,42),2);
   auto outlook=hamBandOutlook();
   if(outlook.empty()){
-    center(AY+190,hamBusy(HAM_CLOCK)?"Fetching propagation from NOAA SWPC...":"No propagation data yet - tap for Ham Clock.",
+    center(AY+170,hamBusy(HAM_CLOCK)?"Fetching propagation from NOAA SWPC...":"No propagation data yet - tap for Ham Clock.",
            u8g2_font_helvB18_tf,DIMc());
+    String hs=hamStatus(HAM_CLOCK);
+    if(hs.length()&&!hamBusy(HAM_CLOCK)) center(AY+212,hs.c_str(),u8g2_font_6x10_tf,DIMc());
     return true;
   }
   const uint16_t COL[4]={rgb(220,50,40),rgb(240,200,40),rgb(60,200,90),rgb(30,160,70)};

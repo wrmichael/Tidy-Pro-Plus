@@ -115,6 +115,20 @@ inline void backlight(int pct)
 // intermediate fill/text step as flicker / double-drawn text. Batch wraps a
 // whole composite screen: intermediate flushes just grow the dirty box, and
 // the finished picture is presented once.
+// Direct-to-panel drawing (3.6.72, visualizer): fb points at the panel
+// buffer so presentRect skips the 1.2 MB shadow->panel memcpy every frame
+// (only the cache writeback remains). Caller must hold drawLock for the
+// whole frame (drawSaver's Batch does) and restore afterwards; the shadow
+// is stale after, so the next normal screen must fully redraw (it does:
+// pageAreaDirty). Tearing is possible mid-frame; vsync wait before the
+// frame keeps it to the tail of the scan.
+inline void invalidatePage();
+inline uint16_t* shadowFb = nullptr;
+inline bool vizDirect = false;
+inline void setDirect(bool on) {
+  if (on && !vizDirect && fb && realFb && fb != realFb) { shadowFb = fb; fb = realFb; vizDirect = true; }
+  else if (!on && vizDirect) { fb = shadowFb; vizDirect = false; invalidatePage(); }
+}
 inline void presentRect(int x, int y, int w, int h)
 {
   if (!fb || !realFb) return;
