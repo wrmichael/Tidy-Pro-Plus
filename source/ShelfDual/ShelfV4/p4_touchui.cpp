@@ -68,7 +68,7 @@ static const Btn bUp = { 860, 64, 140, 110 }, bDown = { 860, 184, 140, 110 }, bA
 
 static bool listOpen = false;
 static bool appsOpen = false;   // app launcher grid (stays under child screens; Close returns to it)
-static int appMenu = 0;         // launcher submenu: 0 Apps, 1 Media, 2 Ham Tools, 3 Daily
+static int appMenu = 0;         // launcher submenu: 0 Apps, 1 Media, 2 Ham Tools, 3 Daily, 4 Games, 5 Radio
 static int hamOpen = -1;        // HamKind screen open, or -1
 static bool logOpen = false;    // logbook screen
 static bool morseOpen = false;  // Morse trainer screen
@@ -2468,9 +2468,14 @@ static void booksPlayLv(const String& dir) {
 struct AppTile { const char* label; const char* sub; uint16_t color; int icon; int act; };
 // act: 0-16 existing apps, 100-104 HamKind, 105 Morse trainer, 106 Logbook, 200+menu submenu
 static const AppTile MENU_TOP[] = {
-  {"Media", "Music/books/photos", 0xF81F, 0, 201}, {"Ham Tools", "Radio apps", 0x07E8, 5, 202},
+  {"Media", "Music/books/photos", 0xF81F, 0, 201}, {"Radio", "SWL + stations", 0xFFE0, 6, 205},
+  {"Ham Tools", "Ham apps", 0x07E8, 5, 202},
   {"Daily", "Weather/news/comic", 0xFD20, 14, 203}, {"Games", "31 games, 2 pages", 0xFD20, 60, 204},
   {"Settings", "Wi-Fi/theme", 0x8C71, 10, 10}, {"Voice", "Mic / clap", 0x07FF, 11, 11},
+};
+static const AppTile MENU_RADIO[] = {
+  {"Radio", "Internet stations", 0xFFE0, 6, 6}, {"SWL", "Shortwave", 0x07E8, 5, 17},
+  {"SDR", "Kiwi + Digi", 0x07FF, 5, 5},
 };
 static const AppTile MENU_GAMES[] = {
   {"Snake", "Eat and grow", 0x07E8, 30, 300}, {"Breakout", "Brick wall", 0xF800, 31, 301},
@@ -2499,7 +2504,6 @@ static const AppTile MENU_MEDIA[] = {
   {"Visualizer", "Audio viz", 0x5D7F, 9, 9},
 };
 static const AppTile MENU_HAM[] = {
-  {"SDR", "Kiwi + Digi", 0x07E8, 5, 5}, {"SWL", "Channels", 0xFFE0, 6, 6},
   {"eQSL", "Cards frame", 0xC618, 7, 7}, {"Ham Clock", "Propagation", 0xFD20, 14, 100},
   {"DX Spots", "DX cluster", 0x2FE8, 5, 101}, {"POTA/SOTA", "Activators", 0x07E8, 5, 102},
   {"APRS", "Nearby stations", 0xFFE0, 5, 103}, {"Satellite", "ISS + freqs", 0x07FF, 5, 104},
@@ -2516,11 +2520,12 @@ static const AppTile* menuTiles(int menu, int* n) {
     case 2: *n = sizeof(MENU_HAM) / sizeof(AppTile); return MENU_HAM;
     case 3: *n = sizeof(MENU_DAILY) / sizeof(AppTile); return MENU_DAILY;
     case 4: *n = sizeof(MENU_GAMES) / sizeof(AppTile); return MENU_GAMES;
+    case 5: *n = sizeof(MENU_RADIO) / sizeof(AppTile); return MENU_RADIO;
     default: *n = sizeof(MENU_TOP) / sizeof(AppTile); return MENU_TOP;
   }
 }
 static const char* menuName(int menu) {
-  return menu == 1 ? "Media" : menu == 2 ? "Ham Tools" : menu == 3 ? "Daily" : menu == 4 ? "Games" : "Apps";
+  return menu == 1 ? "Media" : menu == 2 ? "Ham Tools" : menu == 3 ? "Daily" : menu == 4 ? "Games" : menu == 5 ? "Radio" : "Apps";
 }
 static const int NAPPS = 20;   // most tiles in any menu (touch ID range)
 static Btn appTileBtn(int i) { return { 24 + (i % 5) * 196, 56 + (i / 5) * 104, 184, 98 }; }  // 5 cols, grid ends 466: banner strip 478, Close 534
@@ -3921,7 +3926,7 @@ static void act(int id) {
         if (i >= n) return;
         int a = tiles[i].act;
         if (a >= 300 && a < 300 + GAME_KINDS) { gameOpen(a - 300); return; }   // game tile
-        if (a >= 200 && a <= 204) { appMenu = a - 200; drawLauncher(); return; }        // submenu
+        if (a >= 200 && a <= 205) { appMenu = a - 200; drawLauncher(); return; }        // submenu
         if (a >= 100 && a <= 104) { hamOpen = a - 100; hamStart(hamOpen); drawHam(); return; }
         if (a == 105) { morseLoad(); morseOpen = true; morseNext(); drawMorse(); return; }
         if (a == 106) { logOpen = true; logMsg = ""; drawLog(); return; }
@@ -3931,7 +3936,10 @@ static void act(int id) {
           case 2: openMedia(0); return;                                 // Photos
           case 3: case 4: openMedia(1); return;                         // Videos / Movies (same library)
           case 5: kiwiOpen = true; drawKiwi(); return;                  // KiwiSDR / WebSDR
-          case 6: radioOpen = true; drawRadio(); return;                // Radio / SWL
+          case 6: radioOpen = true; radioSearchTerm = ""; radioCat = 0; radioTop = 0;
+                  radioLoadChannels(); drawRadio(); return;             // Radio: internet stations
+          case 17: radioOpen = true; radioSearchTerm = ""; radioCat = 8; radioTop = 0;
+                   radioFetchTag(RADIO_CATS[radioCat].tag); drawRadio(); return;  // SWL: shortwave
           case 7: frameStart(true); return;                             // eQSL frame
           case 8: frameStart(); return;                                 // Photo Frame
           case 9: openSaver(true); return;                              // Visualizer

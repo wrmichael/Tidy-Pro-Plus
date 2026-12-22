@@ -1,6 +1,6 @@
 # Tidy Pro Plus — ESP32-P4 7″ Touch Board Manual
 
-**Version covered: TidyOS Pro 3.6.81 / The Shelf 1.22.55**
+**Version covered: TidyOS Pro 3.6.82 / The Shelf 1.22.56**
 
 > **By Charles KD8WKY** — original Tidy Pro Plus / TidyOS Pro / The Shelf.
 > **Additional enhancements by AC9HP** — the P4 Shelf expansion described here
@@ -230,6 +230,8 @@ the bar shows the reason (e.g. can't open, damaged) instead of hanging;
 repeated failures stop rather than skip forever.
 
 ### Internet Radio
+Apps → **Radio** → **Radio** (internet stations), **SWL** (shortwave
+stations), or **SDR** (KiwiSDR + digi decoder).
 Over 1,250 curated channels in `/Radio/channels.json`: Indiana FM/AM
 streams first, then news/talk, public radio/NPR, ham radio, shortwave,
 weather, sports and music by genre (classical, jazz, rock, country,
@@ -477,7 +479,7 @@ screen edges at boot.
 
 ## 18. Known limits
 
-Honest status as of 3.6.81 / Shelf 1.22.55:
+Honest status as of 3.6.82 / Shelf 1.22.56:
 
 - **SMB shares** are host-tested against Samba; **real Windows shares are
   not yet confirmed** on hardware. Read-only only.
@@ -505,6 +507,6 @@ Honest status as of 3.6.81 / Shelf 1.22.55:
   (Open-Meteo, NOAA SWPC, Radio Browser, RainViewer, LibriVox, Project
   Gutenberg, eQSL.cc, SomaFM and the stations themselves).
 
-*Manual for TidyOS Pro 3.6.81 / The Shelf 1.22.55 on the Waveshare
+*Manual for TidyOS Pro 3.6.82 / The Shelf 1.22.56 on the Waveshare
 ESP32-P4-WIFI6-Touch-LCD-7B. If the device disagrees with this manual,
 believe the device and file an issue.*
