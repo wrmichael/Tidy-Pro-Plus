@@ -392,10 +392,17 @@ static int radioCat = 0;   // 0 = built-in SWL list, then Radio Browser categori
 static String radioSearchTerm;
 struct RadioCat { const char* name; const char* tag; };   // tag "" = most popular
 static const RadioCat RADIO_CATS[] = {
-  {"Channels (SD/GitHub)", nullptr}, {"Popular", ""}, {"News", "news"}, {"Talk", "talk"},
-  {"Sports", "sports"}, {"Classical", "classical"}, {"Jazz", "jazz"}, {"Rock", "rock"},
-  {"Pop", "pop"}, {"Country", "country"}, {"Oldies", "oldies"}, {"Christian", "christian"},
-  {"Public Radio", "public radio"}, {"Dance", "dance"}, {"Metal", "metal"}, {"Blues", "blues"},
+  {"Channels (SD/GitHub)", nullptr}, {"Indiana", "state:Indiana"}, {"Popular", ""},
+  {"News", "news"}, {"Talk", "talk"}, {"Public Radio", "public radio"}, {"NPR", "npr"},
+  {"Ham Radio", "name:Amateur Radio"}, {"Shortwave", "shortwave"}, {"Weather", "weather"},
+  {"Sports", "sports"}, {"Classical", "classical"}, {"Jazz", "jazz"}, {"Blues", "blues"},
+  {"Rock", "rock"}, {"Classic Rock", "classic rock"}, {"Metal", "metal"}, {"Pop", "pop"},
+  {"Country", "country"}, {"Oldies", "oldies"}, {"70s", "70s"}, {"80s", "80s"}, {"90s", "90s"},
+  {"Dance", "dance"}, {"Electronic", "electronic"}, {"Ambient", "ambient"},
+  {"Hip Hop", "hip hop"}, {"R&B Soul", "soul"}, {"Reggae", "reggae"}, {"Folk", "folk"},
+  {"Bluegrass", "bluegrass"}, {"Christian", "christian"}, {"Gospel", "gospel"},
+  {"Latin", "latin"}, {"World", "world music"}, {"Comedy", "comedy"}, {"College", "college"},
+  {"SomaFM", "name:SomaFM"}, {"BBC", "name:BBC"},
 };
 static const int NRADIOCATS = sizeof(RADIO_CATS) / sizeof(RADIO_CATS[0]);
 static const Btn radioSearchBtn = {24, 516, 200, 64}, radioCatBtn = {240, 516, 300, 64},
@@ -2462,7 +2469,7 @@ struct AppTile { const char* label; const char* sub; uint16_t color; int icon; i
 // act: 0-16 existing apps, 100-104 HamKind, 105 Morse trainer, 106 Logbook, 200+menu submenu
 static const AppTile MENU_TOP[] = {
   {"Media", "Music/books/photos", 0xF81F, 0, 201}, {"Ham Tools", "Radio apps", 0x07E8, 5, 202},
-  {"Daily", "Weather/news/comic", 0xFD20, 14, 203}, {"Games", "30 games, 2 pages", 0xFD20, 60, 204},
+  {"Daily", "Weather/news/comic", 0xFD20, 14, 203}, {"Games", "31 games, 2 pages", 0xFD20, 60, 204},
   {"Settings", "Wi-Fi/theme", 0x8C71, 10, 10}, {"Voice", "Mic / clap", 0x07FF, 11, 11},
 };
 static const AppTile MENU_GAMES[] = {
@@ -2481,6 +2488,7 @@ static const AppTile MENU_GAMES[] = {
   {"Tic-Tac-Toe", "Unbeatable AI", 0x07FF, 54, 324}, {"Dice Yahtzee", "13 rounds", 0xFFFF, 55, 325},
   {"Hangman", "Ham words", 0xC618, 56, 326}, {"Flappy", "Mind the pipes", 0xFFE0, 57, 327},
   {"Bomber", "Blast the arena", 0xFD20, 58, 328}, {"Doodle Hop", "Climb forever", 0xF81F, 59, 329},
+  {"Pig Hop", "Fly the river", 0xFDB8, 61, 330},
 };
 static int gamesPage = 0;   // Games submenu paging: 20 tiles/page, Close returns to same page
 static const int GAMES_PER_PAGE = 20;
@@ -2548,7 +2556,7 @@ static void drawAppIcon(int i, int cx, int cy, uint16_t c) {
     case 34: roundRect(cx-28,cy-24,24,36,5,c); roundRect(cx+4,cy-24,24,36,5,0xFFE0); text(cx-21,cy-15,"?",F_TITLE,BLACK,c); discAA(cx+16,cy-6,7,0xF800); lineAA(cx+16,cy+1,cx+16,cy+8,0xF800,4); break; // memory cards
     case 35: fill(cx-28,cy+18,56,7,0x8B45,false); lineAA(cx-18,cy+18,cx+12,cy+2,c,6); discAA(cx+17,cy,9,0x2945); discAA(cx-20,cy-18,5,c); fill(cx-10,cy-23,20,9,c,false); discAA(cx+16,cy-18,5,c); break; // morse key
     case 36: discWedge(cx-8,cy,21,1,0,0.855f,0xFFE0); discAA(cx+22,cy,4,0xFFFF); discAA(cx+33,cy,4,0xFFFF); break; // muncher: hard-edged plain yellow sector (3.6.75, no AA outline) + pellets
-    case 37: lineAA(cx,cy-24,cx-13,cy+16,0xFFFF,4); lineAA(cx,cy-24,cx+13,cy+16,0xFFFF,4); lineAA(cx-8,cy+6,cx+8,cy+6,0xFFFF,4); lineAA(cx,cy+16,cx,cy+26,0xFD20,6); ringAA(cx-24,cy-14,10,c,4); ringAA(cx+25,cy+14,8,c,4); break; // asteroids ship+rocks
+    case 37: lineAA(cx,cy-24,cx-13,cy+16,0xFFFF,4); lineAA(cx,cy-24,cx+13,cy+16,0xFFFF,4); lineAA(cx-8,cy+6,cx+8,cy+6,0xFFFF,4); lineAA(cx,cy+16,cx,cy+26,0xFD20,6); lineAA(cx-34,cy-18,cx-24,cy-26,c,3); lineAA(cx-24,cy-26,cx-14,cy-16,c,3); lineAA(cx-14,cy-16,cx-20,cy-5,c,3); lineAA(cx-20,cy-5,cx-32,cy-8,c,3); lineAA(cx-32,cy-8,cx-34,cy-18,c,3); lineAA(cx+17,cy+10,cx+27,cy+5,c,3); lineAA(cx+27,cy+5,cx+34,cy+15,c,3); lineAA(cx+34,cy+15,cx+24,cy+23,c,3); lineAA(cx+24,cy+23,cx+16,cy+18,c,3); lineAA(cx+16,cy+18,cx+17,cy+10,c,3); break; // asteroids ship+jagged rocks
     case 38: fill(cx-20,cy-24,40,50,0x8B45,false); discAA(cx,cy-24,20,0x8B45); fill(cx-13,cy-17,26,43,BLACK,false); discAA(cx,cy-17,13,BLACK); discAA(cx+8,cy+6,3,0xFFE0); lineAA(cx+26,cy+22,cx+26,cy-2,0x8B45,5); discAA(cx+26,cy-10,8,0xFD20); discAA(cx+26,cy-12,4,0xFFE0); break; // delve door+torch
     case 39: fill(cx-20,cy-20,10,8,c,false); fill(cx+10,cy-20,10,8,c,false); fill(cx-26,cy-10,52,10,c,false); fill(cx-20,cy,40,9,c,false); fill(cx-26,cy+11,14,9,c,false); fill(cx+12,cy+11,14,9,c,false); fill(cx-14,cy-7,8,6,BLACK,false); fill(cx+6,cy-7,8,6,BLACK,false); break; // invader alien
     case 40: fill(cx-30,cy-16,7,34,0xFFFF,false); fill(cx+23,cy-16,7,34,0xFFFF,false); discAA(cx+4,cy-4,6,c); for(int k=0;k<5;k++)fill(cx-2,cy-26+k*13,4,7,0x8410,false); break; // pong
@@ -2571,6 +2579,7 @@ static void drawAppIcon(int i, int cx, int cy, uint16_t c) {
     case 57: fill(cx+16,cy-28,18,34,0x07E0,false); fill(cx+16,cy+12,18,16,0x07E0,false); fill(cx+13,cy-28,24,8,0x05A0,false); fill(cx+13,cy+6,24,8,0x05A0,false); discAA(cx-14,cy-2,15,0xFFE0); discAA(cx-20,cy+2,8,0xFD20); discAA(cx-8,cy-8,4,0xFFFF); discAA(cx-7,cy-8,2,BLACK); lineAA(cx+1,cy-2,cx+10,cy+1,0xF800,6); break; // flappy
     case 58: discAA(cx-4,cy+6,20,0x2945); discAA(cx-11,cy-2,6,0x9CD3); fill(cx+8,cy-18,12,9,0x8410,false); lineAA(cx+14,cy-18,cx+24,cy-26,0xFD20,4); discAA(cx+27,cy-27,5,0xFFE0); lineAA(cx+27,cy-34,cx+27,cy-20,0xFD20,3); lineAA(cx+20,cy-27,cx+34,cy-27,0xFD20,3); break; // bomber
     case 59: fill(cx-30,cy+20,34,7,0x07E0,false); fill(cx+2,cy-2,34,7,0x07E0,false); fill(cx-26,cy-24,30,7,0x07E0,false); discAA(cx-12,cy+4,11,0xF81F); discAA(cx-16,cy,3,0xFFFF); discAA(cx-15,cy,1.6f,BLACK); lineAA(cx-2,cy+4,cx+7,cy+1,0xFD20,6); break; // doodle hop
+    case 61: triAA(cx-6,cy-8,cx-34,cy-28,cx-16,cy+4,0xFFFF); triAA(cx+4,cy-10,cx+30,cy-30,cx+16,cy+2,0xE7DF); ringAA(cx-25,cy-2,5,0xF81F,2.5f); roundRect(cx-23,cy-12,42,25,12,0xFDB8); fill(cx-15,cy+11,7,8,0xF81F,false); fill(cx+7,cy+11,7,8,0xF81F,false); discAA(cx+17,cy-5,13,0xFDB8); triAA(cx+9,cy-15,cx+14,cy-25,cx+19,cy-13,0xF81F); roundRect(cx+24,cy-7,13,10,5,0xF81F); discAA(cx+28,cy-2,1.8f,BLACK); discAA(cx+33,cy-2,1.8f,BLACK); discAA(cx+18,cy-9,2.6f,BLACK); break; // pig hop: flying pig
     case 60: roundRect(cx-32,cy-18,64,38,16,c); fill(cx-24,cy-4,20,7,BLACK,false); fill(cx-17,cy-11,7,20,BLACK,false); discAA(cx+14,cy-8,5,0xF800); discAA(cx+24,cy+2,5,0xFFE0); discAA(cx+8,cy+6,5,0x07E0); break; // gamepad
     default: roundRect(cx - 8, cy - 24, 20, 38, 10, c); ringAA(cx, cy - 2, 17, c, 4); lineAA(cx, cy + 15, cx, cy + 26, c, 5); lineAA(cx - 12, cy + 26, cx + 12, cy + 26, c, 5); break; // mic
   }

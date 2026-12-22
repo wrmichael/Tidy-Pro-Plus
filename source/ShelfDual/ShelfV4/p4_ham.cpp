@@ -708,6 +708,7 @@ static void radioTask(void*) {
   String path = "/json/stations/search?limit=300&order=clickcount&reverse=true&hidebroken=true&codec=MP3&bitrateMin=24";
   if (q.startsWith("tag:")) path += "&tag=" + urlEncode(q.substring(4));
   else if (q.startsWith("name:")) path += "&name=" + urlEncode(q.substring(5));
+  else if (q.startsWith("state:")) path += "&state=" + urlEncode(q.substring(6)) + "&state_exact=true&countrycode=US";
   const char* mirrors[] = {"de1.api.radio-browser.info", "de2.api.radio-browser.info", "nl1.api.radio-browser.info"};
   std::vector<RadioStation> out;
   for (auto host : mirrors) {
@@ -751,7 +752,7 @@ static void radioStart(const String& q) {
   if (xTaskCreatePinnedToCore(radioTask, "radio", 24576, nullptr, 1, nullptr, 1) != pdPASS)
     s_radioBusy = false;
 }
-void radioFetchTag(const String& tag) { radioStart(tag.length() ? "tag:" + tag : String("")); }
+void radioFetchTag(const String& tag) { radioStart(tag.indexOf(':') > 0 ? tag : tag.length() ? "tag:" + tag : String("")); }
 void radioFetchSearch(const String& name) { radioStart("name:" + name); }
 bool radioBusy() { return s_radioBusy; }
 uint32_t radioVersion() { return s_radioVer; }
@@ -776,7 +777,7 @@ static bool parseChannelsText(const String& text, std::vector<RadioStation>& out
     bool dup = false;
     for (auto& e : out) if (e.url == r.url) { dup = true; break; }
     if (!dup) out.push_back(r);
-    if (out.size() >= 300) break;
+    if (out.size() >= 1500) break;
   }
   return !out.empty();
 }
@@ -794,7 +795,7 @@ void radioLoadChannels() {
   File cf = store->open("/Radio/channels.json", FILE_READ);
   if (!cf) return;
   String text;
-  while (cf.available() && text.length() < 262144) text += (char)cf.read();
+  while (cf.available() && text.length() < 524288) text += (char)cf.read();
   cf.close();
   if (parseChannels(text)) Serial.printf("[radio] channels loaded from SD (%u bytes)\n", (unsigned)text.length());
 }
@@ -865,7 +866,10 @@ static void channelsTask(void*) {
   int removed = 0;
   if (ok) {
     std::vector<RadioStation> alive;
+    bool probeAll = fetched.size() <= 400;
+    if (!probeAll) alive = fetched;
     for (auto& r : fetched) {
+      if (!probeAll) break;
       bool up = probeStream(r.url);
       Serial.printf("[radio] channel %s %s\n", r.name.c_str(), up ? "active" : "INACTIVE - removed");
       if (up) alive.push_back(r); else removed++;

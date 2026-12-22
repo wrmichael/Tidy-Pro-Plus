@@ -1,15 +1,6292 @@
 [
-  {"name": "BBC World Service", "url": "https://stream.live.vc.bbcmedia.co.uk/bbc_world_service", "info": "News"},
-  {"name": "SomaFM Groove Salad", "url": "https://ice1.somafm.com/groovesalad-128-mp3", "info": "Ambient"},
-  {"name": "SomaFM Drone Zone", "url": "https://ice1.somafm.com/dronezone-128-mp3", "info": "Ambient"},
-  {"name": "SomaFM Lush", "url": "https://ice1.somafm.com/lush-128-mp3", "info": "Chill"},
-  {"name": "SomaFM Secret Agent", "url": "https://ice1.somafm.com/secretagent-128-mp3", "info": "Lounge"},
-  {"name": "SomaFM Sonic Universe", "url": "https://ice1.somafm.com/sonicuniverse-128-mp3", "info": "Jazz"},
-  {"name": "SomaFM Illinois St Lounge", "url": "https://ice1.somafm.com/illstreet-128-mp3", "info": "Lounge"},
-  {"name": "SomaFM Deep Space One", "url": "https://ice1.somafm.com/deepspaceone-128-mp3", "info": "Ambient"},
-  {"name": "SomaFM Mission Control", "url": "https://ice1.somafm.com/missioncontrol-128-mp3", "info": "Space"},
-  {"name": "SomaFM Fluid", "url": "https://ice1.somafm.com/fluid-128-mp3", "info": "Chill"},
-  {"name": "SomaFM ThistleRadio", "url": "https://ice1.somafm.com/thistle-128-mp3", "info": "Celtic"},
-  {"name": "SomaFM Metal Detector", "url": "https://ice1.somafm.com/metal-128-mp3", "info": "Metal"},
-  {"name": "SomaFM Left Coast 70s", "url": "https://ice1.somafm.com/seventies-128-mp3", "info": "70s"}
+ {
+  "name": "BBC World Service",
+  "url": "https://stream.live.vc.bbcmedia.co.uk/bbc_world_service",
+  "info": "News"
+ },
+ {
+  "name": "NOAA Weather KEC74 Indianapolis",
+  "url": "http://wxradio.dyndns.org:8000/kec74indianapolis",
+  "info": "Weather"
+ },
+ {
+  "name": "Radio Mystery Theater USA",
+  "url": "https://ais-sa3.cdnstream1.com/2800_128.mp3",
+  "info": "Indiana"
+ },
+ {
+  "name": "WFYI 90.1 Indianapolis, IN",
+  "url": "http://wfyi-iad.streamguys1.com/live",
+  "info": "Indiana"
+ },
+ {
+  "name": "88.5 WHHC HD1",
+  "url": "https://stream.zeno.fm/6bmg275cmf9uv",
+  "info": "Indiana"
+ },
+ {
+  "name": "Worldwide Legend Oldies",
+  "url": "http://streaming.live365.com/a88135",
+  "info": "Indiana"
+ },
+ {
+  "name": "Tree Country 1330 WTRE - Greensburg, IN",
+  "url": "https://wtre.streamguys1.com/live",
+  "info": "Indiana"
+ },
+ {
+  "name": "91.7 The Mix",
+  "url": "https://cast1.typicalmedia.net/stream/91-7-the-mix/mp3",
+  "info": "Indiana"
+ },
+ {
+  "name": "106.1 The River WWWY - Columbus, IN",
+  "url": "https://live.amperwave.net/direct/findlay-wwwyfmmp3-ibc3",
+  "info": "Indiana"
+ },
+ {
+  "name": "WRAY 98.1 FM 1250 AM - Princeton, Indiana",
+  "url": "https://solid41.streamupsolutions.com/proxy/dyqywsse?mp=/;type=mp3",
+  "info": "Indiana"
+ },
+ {
+  "name": "New Harmony Radio",
+  "url": "https://streaming.live365.com/a64277",
+  "info": "Indiana"
+ },
+ {
+  "name": "101 The Phoenix",
+  "url": "https://streaming.live365.com/a88137",
+  "info": "Indiana"
+ },
+ {
+  "name": "101.9 Rocks",
+  "url": "https://1059thebash.com:8003/1019fm",
+  "info": "Indiana"
+ },
+ {
+  "name": "Must Have Metal",
+  "url": "https://stream.zeno.fm/ehmr2unacskvv",
+  "info": "Indiana"
+ },
+ {
+  "name": "WLJE 105.5-FM Valparaiso, IN (Indiana 105)",
+  "url": "http://live.amperwave.net/direct/adamsradio-wljefmmp3-ibc1",
+  "info": "Indiana"
+ },
+ {
+  "name": "WELT 95.7 Fort Wayne, Indiana - Community Radio",
+  "url": "https://securestreams2.autopo.st:1069/WELT.mp3",
+  "info": "Indiana"
+ },
+ {
+  "name": "88.7 WICR - The Diamond",
+  "url": "https://live.amperwave.net/direct/univofindy-wicrhd1mp3-ibc4",
+  "info": "Indiana"
+ },
+ {
+  "name": "WDDB-LP \"The Killer Bee 103.5\" Bluffton, Indiana",
+  "url": "https://s13.myradiostream.com:41702/listen.mp3",
+  "info": "Indiana"
+ },
+ {
+  "name": "95 The Edge",
+  "url": "https://das-edge12-live365-dal02.cdnstream.com/a99781",
+  "info": "Indiana"
+ },
+ {
+  "name": "Indiana Talks",
+  "url": "https://streaming.radio.co/s517d82e30/listen",
+  "info": "Indiana"
+ },
+ {
+  "name": "Star Radio Indiana",
+  "url": "https://stream.zeno.fm/wcf8tf3spdbvv",
+  "info": "Indiana"
+ },
+ {
+  "name": "The Blender FM",
+  "url": "https://a3.asurahosting.com:6480/radio.mp3",
+  "info": "Indiana"
+ },
+ {
+  "name": "WFIU 1",
+  "url": "https://ipm.streamguys1.com/wfiu1-mp3",
+  "info": "Indiana"
+ },
+ {
+  "name": "WIOE Oldies 101.1 South Whitley, Indiana",
+  "url": "https://audio-edge-w4d68.yul.o.radiomast.io/c9bc1a59",
+  "info": "Indiana"
+ },
+ {
+  "name": "WJOB 1230 AM - 104.7 FM Hammond, IN",
+  "url": "https://streaming.live365.com/a48145",
+  "info": "Indiana"
+ },
+ {
+  "name": "WLDC-LP \"La Luz de Cristo\" 105.9 Goshen, Indiana",
+  "url": "https://stream5.305stream.com/6144/stream",
+  "info": "Indiana"
+ },
+ {
+  "name": "WDBF-LP 103.5 \"Brave Nation\" Decatur, Indiana",
+  "url": "https://s30.myradiostream.com:28010/;",
+  "info": "Indiana"
+ },
+ {
+  "name": "NOAA Weather Radio KEC74 Indianapolis, IN",
+  "url": "http://wxradio.org:8000/IN-Indianapolis-KEC74",
+  "info": "Indiana"
+ },
+ {
+  "name": "WBED \"Fun 90.1\" Bedford, Indiana",
+  "url": "http://23.29.119.99:8089/live.mp3",
+  "info": "Indiana"
+ },
+ {
+  "name": "103.5 The Shark",
+  "url": "https://streaming.live365.com/a41066",
+  "info": "Indiana"
+ },
+ {
+  "name": "B97.1 Grand Rapids HD2",
+  "url": "https://stream.zeno.fm/n178or3a7jgvv",
+  "info": "Indiana"
+ },
+ {
+  "name": "The Lloyd Evansville",
+  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/WLYDFM.mp3",
+  "info": "Indiana"
+ },
+ {
+  "name": "Indiana Hott Radio",
+  "url": "https://stream.zeno.fm/010qqgua9a0uv",
+  "info": "Indiana"
+ },
+ {
+  "name": "Indy Dancers - DanceCast",
+  "url": "https://listen.radioking.com/radio/295585/stream/342070",
+  "info": "Indiana"
+ },
+ {
+  "name": "Oldies 101.1 FM",
+  "url": "https://streams.radiomast.io/c9bc1a59?referer=onlinetingfm",
+  "info": "Indiana"
+ },
+ {
+  "name": "PINK SKY Indiana",
+  "url": "https://stream.zeno.fm/t9c015yrwrhvv",
+  "info": "Indiana"
+ },
+ {
+  "name": "Radio Eco Digital",
+  "url": "https://radios.medialive.stream:7004/stream",
+  "info": "Indiana"
+ },
+ {
+  "name": "PyrexApproved Radio 24/7",
+  "url": "https://eu4.fastcast4u.com/proxy/djpyrex?mp=/1",
+  "info": "Indiana"
+ },
+ {
+  "name": "Radio Poderr 96.3 FM",
+  "url": "https://stream.zeno.fm/eq5apvmztchvv",
+  "info": "Indiana"
+ },
+ {
+  "name": "The New Mix 102.3",
+  "url": "https://soundmanagement.streamguys1.com/WUBU",
+  "info": "Indiana"
+ },
+ {
+  "name": "U93",
+  "url": "https://soundmanagement.streamguys1.com/WNDV",
+  "info": "Indiana"
+ },
+ {
+  "name": "WNIN Tri-State Public Media Inc.",
+  "url": "https://wnin.streamguys1.com/live",
+  "info": "Indiana"
+ },
+ {
+  "name": "WGRE 91.5 FM",
+  "url": "https://broadcast.shoutcheap.com/proxy/wgrechri/stream?1744967363226=",
+  "info": "Indiana"
+ },
+ {
+  "name": "WMRV 91.7",
+  "url": "https://cast5.asurahosting.com/proxy/kyle1/stream",
+  "info": "Indiana"
+ },
+ {
+  "name": "WKVI FM - Vinyl Gold 99.3",
+  "url": "https://streaming.live365.com/a94993",
+  "info": "Indiana"
+ },
+ {
+  "name": "WBAA News On AM 920 - West Lafayette, IN",
+  "url": "http://purdue.streamguys1.com/wbaa-news",
+  "info": "Indiana"
+ },
+ {
+  "name": "WYRZ 98.9 Brownsburg, Indiana",
+  "url": "https://stream1.rcast.net/61304",
+  "info": "Indiana"
+ },
+ {
+  "name": "WQRT 99.1 Indianapolis, Indiana",
+  "url": "https://cast6.my-control-panel.com/proxy/wqrt/stream",
+  "info": "Indiana"
+ },
+ {
+  "name": "95.3 BOB FM",
+  "url": "https://streaming.live365.com/a15632",
+  "info": "Indiana"
+ },
+ {
+  "name": "99.9 Rockcast Radio",
+  "url": "https://streaming.live365.com/a42928",
+  "info": "Indiana"
+ },
+ {
+  "name": "Rewind Indy Radio WRDY-DB",
+  "url": "https://stream.throwbacksradiowrnd.com/listen/_rewind_indy_wrdy-db/radio.mp3",
+  "info": "Indiana"
+ },
+ {
+  "name": "BLI Radio",
+  "url": "https://shout2.brnstream.com/proxy/bliradio1?mp=%2Fstream",
+  "info": "Indiana"
+ },
+ {
+  "name": "Classic Hits 92.1 FM & 1550 AM",
+  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/WCVLAM_SC",
+  "info": "Indiana"
+ },
+ {
+  "name": "Club DC Radio",
+  "url": "https://streaming.live365.com/a87036",
+  "info": "Indiana"
+ },
+ {
+  "name": "Inside MusiCast Radio",
+  "url": "https://listen.streamaudio.co/proxy/musicast/stream",
+  "info": "Indiana"
+ },
+ {
+  "name": "James Jovin Radio",
+  "url": "https://stream.zeno.fm/vajvs5s7xbeuv",
+  "info": "Indiana"
+ },
+ {
+  "name": "Jammer Direct",
+  "url": "https://streaming.live365.com/a86289",
+  "info": "Indiana"
+ },
+ {
+  "name": "Jeff 92",
+  "url": "https://icecast.wjefradio.com/stream",
+  "info": "Indiana"
+ },
+ {
+  "name": "z103.com -- Over 7 decades of Great Music!",
+  "url": "https://stream.zeno.fm/tjpxkkpbvnetv",
+  "info": "Indiana"
+ },
+ {
+  "name": "WBAA Jazz 101.3 HD-2 West Lafayette, IN",
+  "url": "http://purdue.streamguys1.com/wbaa-jazz",
+  "info": "Indiana"
+ },
+ {
+  "name": "Indy Dancers",
+  "url": "https://play.radioking.io/indy-dancers-dancecast/345331",
+  "info": "Indiana"
+ },
+ {
+  "name": "The Patriot 104.3",
+  "url": "https://streaming.live365.com/a28995",
+  "info": "Indiana"
+ },
+ {
+  "name": "TheBreez",
+  "url": "https://radio.streemlion.com:3225/stream",
+  "info": "Indiana"
+ },
+ {
+  "name": "VIP Radio Indiana",
+  "url": "https://stream.zeno.fm/mn3m41cqkkhvv",
+  "info": "Indiana"
+ },
+ {
+  "name": "WBAA Jazz",
+  "url": "https://purdue.streamguys1.com/wbaa-jazz",
+  "info": "Indiana"
+ },
+ {
+  "name": "WFYI 90.1 HD2 The Point Indianapolis, IN",
+  "url": "https://wfyi-iad.streamguys1.com/wfyi-hd2",
+  "info": "Indiana"
+ },
+ {
+  "name": "WNAP-Fm",
+  "url": "https://us2.maindigitalstream.com/ssl/WNAP",
+  "info": "Indiana"
+ },
+ {
+  "name": "WREB 94.3 FM",
+  "url": "https://streaming.live365.com/a97741",
+  "info": "Indiana"
+ },
+ {
+  "name": "WWCC-LP",
+  "url": "https://streaming.live365.com/a36980",
+  "info": "Indiana"
+ },
+ {
+  "name": "WZVN 107.1 FM - Z107 - Lowell, IN",
+  "url": "https://live.amperwave.net/direct/adamsradio-wzvnfmmp3-ibc1",
+  "info": "Indiana"
+ },
+ {
+  "name": "WITT 91.9 \"Unpredictable Radio\" Indianapolis, Indiana",
+  "url": "https://www.919witt.stream/stream",
+  "info": "Indiana"
+ },
+ {
+  "name": "Nuestra America Online Radio",
+  "url": "https://s12.myradiostream.com:20009/listen.mp3",
+  "info": "Indiana"
+ },
+ {
+  "name": "105 The Track",
+  "url": "https://streaming.live365.com/a26725",
+  "info": "Indiana"
+ },
+ {
+  "name": "96.9 Dirt Road Radio",
+  "url": "https://streaming.live365.com/a50530",
+  "info": "Indiana"
+ },
+ {
+  "name": "WETF-LP FM 105.7 South Bend, IN",
+  "url": "https://ssl-proxy.icastcenter.com/get.php?type=Icecast&server=199.180.72.2&port=9007&mount=/stream&data=mp3",
+  "info": "Indiana"
+ },
+ {
+  "name": "Big Hitties 100",
+  "url": "https://streaming.live365.com/a82250",
+  "info": "Indiana"
+ },
+ {
+  "name": "Big Tower Radio",
+  "url": "https://cast5.asurahosting.com/proxy/bigtowerradio/stream",
+  "info": "Indiana"
+ },
+ {
+  "name": "Calvary Radio Network",
+  "url": "https://lunar.citrus3.com:2020/stream/wqkowjco",
+  "info": "Indiana"
+ },
+ {
+  "name": "DJs United Global",
+  "url": "https://s5.citrus3.com:8204/stream",
+  "info": "Indiana"
+ },
+ {
+  "name": "Giant FM",
+  "url": "https://streaming.live365.com/a37861",
+  "info": "Indiana"
+ },
+ {
+  "name": "HOT 96",
+  "url": "https://stream.zeno.fm/txtfovutzzduv",
+  "info": "Indiana"
+ },
+ {
+  "name": "La Radio Del Compadre",
+  "url": "https://sp04.servidorrprivado.com:7011/sid=1",
+  "info": "Indiana"
+ },
+ {
+  "name": "Legend Oldies Radio",
+  "url": "https://streaming.live365.com/a88135",
+  "info": "Indiana"
+ },
+ {
+  "name": "Moody Radio",
+  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/WGNRFM_SC",
+  "info": "Indiana"
+ },
+ {
+  "name": "RADIOLATINOTV",
+  "url": "https://usa5.fastcast4u.com/proxy/rramirez?mp=%2F1",
+  "info": "Indiana"
+ },
+ {
+  "name": "Star 88.3",
+  "url": "https://streaming.live365.com/a35591",
+  "info": "Indiana"
+ },
+ {
+  "name": "STEREO BECKERLAND",
+  "url": "https://stream.zeno.fm/pvp1rwupheutv",
+  "info": "Indiana"
+ },
+ {
+  "name": "SUSPENSE Radio USA",
+  "url": "https://fwd.autopo.st/suspense",
+  "info": "Indiana"
+ },
+ {
+  "name": "The Bash",
+  "url": "https://1059thebash.com:8003/1059fm",
+  "info": "Indiana"
+ },
+ {
+  "name": "The Globe",
+  "url": "https://icecast.goshen.edu:8001/wgcs-128vbr",
+  "info": "Indiana"
+ },
+ {
+  "name": "Thunder 103.9",
+  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/WIMCFM_SC",
+  "info": "Indiana"
+ },
+ {
+  "name": "True Country 106.3",
+  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/WCDQFM_SC",
+  "info": "Indiana"
+ },
+ {
+  "name": "NPR 24 Hour Program Stream",
+  "url": "http://npr-ice.streamguys1.com/live.mp3",
+  "info": "News"
+ },
+ {
+  "name": "MSNBC",
+  "url": "https://tunein.cdnstream1.com/3511_96.mp3",
+  "info": "News"
+ },
+ {
+  "name": "# 70s 80s 90s RdMix Network",
+  "url": "https://cast1.torontocast.com:1830/stream",
+  "info": "News"
+ },
+ {
+  "name": "#CLUB CHARTS -> TOP 100 || IMMER AKTUELL || DJ CHARTS || HOUSE, ",
+  "url": "https://radio.breakz.fm/?ref=club2-71",
+  "info": "News"
+ },
+ {
+  "name": "News Radio (India)",
+  "url": "https://a2.asurahosting.com:8160/radio.mp3",
+  "info": "News"
+ },
+ {
+  "name": "Oye Radio",
+  "url": "https://stream.oye.radio/listen/oye_radio/radio.mp3",
+  "info": "News"
+ },
+ {
+  "name": "Newstalk Ireland",
+  "url": "https://edge.audioxi.com/NT",
+  "info": "News"
+ },
+ {
+  "name": "Citi FM",
+  "url": "https://citi973fm.radioca.st/index.html:80/;stream.mp3",
+  "info": "News"
+ },
+ {
+  "name": "LBC London (National stream)",
+  "url": "http://media-ice.musicradio.com/LBCUKMP3Low",
+  "info": "News"
+ },
+ {
+  "name": "Radio Plus Mauritius",
+  "url": "https://stream.radioplus.mu:8000/radio.mp3",
+  "info": "News"
+ },
+ {
+  "name": "WAMU American University Radio",
+  "url": "https://wamu.cdnstream1.com/wamu.mp3",
+  "info": "News"
+ },
+ {
+  "name": "Talk Radio",
+  "url": "https://talk.live.stream.broadcasting.news/stream-mp3",
+  "info": "News"
+ },
+ {
+  "name": "RTÉ Radio 1",
+  "url": "http://icecast.rte.ie/radio1",
+  "info": "News"
+ },
+ {
+  "name": "Radio Exterior de España",
+  "url": "https://dispatcher.rndfnk.com/crtve/rneree/main/mp3/high",
+  "info": "News"
+ },
+ {
+  "name": "Joy Fm",
+  "url": "https://mmg.streamguys1.com/JoyFM-mp3?key=8689cc761932e3151f94ddbdbfdf4aa0f4000234b5caeaaa179a2fc0d59a4be9b8b774c3653cb14d1fd76f5cbf80e482&awparams=playerid%3ASGplayer%3B&amsparams=playerid%3ASGplayer%3Bskey%3A1609840716923%3B&aw_0_req.gdpr=true&us_privacy=1YNN",
+  "info": "News"
+ },
+ {
+  "name": "RNZ National MP3",
+  "url": "http://radionz-ice.streamguys.com/national.mp3",
+  "info": "News"
+ },
+ {
+  "name": "KFM - Kampala - 93.3 FM (MP3)",
+  "url": "http://radio.kfm.co.ug:8000/stream",
+  "info": "News"
+ },
+ {
+  "name": "WTOP 103.5 FM",
+  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/WTOPFM.mp3",
+  "info": "News"
+ },
+ {
+  "name": "70's 80's 90's Riw Vintage Channel",
+  "url": "https://stream.laut.fm/70s-80s-90s-riw-vintage-channel",
+  "info": "News"
+ },
+ {
+  "name": "Radio Habana Cuba 102.5 MHz",
+  "url": "https://theonestopradio.com/stream?url=https://icecast.teveo.cu/McW3fLhs",
+  "info": "News"
+ },
+ {
+  "name": "96.6 SKY ABC RADIO",
+  "url": "https://cast.skyradio105.com/proxy/skyradio105/stream",
+  "info": "News"
+ },
+ {
+  "name": "Ujyaalo 90 Network",
+  "url": "http://stream.zenolive.com/wtuvp08xq1duv",
+  "info": "News"
+ },
+ {
+  "name": "koolFMPH",
+  "url": "https://listen.smilemediaph.com/listen/koolfm/radio.mp3",
+  "info": "News"
+ },
+ {
+  "name": "Beat FM 96.3",
+  "url": "http://5230.cloudrad.io:8354/",
+  "info": "News"
+ },
+ {
+  "name": "CBC Radio One - Toronto, ON (MP3 stream)",
+  "url": "https://26733.live.streamtheworld.com/CBLAFM_CBC_SC",
+  "info": "News"
+ },
+ {
+  "name": "Fame 95 FM",
+  "url": "https://stream.zeno.fm/wbsd59gcgy5tv",
+  "info": "News"
+ },
+ {
+  "name": "2GB - Sydney - 873 AM (MP3)",
+  "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/2GB.mp3",
+  "info": "News"
+ },
+ {
+  "name": "98.4 Capital FM",
+  "url": "https://atunwadigital.streamguys1.com/capitalfm",
+  "info": "News"
+ },
+ {
+  "name": "702 Johannesburg",
+  "url": "http://22733.live.streamtheworld.com/FM702_SC",
+  "info": "News"
+ },
+ {
+  "name": "LBC London (London stream) MP3",
+  "url": "http://media-ice.musicradio.com/LBCLondonMP3Low",
+  "info": "News"
+ },
+ {
+  "name": "3AW - Melbourne - 693 AM (MP3)",
+  "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/3AW.mp3",
+  "info": "News"
+ },
+ {
+  "name": "3AW 693 Melbourne, VIC, Australia Talk AM 693",
+  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/3AW.mp3",
+  "info": "News"
+ },
+ {
+  "name": "WHYY 90.9 Philadelphia, PA",
+  "url": "http://whyy.streamguys1.com/whyy-mp3",
+  "info": "News"
+ },
+ {
+  "name": "KNOW 91.1 Minnesota Public Radio News - Minneapolis-St. Paul, MN",
+  "url": "http://nis.stream.publicradio.org/nis.mp3",
+  "info": "News"
+ },
+ {
+  "name": "WABC 770 AM - NewYork, NY",
+  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/WABCAM.mp3",
+  "info": "News"
+ },
+ {
+  "name": "Radio Vaticana English",
+  "url": "https://radio.vaticannews.va/stream-en",
+  "info": "News"
+ },
+ {
+  "name": "Radio Kaya",
+  "url": "http://usa9-vn.mixstream.net:8084/;",
+  "info": "News"
+ },
+ {
+  "name": "Matthew Seibel Skylord",
+  "url": "https://c7.radioboss.fm:8471/stream",
+  "info": "News"
+ },
+ {
+  "name": "Nhyira 104.5 FM",
+  "url": "https://mmg.streamguys1.com/NhyiraFM-mp3?key=63d8990dfe4438ae984fd70d2d2b4bd31c842c474987bd810ac0e8e0fd62e8cf2015661105cced63ccfdca89a8422ab1",
+  "info": "News"
+ },
+ {
+  "name": "Capital Radio",
+  "url": "https://capitalradio.radioca.st/stream",
+  "info": "News"
+ },
+ {
+  "name": "730 CKNW",
+  "url": "https://corus.leanstream.co/CKNWAM-MP3?type=.mp3&playertype=dplayer",
+  "info": "News"
+ },
+ {
+  "name": "630 CHED",
+  "url": "https://corus.leanstream.co/CHEDAM-MP3",
+  "info": "News"
+ },
+ {
+  "name": "Talk Radio Europe",
+  "url": "http://s3.yesstreaming.net:7014/stream",
+  "info": "News"
+ },
+ {
+  "name": "WCSP 90.1 \"C-SPAN Radio\" Washington, DC",
+  "url": "http://26183.live.streamtheworld.com/CSPANRADIO_SC",
+  "info": "News"
+ },
+ {
+  "name": "FanVancouver Radio",
+  "url": "https://radio.fanvancouver.com/listen/fanvancouver/radio.mp3",
+  "info": "News"
+ },
+ {
+  "name": "WBUR 90.9 FM Boston [MP3]",
+  "url": "http://wbur-sc.streamguys.com/wbur",
+  "info": "News"
+ },
+ {
+  "name": "Dreamstar Radio KSA 94.3 FM",
+  "url": "https://stream-173.zeno.fm/h0y9yu8hzk8uv?zt=eyJhbGciOiJIUzI1NiJ9.eyJzdHJlYW0iOiJoMHk5eXU4aHprOHV2IiwiaG9zdCI6InN0cmVhbS0xNzMuemVuby5mbSIsInJ0dGwiOjUsImp0aSI6IlZidVlINUhnVDZTMk82N0NndEY5cnciLCJpYXQiOjE3MzAxMDA3NTcsImV4cCI6MTczMDEwMDgxN30.nEG8Ng_RkLh72La19iYQBK9312NlFrKm1V4X7371hkU",
+  "info": "News"
+ },
+ {
+  "name": "RFI Anglais - English",
+  "url": "http://rfienanglais64k.ice.infomaniak.ch/rfienanglais-64.mp3",
+  "info": "News"
+ },
+ {
+  "name": "4BC - Brisbane - 882 AM (MP3)",
+  "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/4BC.mp3",
+  "info": "News"
+ },
+ {
+  "name": "Radio Zimbabwe",
+  "url": "https://mainradiostreaming.zbc.co.zw:8040/nhepfenuro.mp3",
+  "info": "News"
+ },
+ {
+  "name": "Cleveland Browns Radio Network",
+  "url": "https://cbfc.streamguys1.com/cbdaily.mp3",
+  "info": "Talk"
+ },
+ {
+  "name": "181.FM - Comedy Club",
+  "url": "https://listen.181fm.com/181-comedy_128k.mp3",
+  "info": "Talk"
+ },
+ {
+  "name": "Coast to Coast AM (Art Bell) - DOPEBEAT",
+  "url": "https://radio.dopebeat.xyz/C2C",
+  "info": "Talk"
+ },
+ {
+  "name": "Friends of 'CSB (Tuner feed of 89.3 FM)",
+  "url": "https://s20.myradiostream.com:18792/listen.mp3",
+  "info": "Talk"
+ },
+ {
+  "name": "Midnight in the Desert (Art Bell) - DOPEBEAT",
+  "url": "https://radio.dopebeat.xyz/MITD",
+  "info": "Talk"
+ },
+ {
+  "name": "WMVP 1000 AM - ESPN Chicago, IL",
+  "url": "https://live.amperwave.net/direct/goodkarma-wmvpammp3-ibc1",
+  "info": "Talk"
+ },
+ {
+  "name": "Radiostorm - Comedy 104",
+  "url": "http://streaming.live365.com/b42761_64mp3",
+  "info": "Talk"
+ },
+ {
+  "name": "NetTalk America",
+  "url": "https://stream.zeno.fm/st9bhqvgvceuv",
+  "info": "Talk"
+ },
+ {
+  "name": "WCPT 820 AM Willow Springs, IL",
+  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/WCPTAM.mp3",
+  "info": "Talk"
+ },
+ {
+  "name": "Rense Radio (https) (surfernetwork.com)",
+  "url": "https://stream-289.surfernetwork.com/k75y6e0k4ehvv",
+  "info": "Talk"
+ },
+ {
+  "name": "Red State Talk Radio",
+  "url": "https://s2.radio.co/s572ad25f7/listen",
+  "info": "Talk"
+ },
+ {
+  "name": "KSCO \"Talk Back Radio\" 1080 AM Santa Cruz, CA",
+  "url": "http://184.105.148.154:8000/live",
+  "info": "Talk"
+ },
+ {
+  "name": "WUNC 91.5 Chapel Hill, NC",
+  "url": "http://wunc-ice.streamguys1.com/wunc-128-mp3",
+  "info": "Talk"
+ },
+ {
+  "name": "KOPB 91.5 Oregon Public Broadcasting - Portland, OR",
+  "url": "http://stream1.opb.org/radio.mp3",
+  "info": "Talk"
+ },
+ {
+  "name": "WGN 720 Chicago, IL",
+  "url": "http://98.83.219.79/wgnam-wgnammp3-ibc2?session-id=ea71b674699f9d6d8bc88d9008fdf2d3",
+  "info": "Talk"
+ },
+ {
+  "name": "WFED Federal News Network",
+  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/WFEDAM.mp3",
+  "info": "Talk"
+ },
+ {
+  "name": "KNON 89.3 FM Dallas",
+  "url": "https://knon.streamguys1.com/live",
+  "info": "Talk"
+ },
+ {
+  "name": "WCBM 680",
+  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/WCBMAM.mp3",
+  "info": "Talk"
+ },
+ {
+  "name": "NYE Underground",
+  "url": "http://65.109.81.84:8116/stream",
+  "info": "Talk"
+ },
+ {
+  "name": "WBUR",
+  "url": "https://fm909.wbur.org/wbur_www",
+  "info": "Talk"
+ },
+ {
+  "name": "KLOS 95.5 - HD2",
+  "url": "https://18433.live.streamtheworld.com/KLOSHD2_SC",
+  "info": "Talk"
+ },
+ {
+  "name": "American Family Radio: Music",
+  "url": "https://mediaserver3.afa.net:8443/music.mp3",
+  "info": "Talk"
+ },
+ {
+  "name": "LA Talk Radio",
+  "url": "https://securestreams2.autopo.st:1185/;stream/1",
+  "info": "Talk"
+ },
+ {
+  "name": "Red State Talk Radio Encore",
+  "url": "https://s2.radio.co/sf03a6a4b2/listen",
+  "info": "Talk"
+ },
+ {
+  "name": "American Voice Radio Network (AVRN) 1",
+  "url": "http://ca9.rcast.net:8040/stream",
+  "info": "Talk"
+ },
+ {
+  "name": "WBTV-LP 99.3 Burlington, Vermont",
+  "url": "https://icecast2.993wbtv.org/wbtv_fm_256",
+  "info": "Talk"
+ },
+ {
+  "name": "KPFK 90.7 FM Listener Sponsored Pacifica Radio",
+  "url": "http://stations.pacifica.org:7267/kpfk_128",
+  "info": "Talk"
+ },
+ {
+  "name": "KRCC CPR for Southern Colorado Colorado Public Radio",
+  "url": "https://streams.krcc.org/krcc_mp3",
+  "info": "Talk"
+ },
+ {
+  "name": "KRTS 93.5 Marfa Public Radio - Marfa, TX",
+  "url": "http://marfapr-ice.streamguys1.com/krts",
+  "info": "Talk"
+ },
+ {
+  "name": "WHBE ESPN Louisville",
+  "url": "https://prod-44-202-251-253.amperwave.net/unionbroadcasting-whbeammp3-ibc2?session-id=6eaa8299e888ebc55e3346c1092e085c",
+  "info": "Talk"
+ },
+ {
+  "name": "KTLR Community Talk AM 890",
+  "url": "https://crystalout.surfernetwork.com:8001/KTLR_MP3",
+  "info": "Talk"
+ },
+ {
+  "name": "NY Talk Radio",
+  "url": "https://nytalkradio.com:8443/;stream.mp3",
+  "info": "Talk"
+ },
+ {
+  "name": "Hawaii Public Radio HPR-1 (KHPR)",
+  "url": "http://khpr-ice.streamguys1.com/khpr2",
+  "info": "Talk"
+ },
+ {
+  "name": "Millennial Media Offensive",
+  "url": "https://stream.mmo.show/",
+  "info": "Talk"
+ },
+ {
+  "name": "detour TALK",
+  "url": "https://ec1.yesstreaming.net:4350/;",
+  "info": "Talk"
+ },
+ {
+  "name": "TALK 97.3FM - 990AM WEEB",
+  "url": "http://ice.weeb990.com:8000/weeb990",
+  "info": "Talk"
+ },
+ {
+  "name": "Liberty News Radio",
+  "url": "http://lin1.san.fast-serv.com:6048/stream.mp3",
+  "info": "Talk"
+ },
+ {
+  "name": "This Just In - Old-Time Radio News (Stupid Potato)",
+  "url": "https://stupidpotato.com/this-just-in/live",
+  "info": "Talk"
+ },
+ {
+  "name": "WHRV 89.5 FM Public Radio Eastern Virginia",
+  "url": "http://whrv.mediaplayer.whro.org/128",
+  "info": "Talk"
+ },
+ {
+  "name": "KNBR 680 AM San Francisco, CA",
+  "url": "http://17853.live.streamtheworld.com/KNBRAM_SC",
+  "info": "Talk"
+ },
+ {
+  "name": "美国中文电台-旧金山",
+  "url": "http://radiokest.serverroom.us:6670/;?type=http&nocache=3295",
+  "info": "Public Radio"
+ },
+ {
+  "name": "WXPN 88.5 Philadelphia, PA",
+  "url": "https://wxpnhi.xpn.org/xpnhi",
+  "info": "Public Radio"
+ },
+ {
+  "name": "88.5 KQED",
+  "url": "https://streams.kqed.org/kqedradio?onsite=true",
+  "info": "Public Radio"
+ },
+ {
+  "name": "KEXP 90.3 FM Seattle, WA",
+  "url": "http://live-mp3-128.kexp.org/kexp128.mp3",
+  "info": "Public Radio"
+ },
+ {
+  "name": "90.5 WICN Public Radio - Jazz+ for New England",
+  "url": "https://wicn-ice.streamguys1.com/live-mp3",
+  "info": "Public Radio"
+ },
+ {
+  "name": "KUOW",
+  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/KUOWFM_HIGH_MP3.mp3",
+  "info": "Public Radio"
+ },
+ {
+  "name": "WQXR",
+  "url": "https://stream.wqxr.org/wqxr-web?nyprBrowserId=32c67956bf1d5600",
+  "info": "Public Radio"
+ },
+ {
+  "name": "91.5 WBEZ Chicago Public Radio",
+  "url": "http://stream.wbez.org/wbez128.mp3",
+  "info": "Public Radio"
+ },
+ {
+  "name": "KYUK-AM 640 Bethel, AK",
+  "url": "https://19253.live.streamtheworld.com/KYUKAM_SC",
+  "info": "Public Radio"
+ },
+ {
+  "name": "KPBS",
+  "url": "https://kpbs.streamguys1.com/kpbs-mp3",
+  "info": "Public Radio"
+ },
+ {
+  "name": "WFUV 90.7 Fordham University - New York, NY",
+  "url": "http://wfuv-onair.streamguys.org/onair-hi",
+  "info": "Public Radio"
+ },
+ {
+  "name": "KCFR 90.1 Colorado Public Radio - News - Denver, CO MP3",
+  "url": "http://stream2.cprnetwork.org:8000/cpr1_lo",
+  "info": "Public Radio"
+ },
+ {
+  "name": "WFUV \"24-7 Music\" New York, NY",
+  "url": "http://wfuv-music.streamguys.org/music-hi",
+  "info": "Public Radio"
+ },
+ {
+  "name": "WQXR New York Public Radio \"Operavore\" Stream",
+  "url": "http://opera-stream.wqxr.org/operavore-tunein",
+  "info": "Public Radio"
+ },
+ {
+  "name": "WBFO-FM 88.7 Buffalo, NY",
+  "url": "http://18163.live.streamtheworld.com/WBFOFM_SC",
+  "info": "Public Radio"
+ },
+ {
+  "name": "KCHO 91.7 \"North State Public Radio\" Chico, CA",
+  "url": "http://18443.live.streamtheworld.com/KCHOFM_64_SC",
+  "info": "Public Radio"
+ },
+ {
+  "name": "WMOT 89.5 Roots Radio",
+  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/WMOTFM.mp3",
+  "info": "Public Radio"
+ },
+ {
+  "name": "91.3 WYEP",
+  "url": "https://ais-sa3.cdnstream1.com/2557_128.mp3?",
+  "info": "Public Radio"
+ },
+ {
+  "name": "KLCC 89.7 Eugene, OR",
+  "url": "http://tektite.streamguys1.com:5020/klcc.mp3",
+  "info": "Public Radio"
+ },
+ {
+  "name": "KSDS \"Jazz 88.3\" San Diego, CA",
+  "url": "http://listen.jazz88.org/ksds.mp3",
+  "info": "Public Radio"
+ },
+ {
+  "name": "WITF 89.5 Harrisburg, PA",
+  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/WITFFM.mp3",
+  "info": "Public Radio"
+ },
+ {
+  "name": "Public Radio Alabama",
+  "url": "https://stream.zeno.fm/nbsvgunegfhvv",
+  "info": "Public Radio"
+ },
+ {
+  "name": "WQXR Q2 New York Public Radio",
+  "url": "http://q2stream.wqxr.org/q2",
+  "info": "Public Radio"
+ },
+ {
+  "name": "KUAZ 89.1 \"Arizona Public Media\" Tucson, AZ",
+  "url": "http://streaming.azpm.org/kuaz192.mp3",
+  "info": "Public Radio"
+ },
+ {
+  "name": "KZYX 90.7 Philo, CA",
+  "url": "http://kzyx.mcn.org:4000/kzyxlive",
+  "info": "Public Radio"
+ },
+ {
+  "name": "KCMP 89.3 \"The Local Current\" Northfield, MN",
+  "url": "http://localcurrent.stream.publicradio.org/localcurrent.mp3",
+  "info": "Public Radio"
+ },
+ {
+  "name": "Public Radio Denver",
+  "url": "https://stream.zeno.fm/acp35vh9bkhvv",
+  "info": "Public Radio"
+ },
+ {
+  "name": "KPBS-HD2 Classical San Diego",
+  "url": "http://kpbs.streamguys1.com/kpbs-mp3",
+  "info": "Public Radio"
+ },
+ {
+  "name": "WPSU 91.5 Penn State University - State College, PA",
+  "url": "http://wpsu-ice.streamguys1.com/wpsu1",
+  "info": "Public Radio"
+ },
+ {
+  "name": "WVIA 89.9 Scranton, PA",
+  "url": "http://26223.live.streamtheworld.com/WVIAFM_SC",
+  "info": "Public Radio"
+ },
+ {
+  "name": "WCVEFM",
+  "url": "https://26233.live.streamtheworld.com/WCVEFM.mp3",
+  "info": "Public Radio"
+ },
+ {
+  "name": "KUAF-HD3 Jazz Stream - Fayetteville, AR",
+  "url": "https://war.streamguys1.com:7031/kuaf3",
+  "info": "Public Radio"
+ },
+ {
+  "name": "WKNO 91.1 Memphis, TN",
+  "url": "http://26223.live.streamtheworld.com/WKNOFM_SC",
+  "info": "Public Radio"
+ },
+ {
+  "name": "KTEP 88.5 El Paso, TX",
+  "url": "http://18363.live.streamtheworld.com/KTEPFM_SC",
+  "info": "Public Radio"
+ },
+ {
+  "name": "Cincinnati Public Radio",
+  "url": "https://stream.cinradio.org/wvxu?uuid=p4vkt3s8",
+  "info": "Public Radio"
+ },
+ {
+  "name": "NPR Illinois",
+  "url": "https://war.streamguys1.com:7785/wuis.mp3",
+  "info": "Public Radio"
+ },
+ {
+  "name": "Texas Public Radio",
+  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/KSTXFM_SC",
+  "info": "Public Radio"
+ },
+ {
+  "name": "Public Radio San Francisco",
+  "url": "https://stream.zeno.fm/vp3adqh9bkhvv",
+  "info": "Public Radio"
+ },
+ {
+  "name": "Vice City Public Radio (VCPR)",
+  "url": "https://audio.gtaradio.net/vcs/vcpr",
+  "info": "Public Radio"
+ },
+ {
+  "name": "WCBE 90.5 Columbus, OH",
+  "url": "http://26443.live.streamtheworld.com/WCBEFM_SC",
+  "info": "Public Radio"
+ },
+ {
+  "name": "88.3 KCCK",
+  "url": "http://stream.kcck.org/jazz883kcck",
+  "info": "Public Radio"
+ },
+ {
+  "name": "WBSP-FM 90.1 - Maine Public Radio",
+  "url": "https://18183.live.streamtheworld.com/WMEAFM_SC",
+  "info": "Public Radio"
+ },
+ {
+  "name": "Hawaii Public Radio HPR-1",
+  "url": "https://khpr-ice.streamguys1.com/khpr2.mp3",
+  "info": "Public Radio"
+ },
+ {
+  "name": "KXWT 91.3 \"West Texas Public Radio\" Odessa, TX",
+  "url": "http://marfapr-ice.streamguys1.com/kxwt",
+  "info": "Public Radio"
+ },
+ {
+  "name": "Public Radio San Antonio",
+  "url": "https://stream.zeno.fm/dwtcq4rxpfhvv",
+  "info": "Public Radio"
+ },
+ {
+  "name": "KVOQ 102.3 Colorado Public Radio \"OpenAir\" - Denver, CO (MP3)",
+  "url": "http://stream2.cprnetwork.org:8000/cpr3_lo",
+  "info": "Public Radio"
+ },
+ {
+  "name": "KUAF 91.3 Fayetteville, AR",
+  "url": "https://war.streamguys1.com:7031/kuaf1",
+  "info": "Public Radio"
+ },
+ {
+  "name": "Spokane Public Radio - News",
+  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/KPBX_FM.mp3",
+  "info": "Public Radio"
+ },
+ {
+  "name": "WJAB 90.9 Huntsville, AL",
+  "url": "http://wjab.streamguys.net/live",
+  "info": "Public Radio"
+ },
+ {
+  "name": "WCPN 90.3 \"Ideastream\" Cleveland, OH",
+  "url": "http://audio1.ideastream.org/wcpn128.mp3",
+  "info": "Public Radio"
+ },
+ {
+  "name": "KPUB NPR Arizona",
+  "url": "https://knau.streamguys1.com/kpub-mp3",
+  "info": "NPR"
+ },
+ {
+  "name": "KJZZ 91.5 Phoenix, AZ",
+  "url": "http://stream.kjzz.org/kjzz_mp3_128",
+  "info": "NPR"
+ },
+ {
+  "name": "KNKX",
+  "url": "https://knkx-live-a.edge.audiocdn.com/6284_128k",
+  "info": "NPR"
+ },
+ {
+  "name": "News 88.9 KNPR Nevada",
+  "url": "https://16603.live.streamtheworld.com/KNPRFM_SC",
+  "info": "NPR"
+ },
+ {
+  "name": "WNED \"Classical 94.5\" Buffalo, NY",
+  "url": "http://26223.live.streamtheworld.com/WNEDFM_SC",
+  "info": "NPR"
+ },
+ {
+  "name": "Colorado Public Radio News",
+  "url": "https://stream1.cprnetwork.org/cpr1_lo",
+  "info": "NPR"
+ },
+ {
+  "name": "90.7 WMFE-FM",
+  "url": "https://wmfe-iad.streamguys1.com/wmfe.mp3",
+  "info": "NPR"
+ },
+ {
+  "name": "WSLU 88.1 \"North Country Public Radio\" Canton, NY",
+  "url": "https://ncpr-ice.streamguys1.com/ncpr-96k.mp3",
+  "info": "NPR"
+ },
+ {
+  "name": "WKAR Radio Reading Service - East Lansing, MI",
+  "url": "http://mozart.wkar.msu.edu/rrs-64-mp3",
+  "info": "NPR"
+ },
+ {
+  "name": "IPR Studio One (Iowa Public Radio)",
+  "url": "http://studioone-stream.iowapublicradio.org/StudioOneLow.mp3",
+  "info": "NPR"
+ },
+ {
+  "name": "WHIL HD2 - APR Classical",
+  "url": "https://18073.live.streamtheworld.com/WUAL_HD2.mp3",
+  "info": "NPR"
+ },
+ {
+  "name": "WKAR 90.5 East Lansing, MI",
+  "url": "http://mozart.wkar.msu.edu/wkar-fm-mp3",
+  "info": "NPR"
+ },
+ {
+  "name": "KMUW",
+  "url": "http://kmuw.streamguys1.com/live",
+  "info": "NPR"
+ },
+ {
+  "name": "KSMU 90.1 \"Ozarks Public Radio\" Springfield, MO",
+  "url": "http://ksmu.streamguys1.com/ksmu3",
+  "info": "NPR"
+ },
+ {
+  "name": "WUOM 91.7 \"Michigan Radio\" - Ann Arbor, MI",
+  "url": "http://18123.live.streamtheworld.com/WUOMFM_SC",
+  "info": "NPR"
+ },
+ {
+  "name": "WDIY 88.1 Allentown, PA",
+  "url": "http://war.str3am.com:7880/wdiy_7880",
+  "info": "NPR"
+ },
+ {
+  "name": "KUNM 89.9 \"New Mexico Public Radio\" Albuquerque, NM",
+  "url": "http://19253.live.streamtheworld.com/KUNMFM_128_SC",
+  "info": "NPR"
+ },
+ {
+  "name": "KNBA 90.3 Koahnic Broadcasting - Anchorage, AK",
+  "url": "http://18443.live.streamtheworld.com/KNBAFM_SC",
+  "info": "NPR"
+ },
+ {
+  "name": "KSKO-FM 89.5 McGrath, AK (MP3 Stream)",
+  "url": "https://ksko.streamguys1.com/live",
+  "info": "NPR"
+ },
+ {
+  "name": "KOSU 91.7 Stillwater, OK",
+  "url": "http://26443.live.streamtheworld.com/KOSUFM_NEWS_SC",
+  "info": "NPR"
+ },
+ {
+  "name": "KTTZ 89.1 \"Texas Tech Public Media\" Lubbock, TX",
+  "url": "http://19253.live.streamtheworld.com/KTTZHD1_SC",
+  "info": "NPR"
+ },
+ {
+  "name": "WEMU 89.1 Ypsilanti, MI",
+  "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/WEMUFM.mp3",
+  "info": "NPR"
+ },
+ {
+  "name": "Capital Public Radio News (KXJZ, KKTO, KUOP, KQNC)",
+  "url": "http://13743.live.streamtheworld.com/KXJZ_SC",
+  "info": "NPR"
+ },
+ {
+  "name": "WDAV 89.9 \"Classical Public Radio\" Charlotte, NC",
+  "url": "https://audio-mp3.ibiblio.org/wdav-112k",
+  "info": "NPR"
+ },
+ {
+  "name": "WAER 88.3 Syracuse, NY",
+  "url": "http://26223.live.streamtheworld.com/WAERFM_SC",
+  "info": "NPR"
+ },
+ {
+  "name": "WUWF HD3 - 24/7 News",
+  "url": "https://wuwf.streamguys1.com/WUWFHD3.mp3",
+  "info": "NPR"
+ },
+ {
+  "name": "WUWF HD2 - Classic City Jazz",
+  "url": "https://wuwf.streamguys1.com/WUWFHD2.mp3",
+  "info": "NPR"
+ },
+ {
+  "name": "KAMU-Classical",
+  "url": "https://kamu.streamguys1.com/hd2-192",
+  "info": "NPR"
+ },
+ {
+  "name": "WXXI-FM \"Classical 91.5\" Rochester, NY (MP3)",
+  "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/WXXIFM.mp3",
+  "info": "NPR"
+ },
+ {
+  "name": "WGCU 90.1 Fort Myers, FL",
+  "url": "http://18163.live.streamtheworld.com/WGCUFM_SC",
+  "info": "NPR"
+ },
+ {
+  "name": "RIPR - The Public's Radio - WNPN 89.3 FM",
+  "url": "https://amber.streamguys1.com:5595/riprdeskweb",
+  "info": "NPR"
+ },
+ {
+  "name": "KUT 90.5 FM (2024 Stream, 128 kbps mp3)",
+  "url": "https://streams.kut.org/4426_128.mp3",
+  "info": "NPR"
+ },
+ {
+  "name": "KTXK 91.5 Texarkana, TX",
+  "url": "http://ktxkweb.texarkanacollege.edu:8000/;",
+  "info": "NPR"
+ },
+ {
+  "name": "Hawaii Public Radio HPR-2 (KIPO)",
+  "url": "http://khpr-ice.streamguys1.com/kipo2",
+  "info": "NPR"
+ },
+ {
+  "name": "WEAA 88.9 Morgan State University - Baltimore, MD",
+  "url": "http://amber.streamguys.com:4020/live",
+  "info": "NPR"
+ },
+ {
+  "name": "WABE",
+  "url": "https://26353.live.streamtheworld.com/WABEFM_HD1.mp3",
+  "info": "NPR"
+ },
+ {
+  "name": "Tri States Public Radio | TSPR | WIUM",
+  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/WIUMFM.mp3",
+  "info": "NPR"
+ },
+ {
+  "name": "KCBX San Luis Obispo, CA",
+  "url": "https://kcbx-ice.streamguys1.com/kcbx-hi",
+  "info": "NPR"
+ },
+ {
+  "name": "WCLK 91.9 Atlanta, GA",
+  "url": "http://20603.live.streamtheworld.com/WCLKFM_SC",
+  "info": "NPR"
+ },
+ {
+  "name": "WXPR 91.7 Rhinelander, WI",
+  "url": "http://amber.streamguys.com:4370/wxpr2",
+  "info": "NPR"
+ },
+ {
+  "name": "Erdélyi Magyar Rádió",
+  "url": "https://adas.erdelyimagyarradio.eu:8443/emr",
+  "info": "Ham Radio"
+ },
+ {
+  "name": "WBCQ The Planet",
+  "url": "http://splatterbox.us/wbcq1",
+  "info": "Shortwave"
+ },
+ {
+  "name": "NOAA Weather Radio - Dallas, Texas (KEC56)",
+  "url": "https://wxradio.org/TX-Dallas-KEC56",
+  "info": "Weather"
+ },
+ {
+  "name": "NOAA Weather Radio KWO35 - NYC / Northern NJ",
+  "url": "https://wxradio.org/NY-NewYorkCity-KWO35",
+  "info": "Weather"
+ },
+ {
+  "name": "NMSR - Northwest Montana Streaming Radio",
+  "url": "https://a4.asurahosting.com:7200/radio.mp3",
+  "info": "Weather"
+ },
+ {
+  "name": "NOAA Weather Radio KHB60 Seattle",
+  "url": "https://wxradio.bobc.io/stream/KHB60",
+  "info": "Weather"
+ },
+ {
+  "name": "KIH35 162.55 - NOAA Weatherradio - Pittsburgh, Pennsylvania",
+  "url": "https://wxradio.org/PA-Pittsburgh-KIH35",
+  "info": "Weather"
+ },
+ {
+  "name": "NOAA Weather Radio WWG24 Puget Sound Marine",
+  "url": "https://wxradio.bobc.io/stream/WWG24",
+  "info": "Weather"
+ },
+ {
+  "name": "NOAA Weather Radio KEC49, Monterey, California",
+  "url": "https://wxradio.org/CA-Monterey-KEC49",
+  "info": "Weather"
+ },
+ {
+  "name": "WRFZ - Rochester Free Radio",
+  "url": "https://listen.rochesterfreeradio.com/live.mp3",
+  "info": "Weather"
+ },
+ {
+  "name": "KOSW LP 91.3",
+  "url": "http://www.ophanim.net:7040/;",
+  "info": "Weather"
+ },
+ {
+  "name": "NOAA Weather Radio - KHB36 - Manassas, VA - 162.550 MHz",
+  "url": "http://stream.mikev.com/khb36.mp3",
+  "info": "Weather"
+ },
+ {
+  "name": "KDO89",
+  "url": "https://wxr.gwes-cdn.net/KDO89-Alt2",
+  "info": "Weather"
+ },
+ {
+  "name": "NewsForce Radio",
+  "url": "https://newsforceradio.audiohmedia.com/stream",
+  "info": "Weather"
+ },
+ {
+  "name": "WXJ71 162.475 NOAA Weather Radio Peoria, IL",
+  "url": "https://wxradio.org/IL-Peoria-WXJ71",
+  "info": "Weather"
+ },
+ {
+  "name": "CBS Sports Radio 105.3",
+  "url": "https://crystalout.surfernetwork.com:8001/KINB-FM_MP3",
+  "info": "Sports"
+ },
+ {
+  "name": "WJBE 88.5 - Country Legends - Five Points, Alabama",
+  "url": "https://us2.streamway.net/stream/wjbe",
+  "info": "Sports"
+ },
+ {
+  "name": "KZSU 90.1 FM Stanford University",
+  "url": "http://kzsu-streams.stanford.edu/kzsu-1-256.mp3",
+  "info": "Sports"
+ },
+ {
+  "name": "WRJM \"Live 95.5 - Alternate Channel 3\" Cullman, Alabama",
+  "url": "http://104.152.40.10:8000/live95alt3",
+  "info": "Sports"
+ },
+ {
+  "name": "PAMA ONE Radio",
+  "url": "http://c5.radioboss.fm:8271/live",
+  "info": "Sports"
+ },
+ {
+  "name": "KGEZ 600 AM / 96.5 FM Kalispell, Montana",
+  "url": "https://us2.maindigitalstream.com/ssl/KGEZ",
+  "info": "Sports"
+ },
+ {
+  "name": "KXLO 1230 AM / 106.9 FM - Lewiston, Montana",
+  "url": "https://streaming.live365.com/a83499",
+  "info": "Sports"
+ },
+ {
+  "name": "Columbus Sports Radio",
+  "url": "https://crystalout.surfernetwork.com:8001/WIOL-FM_MP3",
+  "info": "Sports"
+ },
+ {
+  "name": "WITY 980 AM / 99.5 FM Danville, Illinois",
+  "url": "https://streaming.live365.com/a20952",
+  "info": "Sports"
+ },
+ {
+  "name": "WAWL 103.5 Grand Haven, Michigan",
+  "url": "https://securestreams2.autopo.st:1069/WAWL.mp3",
+  "info": "Sports"
+ },
+ {
+  "name": "97.1 The Fan WBNS FM",
+  "url": "https://oom-radiohio.streamguys1.com/cols/wbnsfm.mp3",
+  "info": "Sports"
+ },
+ {
+  "name": "WLNT 96.1/107.1 \"Redskin Radio\" Loudon, Tennessee",
+  "url": "https://streaming.live365.com/a34315",
+  "info": "Sports"
+ },
+ {
+  "name": "WHYP-LP \"Channel 98.9\" Corry, Pennsylvania",
+  "url": "https://s17.ssl-stream.com/proxy/channel989?mp=/;",
+  "info": "Sports"
+ },
+ {
+  "name": "WQVZ Mission Radio",
+  "url": "https://icy.cloudrad.io/dfa7ae1d",
+  "info": "Sports"
+ },
+ {
+  "name": "93.1 The Fan",
+  "url": "https://crystalout.surfernetwork.com:8001/WWSR-FM_MP3",
+  "info": "Sports"
+ },
+ {
+  "name": "KYTF 94.7 \"Blair Radio\" - Blair, Nebraska",
+  "url": "http://26313.live.streamtheworld.com/SAM09AAC082_SC",
+  "info": "Sports"
+ },
+ {
+  "name": "WGCY 106.3 Gibson City, Illinois",
+  "url": "https://streaming.live365.com/a97514",
+  "info": "Sports"
+ },
+ {
+  "name": "BTT Radio",
+  "url": "https://radio.bttstudios.tv/listen/btt_radio/radio.mp3",
+  "info": "Sports"
+ },
+ {
+  "name": "Infinity Sports Network 107.1 FM 740 AM WVLN",
+  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/WVLNAM_SC",
+  "info": "Sports"
+ },
+ {
+  "name": "Beyond Ringside",
+  "url": "https://streamer.radio.co/s2e4a3222c/listen",
+  "info": "Sports"
+ },
+ {
+  "name": "San Jose Sharks Audio Network",
+  "url": "https://sjsharks.streamguys1.com/sharks-player",
+  "info": "Sports"
+ },
+ {
+  "name": "WNRV The Ridge AM 990/FM 97.3",
+  "url": "http://stream.wnrvbluegrassradio.com/live-mp3",
+  "info": "Sports"
+ },
+ {
+  "name": "WAIN Infinity Sports Network 1270 AM/101.9 FM",
+  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/WAINAM_SC",
+  "info": "Sports"
+ },
+ {
+  "name": "KLEB 1600 AM - The Rajun' Cajun",
+  "url": "http://sc03.warpradio.com:8634/;stream.mp3%C2%A1",
+  "info": "Sports"
+ },
+ {
+  "name": "Wildman Radio",
+  "url": "https://stream.zeno.fm/5xlqsts4mmkvv",
+  "info": "Sports"
+ },
+ {
+  "name": "AM 590 WOW",
+  "url": "https://us2.streamway.net/stream/wow",
+  "info": "Sports"
+ },
+ {
+  "name": "The Press Box - Old-time radio sports (Stupid Potato)",
+  "url": "https://stupidpotato.com/press-box/live",
+  "info": "Sports"
+ },
+ {
+  "name": "RadioPGH",
+  "url": "https://stream.radio.co/s6b3840fa1/listen",
+  "info": "Sports"
+ },
+ {
+  "name": "WHIR Newstalk Sports 1230",
+  "url": "https://us2.maindigitalstream.com/ssl/WHIR",
+  "info": "Sports"
+ },
+ {
+  "name": "WSFD 107.5 Westfield, Massachusetts",
+  "url": "https://streaming.live365.com/a67807",
+  "info": "Sports"
+ },
+ {
+  "name": "KZSU-HD2 Stanford University, CA",
+  "url": "http://171.66.118.110:8080/kzsu-2-128.mp3",
+  "info": "Sports"
+ },
+ {
+  "name": "WPMO 1580 AM The Game",
+  "url": "http://wpmo.netstreamnow.com:8056/",
+  "info": "Sports"
+ },
+ {
+  "name": "WRUF - AM 850",
+  "url": "https://ais-sa1.streamon.fm/7644_64k.mp3",
+  "info": "Sports"
+ },
+ {
+  "name": "WDRO 101.3 Monticello, Mississippi",
+  "url": "https://www.ophanim.net:8444/s/9120",
+  "info": "Sports"
+ },
+ {
+  "name": "WNSP",
+  "url": "https://centova.rockhost.com/proxy/dotcompl?mp=/wnsp",
+  "info": "Sports"
+ },
+ {
+  "name": "Your Classical - Relax",
+  "url": "http://relax.stream.publicradio.org/relax.mp3",
+  "info": "Classical"
+ },
+ {
+  "name": "Radio RMF FM",
+  "url": "http://31.192.216.3/rmf_fm",
+  "info": "Classical"
+ },
+ {
+  "name": "parsa",
+  "url": "http://parsa.icdndhcp.com:18000/stream",
+  "info": "Classical"
+ },
+ {
+  "name": "Radio Classique",
+  "url": "https://radioclassique.ice.infomaniak.ch/radioclassique-high.mp3",
+  "info": "Classical"
+ },
+ {
+  "name": "قديم FM",
+  "url": "http://usa6.fastcast4u.com:5109/live",
+  "info": "Classical"
+ },
+ {
+  "name": "Tes3enat FM",
+  "url": "http://178.33.135.244:20095/;?DIST=TuneIn&TGT=TuneIn&maxServers=2&partnertok=eyJhbGciOiJIUzI1NiIsImtpZCI6InR1bmVpbiIsInR5cCI6IkpXVCJ9.eyJ0cnVzdGVkX3BhcnRuZXIiOnRydWUsImlhdCI6MTYzNjA1OTE3OCwiaXNzIjoidGlzcnYifQ.Me0snc2PBcQhvlzte9L7zQxa-IHgNinhu3XdNJ6_Xa8",
+  "info": "Classical"
+ },
+ {
+  "name": "France Musique",
+  "url": "http://direct.francemusique.fr/live/francemusique-midfi.mp3",
+  "info": "Classical"
+ },
+ {
+  "name": "Classic FM",
+  "url": "http://media-ice.musicradio.com/ClassicFMMP3",
+  "info": "Classical"
+ },
+ {
+  "name": "0R - MUSIC FOR SLEEP || Sleep, Relax, Calm, Meditation, Nature, ",
+  "url": "https://0nlineradio.radioho.st/classical-classical-music-for-sleep?ref=radio-browser26",
+  "info": "Classical"
+ },
+ {
+  "name": "0R - PIANO JAZZ LOUNGE || Jazz, Piano, Lounge, Smooth, Chill, Re",
+  "url": "https://0nlineradio.radioho.st/lounge-piano-jazz-bar?ref=radio-browser26",
+  "info": "Classical"
+ },
+ {
+  "name": "RadioSimorgh Authentic Iranian music",
+  "url": "https://stream.zeno.fm/9svfnobkrxrvv",
+  "info": "Classical"
+ },
+ {
+  "name": "BR-Klassik",
+  "url": "https://dispatcher.rndfnk.com/br/brklassik/live/mp3/high",
+  "info": "Classical"
+ },
+ {
+  "name": "Classic FM Calm",
+  "url": "https://media-ice.musicradio.com/ClassicFMCalmMP3",
+  "info": "Classical"
+ },
+ {
+  "name": "MA:-Hit Radio Maroc",
+  "url": "https://stream.zeno.fm/une3a02mb",
+  "info": "Classical"
+ },
+ {
+  "name": "القارئ علي الحذيفي رواية قالون",
+  "url": "https://qurango.net/radio/ali_alhuthaifi_qalon",
+  "info": "Classical"
+ },
+ {
+  "name": "Classic FM Movies",
+  "url": "https://media-ice.musicradio.com/ClassicFMMoviesMP3",
+  "info": "Classical"
+ },
+ {
+  "name": "1.FM - Otto's Baroque Music Radio",
+  "url": "http://strm112.1.fm/baroque_mobile_mp3",
+  "info": "Classical"
+ },
+ {
+  "name": "Ambient Space",
+  "url": "http://immortalharmony.out.airtime.pro:8000/immortalharmony_a",
+  "info": "Classical"
+ },
+ {
+  "name": "RMF Classic",
+  "url": "http://rmfstream1.interia.pl:8000/rmf_classic",
+  "info": "Classical"
+ },
+ {
+  "name": "NPO Klassiek",
+  "url": "https://icecast.omroep.nl/radio4-bb-mp3",
+  "info": "Classical"
+ },
+ {
+  "name": "SWR4 BW [48 aac]",
+  "url": "https://liveradio.swr.de/sw890cl/swr4bw/",
+  "info": "Classical"
+ },
+ {
+  "name": "BEAUTIFUL Instrumentals",
+  "url": "http://s3.voscast.com:10038/",
+  "info": "Classical"
+ },
+ {
+  "name": "GHETTOO KENYA",
+  "url": "http://stream.zeno.fm/cs4q33arb2zuv",
+  "info": "Classical"
+ },
+ {
+  "name": "109.0 FM Christmas Kids",
+  "url": "http://stream.dar.fm/97821",
+  "info": "Classical"
+ },
+ {
+  "name": "Fayroz",
+  "url": "https://stream.zeno.fm/zv3e5wykprhvv.mp3",
+  "info": "Classical"
+ },
+ {
+  "name": "Classic FM Christmas",
+  "url": "https://media-ssl.musicradio.com/ClassicFMXmasMP3",
+  "info": "Classical"
+ },
+ {
+  "name": "REGGAE ROOTS",
+  "url": "http://relay5.181.fm:8096/",
+  "info": "Classical"
+ },
+ {
+  "name": "Sandesh Radio",
+  "url": "http://radio.garden/api/ara/content/listen/Myo7zNpV/channel.mp3?1667634784436",
+  "info": "Classical"
+ },
+ {
+  "name": "0R - BACH - CLASSICAL || Classical, Baroque, Orchestra, Piano, S",
+  "url": "https://0nlineradio.radioho.st/0r-bach?ref=radio-browser26",
+  "info": "Classical"
+ },
+ {
+  "name": "Radio Rodja 756 AM",
+  "url": "https://radioislamindonesia.com/rodja.mp3?_=2",
+  "info": "Classical"
+ },
+ {
+  "name": "HAYATMİX",
+  "url": "https://hayatmix.yayin.com.tr/mp3",
+  "info": "Classical"
+ },
+ {
+  "name": "WDR 3",
+  "url": "http://wdr-wdr3-live.icecast.wdr.de/wdr/wdr3/live/mp3/128/stream.mp3",
+  "info": "Classical"
+ },
+ {
+  "name": "bldi",
+  "url": "http://beldifm.hf.ma/radio/8000/radio.mp3",
+  "info": "Classical"
+ },
+ {
+  "name": "Your Classical - Peaceful Piano",
+  "url": "http://peacefulpiano.stream.publicradio.org/peacefulpiano.mp3",
+  "info": "Classical"
+ },
+ {
+  "name": "تراتيل",
+  "url": "https://qurango.net/radio/tarateel",
+  "info": "Classical"
+ },
+ {
+  "name": "Pir Yolu",
+  "url": "http://radyopiryolu.canliyayinda.com:8165/",
+  "info": "Classical"
+ },
+ {
+  "name": "Christmas Radio",
+  "url": "http://xmasfm1.dmd2streaming.com/christmasradiofm-128.mp3",
+  "info": "Classical"
+ },
+ {
+  "name": "Ottava",
+  "url": "http://ottava2.out.airtime.pro:8000/ottava2_a",
+  "info": "Classical"
+ },
+ {
+  "name": "Rai Radio Classica Filodiffusione",
+  "url": "http://icestreaming.rai.it/5.mp3",
+  "info": "Classical"
+ },
+ {
+  "name": ".صور من حياة الصحابة",
+  "url": "https://qurango.net/radio/sahabah",
+  "info": "Classical"
+ },
+ {
+  "name": "CHILLOUT PIANO by Epic Piano",
+  "url": "https://stream.epic-piano.com/chillout-piano?ref=radiobrowser",
+  "info": "Classical"
+ },
+ {
+  "name": "CHRISTMAS PIANO by Epic Piano",
+  "url": "https://stream.epic-piano.com/christmas-piano?ref=radiobrowser",
+  "info": "Classical"
+ },
+ {
+  "name": "KBC",
+  "url": "http://stream.zeno.fm/ud2u96xst5quv",
+  "info": "Classical"
+ },
+ {
+  "name": "RADIO COOPERATIVA",
+  "url": "https://unlimited3-cl.dps.live/cooperativafm/mp3/icecast.audio",
+  "info": "Classical"
+ },
+ {
+  "name": "Radio Motel",
+  "url": "https://usa11.fastcast4u.com/proxy/radiomotel?mp=/stream3#.mp3",
+  "info": "Classical"
+ },
+ {
+  "name": "101 SMOOTH JAZZ",
+  "url": "http://jking.cdnstream1.com/b22139_128mp3",
+  "info": "Jazz"
+ },
+ {
+  "name": "Anon.FM",
+  "url": "https://icecast.anon.fm/radio",
+  "info": "Jazz"
+ },
+ {
+  "name": "Smooth Jazz Lounge",
+  "url": "https://radio4.vip-radios.fm:18060/stream-128kmp3-SmoothJazzLounge",
+  "info": "Jazz"
+ },
+ {
+  "name": "SomaFM Secret Agent (128k MP3)",
+  "url": "https://ice6.somafm.com/secretagent-128-mp3",
+  "info": "Jazz"
+ },
+ {
+  "name": "IBIZA CHILLOUT LOUNGE - Ambient, Deep House, Balearic, Smooth Ja",
+  "url": "https://0nlineradio.radioho.st/lounge-ibiza-chillout-lounge?ref=rb26",
+  "info": "Jazz"
+ },
+ {
+  "name": "Jazz Sakura (asia dream radio)",
+  "url": "http://kathy.torontocast.com:3330/stream/1/?esPlayer&cb=82181.mp3",
+  "info": "Jazz"
+ },
+ {
+  "name": "Instrumental Jazz",
+  "url": "https://jfm1.hostingradio.ru:14536/ijstream.mp3",
+  "info": "Jazz"
+ },
+ {
+  "name": ".977 Smooth Jazz",
+  "url": "http://17563.live.streamtheworld.com/977_SMOOJAZZ_SC",
+  "info": "Jazz"
+ },
+ {
+  "name": "0 N - Christmas on Radio",
+  "url": "https://0n-christmas.radionetz.de/0n-christmas.mp3",
+  "info": "Jazz"
+ },
+ {
+  "name": "AR RADIO",
+  "url": "https://free.rcast.net/200660",
+  "info": "Jazz"
+ },
+ {
+  "name": "Nostalgie New York",
+  "url": "http://c32.radioboss.fm:8139/stream",
+  "info": "Jazz"
+ },
+ {
+  "name": "Christmas Lounge | Stupid Potato",
+  "url": "https://stupidpotato.com/christmas-lounge/live",
+  "info": "Jazz"
+ },
+ {
+  "name": "100% ACID JAZZ",
+  "url": "https://mpc1.mediacp.eu:8356/stream",
+  "info": "Jazz"
+ },
+ {
+  "name": "0R - COFFEE LOUNGE || Background Music, Jazz, Lounge, Chill, Smo",
+  "url": "https://0nlineradio.radioho.st/lounge-coffee-bar-lounge?ref=radio-browser26",
+  "info": "Jazz"
+ },
+ {
+  "name": "Jazz London Radio",
+  "url": "http://radio.canstream.co.uk:8075/live.mp3",
+  "info": "Jazz"
+ },
+ {
+  "name": "101 SMOOTH JAZZ MELLOW MIX",
+  "url": "http://streaming.live365.com/b48071_128mp3",
+  "info": "Jazz"
+ },
+ {
+  "name": "Shonan Beach FM 78.9",
+  "url": "http://shonanbeachfm.out.airtime.pro:8000/shonanbeachfm_a",
+  "info": "Jazz"
+ },
+ {
+  "name": "SMOOTH JAZZ 24/7",
+  "url": "http://jking.cdnstream1.com/b75154_128mp3",
+  "info": "Jazz"
+ },
+ {
+  "name": "Funk the Planet",
+  "url": "https://streaming.live365.com/a01484",
+  "info": "Jazz"
+ },
+ {
+  "name": "NEU RADIO",
+  "url": "https://nr9.newradio.it/proxy/ebaruffa?mp=/stream",
+  "info": "Jazz"
+ },
+ {
+  "name": "SmoothJazz.com 128k mp3",
+  "url": "https://smoothjazz.cdnstream1.com/2585_128.mp3",
+  "info": "Jazz"
+ },
+ {
+  "name": "Alternative Radio",
+  "url": "https://www.radioking.com/play/alternative-radio-1",
+  "info": "Jazz"
+ },
+ {
+  "name": "Smooth 105.5 (RStream)",
+  "url": "http://rstream.mcot.net:8000/fm1055",
+  "info": "Jazz"
+ },
+ {
+  "name": "Sooriyan Fm Sri Lanka",
+  "url": "https://radio.lotustechnologieslk.net:8006/",
+  "info": "Jazz"
+ },
+ {
+  "name": "Lounge.FM - 100% Austria",
+  "url": "https://s35.derstream.net/100austria.mp3",
+  "info": "Jazz"
+ },
+ {
+  "name": "Jazz Radio Blues",
+  "url": "http://jazzblues.ice.infomaniak.ch/jazzblues-high.mp3",
+  "info": "Jazz"
+ },
+ {
+  "name": "1.FM - Bay Smooth Jazz Radio",
+  "url": "http://strm112.1.fm/smoothjazz_mobile_mp3",
+  "info": "Jazz"
+ },
+ {
+  "name": "JAZU - Japanese Jazz",
+  "url": "https://tunein-live-b.cdnstream1.com/3885_128.mp3?aw_0_1st.skey=1733919523&lat=37.751&lon=-97.822&aw_0_1st.abtest=&aw_0_1st.stationId=s321092&aw_0_1st.premium=false&source=TuneIn&aw_0_req.gdpr=true&aw_0_1st.platform=tunein&aw_0_1st.genre_id=g11&aw_0_1st.class=music&aw_0_1st.ads_partner_alias=ce.Other&aw_0_azn.planguage=en&aw_0_1st.is_ondemand=false&aw_0_1st.topicId=na&aw_0_1st.affiliateIds=a38725%2ca40075&aw_0_1st.bandId=16",
+  "info": "Jazz"
+ },
+ {
+  "name": "asmaaxx/ʙʏ _MX2",
+  "url": "https://stream.zeno.fm/nkukhjz4vgtuv",
+  "info": "Jazz"
+ },
+ {
+  "name": "neverland",
+  "url": "https://stream-166.zeno.fm/oaqigxpfjzqvv?zt=eyJhbGciOiJIUzI1NiJ9.eyJzdHJlYW0iOiJvYXFpZ3hwZmp6cXZ2IiwiaG9zdCI6InN0cmVhbS0xNjYuemVuby5mbSIsInJ0dGwiOjUsImp0aSI6IjFnRWVwSWpIUXJXVElZSU1pLVlrenciLCJpYXQiOjE3NDgxMzU4OTUsImV4cCI6MTc0ODEzNTk1NX0.b4Llu6iAJk1NPa2U9OhIjm_3CZQyLuRJZWiNecQWBdY",
+  "info": "Jazz"
+ },
+ {
+  "name": "Jazz Radio Christmas Jazz",
+  "url": "http://jzr-events-01.ice.infomaniak.ch/jzr-events-01.mp3",
+  "info": "Jazz"
+ },
+ {
+  "name": "Jazz Radio Piano Jazz",
+  "url": "http://jzr-piano.ice.infomaniak.ch/jzr-piano.mp3",
+  "info": "Jazz"
+ },
+ {
+  "name": "Jazz Radio Latin Jazz",
+  "url": "http://jazz-wr09.ice.infomaniak.ch/jazz-wr09-128.mp3",
+  "info": "Jazz"
+ },
+ {
+  "name": "All4Masti",
+  "url": "http://stream.zeno.fm/bahhkuge5zhvv",
+  "info": "Jazz"
+ },
+ {
+  "name": "RADIO DIMENSIONE RELAX",
+  "url": "https://az1.mediacp.eu/listen/radiodimensionerelax/radio.mp3",
+  "info": "Jazz"
+ },
+ {
+  "name": "1-NRK Jazz",
+  "url": "http://cdn0-47115-liveicecast0.dna.contentdelivery.net/jazz_mp3_h",
+  "info": "Jazz"
+ },
+ {
+  "name": "Christmas Soul & Jazz | G-Tunes",
+  "url": "https://radio.g-tunes.app/christmas.mp3",
+  "info": "Jazz"
+ },
+ {
+  "name": "Tropical Smooth Jazz",
+  "url": "https://servidor32-3.brlogic.com:8230/live",
+  "info": "Jazz"
+ },
+ {
+  "name": "Gachi Station #1",
+  "url": "https://stream.zeno.fm/y513614qvzzuv",
+  "info": "Jazz"
+ },
+ {
+  "name": "Ella Radio - Christmas Jazz",
+  "url": "https://stream.ella-radio.de/ella-christmas-jazz/mp3-192?ref=radio-browser",
+  "info": "Jazz"
+ },
+ {
+  "name": "1 A - Christmas on Radio",
+  "url": "https://1a-christmas.radionetz.de/1a-christmas.mp3",
+  "info": "Jazz"
+ },
+ {
+  "name": "181.FM - Christmas Smooth Jazz",
+  "url": "https://listen.181fm.com/181-xsmooth_128k.mp3",
+  "info": "Jazz"
+ },
+ {
+  "name": "Russian Lounge",
+  "url": "https://muzdolet.com/radio.mp3",
+  "info": "Jazz"
+ },
+ {
+  "name": "WBGO Jazz 88.3 FM",
+  "url": "https://ais-sa8.cdnstream1.com/3629_128.mp3",
+  "info": "Jazz"
+ },
+ {
+  "name": "EROTICA LOUNGE",
+  "url": "https://stream.zeno.fm/89asra0sfa0uv",
+  "info": "Jazz"
+ },
+ {
+  "name": "# RdMix Classic Rock 70s 80s 90s",
+  "url": "https://cast1.torontocast.com:4610/stream",
+  "info": "Blues"
+ },
+ {
+  "name": "0R - 80s ROCK || Classic Rock, Hard Rock, Pop Rock, Rock Hits, G",
+  "url": "https://0nlineradio.radioho.st/0r-80s-rock?ref=radio-browser26",
+  "info": "Blues"
+ },
+ {
+  "name": "1.FM - Blues Radio",
+  "url": "http://strm112.1.fm/blues_mobile_mp3",
+  "info": "Blues"
+ },
+ {
+  "name": "181.FM - True Blues",
+  "url": "https://listen.181fm.com/181-blues_128k.mp3",
+  "info": "Blues"
+ },
+ {
+  "name": "70 80 90 Vibrazioni Rock Radio",
+  "url": "https://maggie.torontocast.com:2020/stream/vibrazionirockradio",
+  "info": "Blues"
+ },
+ {
+  "name": "Gritty Rock Radio",
+  "url": "https://listen.radioking.com/radio/10713/stream/224413",
+  "info": "Blues"
+ },
+ {
+  "name": "* COUNTRY || Country Pop, Country Rock, Nashville, Americana, Fo",
+  "url": "https://0nlineradio.radioho.st/0r-country?ref=rb26",
+  "info": "Blues"
+ },
+ {
+  "name": "Exclusively Led Zeppelin - Only Hits",
+  "url": "https://streaming.exclusive.radio/er-app/ledzeppelinhits/icecast.audio",
+  "info": "Blues"
+ },
+ {
+  "name": "WDCB 90.9 \"Jazz & Blues\" Chicago, IL",
+  "url": "http://wdcb-ice.streamguys.org/wdcb128",
+  "info": "Blues"
+ },
+ {
+  "name": "Exclusively Dire Straits",
+  "url": "https://2.mystreaming.net/er/direstraits/icecast.audio",
+  "info": "Blues"
+ },
+ {
+  "name": "WWOZ 90.7 New Orleans, LA",
+  "url": "http://wwoz-sc.streamguys.com/wwoz-hi.mp3",
+  "info": "Blues"
+ },
+ {
+  "name": "0 N - Blues on Radio",
+  "url": "https://0n-blues.radionetz.de/0n-blues.mp3",
+  "info": "Blues"
+ },
+ {
+  "name": "0R - SOFT ROCK || Rock, Pop Rock, Ballads, Classic Rock, Soft, G",
+  "url": "https://0nlineradio.radioho.st/0r-soft-rock?ref=radio-browser26",
+  "info": "Blues"
+ },
+ {
+  "name": "24/7 Blues Radio",
+  "url": "https://ec3.yesstreaming.net:3685/stream",
+  "info": "Blues"
+ },
+ {
+  "name": "Радио Эрмитаж Санкт-Петербург 90.1 FM",
+  "url": "https://hermitage.hostingradio.ru/hermitage128.mp3",
+  "info": "Blues"
+ },
+ {
+  "name": "Pinguin Blues",
+  "url": "https://samcloud.spacial.com/api/listen?sid=93462&m=sc&rid=168006",
+  "info": "Blues"
+ },
+ {
+  "name": "Suite Jazz Radio",
+  "url": "https://jenny.torontocast.com:2000/stream/suitejazzradio",
+  "info": "Blues"
+ },
+ {
+  "name": "Exclusively Elvis Presley",
+  "url": "http://streaming.exclusive.radio/er/elvispresley/icecast.audio",
+  "info": "Blues"
+ },
+ {
+  "name": "Radyo A (Radyo Anadolu Üniversitesi)",
+  "url": "http://canli.radyoa.anadolu.edu.tr:44445/Radyo_A_MP3",
+  "info": "Blues"
+ },
+ {
+  "name": "Allzic Radio Blues",
+  "url": "http://allzic09.ice.infomaniak.ch/allzic09.mp3",
+  "info": "Blues"
+ },
+ {
+  "name": "Exclusively Santana",
+  "url": "https://streaming.exclusive.radio/er/santana/icecast.audio",
+  "info": "Blues"
+ },
+ {
+  "name": "Exclusively Fleetwood Mac",
+  "url": "https://streaming.exclusive.radio/er/fleetwoodmac/icecast.audio",
+  "info": "Blues"
+ },
+ {
+  "name": "CBC Music Pacific (Vancouver) MP3 Stream",
+  "url": "https://26183.live.streamtheworld.com/CBUFM_CBC_SC",
+  "info": "Blues"
+ },
+ {
+  "name": "Just Music Radio",
+  "url": "https://radiostream.neotel.mk/justmusicradio",
+  "info": "Blues"
+ },
+ {
+  "name": "JazzRadio.fr Blues",
+  "url": "https://jazzblues.ice.infomaniak.ch/jazzblues-high.mp3",
+  "info": "Blues"
+ },
+ {
+  "name": "HORIZONTE 107.9 (CDMX) - 107.9 FM - XHIMR-FM - IMER - Ciudad de ",
+  "url": "https://securestreams7.autopo.st/?uri=https://s2.mexside.net/8014/stream",
+  "info": "Blues"
+ },
+ {
+  "name": "Ella Radio - Blues",
+  "url": "https://stream.ella-radio.de/ella-blues/mp3-192/?ref=radio-browser",
+  "info": "Blues"
+ },
+ {
+  "name": "Radio Art Acoustic Blues",
+  "url": "https://live.radioart.com/fAcoustic_blues.mp3",
+  "info": "Blues"
+ },
+ {
+  "name": "Fallout '26 radio",
+  "url": "https://radio.greenwoodlabs.ca/listen/fallout26/radio.mp3",
+  "info": "Blues"
+ },
+ {
+  "name": "Controradio",
+  "url": "https://s4.yesstreaming.net:17199/stream",
+  "info": "Blues"
+ },
+ {
+  "name": "Christmas Hits Radio NL",
+  "url": "https://stream06.dotpoint.nl:8006/stream",
+  "info": "Rock"
+ },
+ {
+  "name": "# 100 GREATEST HEAVY METAL",
+  "url": "https://cast1.torontocast.com:4660/stream",
+  "info": "Rock"
+ },
+ {
+  "name": "Radio Caroline",
+  "url": "http://78.129.202.200:8040/;",
+  "info": "Rock"
+ },
+ {
+  "name": "FM4 | ORF | HQ",
+  "url": "https://orf-live.ors-shoutcast.at/fm4-q2a",
+  "info": "Rock"
+ },
+ {
+  "name": "metal rock radio",
+  "url": "https://kathy.torontocast.com:2800/;",
+  "info": "Rock"
+ },
+ {
+  "name": "# TOP 100 CHARTS --- DJ MIXES -- Pop, Rock, Dance, House, Techno",
+  "url": "https://breakz-high.rautemusik.fm/?ref=rb-djclubcharts0326",
+  "info": "Rock"
+ },
+ {
+  "name": "Classic 105",
+  "url": "https://classic105-atunwadigital.streamguys1.com/classic105",
+  "info": "Rock"
+ },
+ {
+  "name": "80s Drive",
+  "url": "https://samcloud.spacial.com/api/listen?sid=111415&m=sc&rid=293634&t=ssl?&80sradio128mp3stereo44",
+  "info": "Rock"
+ },
+ {
+  "name": "Big R Radio - 80s Metal FM",
+  "url": "http://bigrradio.cdnstream1.com/5186_128",
+  "info": "Rock"
+ },
+ {
+  "name": "Hard Rock Heaven",
+  "url": "http://hydra.cdnstream.com/1521_128",
+  "info": "Rock"
+ },
+ {
+  "name": "181.FM - Kickin' Country",
+  "url": "https://listen.181fm.com/181-kickincountry_128k.mp3",
+  "info": "Rock"
+ },
+ {
+  "name": "FM4 | ORF",
+  "url": "https://orf-live.ors-shoutcast.at/fm4-q1a",
+  "info": "Rock"
+ },
+ {
+  "name": "Radio Bellissima Christmas",
+  "url": "https://puma.streemlion.com:1340/stream",
+  "info": "Rock"
+ },
+ {
+  "name": "Soft Classic Rock Radio",
+  "url": "http://64.71.133.122:8000/;",
+  "info": "Rock"
+ },
+ {
+  "name": "RadioNev (24x Hits Music Station)",
+  "url": "https://a7.asurahosting.com:8140/radio.mp3",
+  "info": "Rock"
+ },
+ {
+  "name": "KISS FM 100.6",
+  "url": "http://live.radiokiss.gr/kissfm1006hq.mp3",
+  "info": "Rock"
+ },
+ {
+  "name": "TMM 1",
+  "url": "https://listen-msmn.sharp-stream.com/nme1.mp3",
+  "info": "Rock"
+ },
+ {
+  "name": "__80 HITS",
+  "url": "http://stream.laut.fm/80sexitos",
+  "info": "Rock"
+ },
+ {
+  "name": "Booty Bay Pirate Radio",
+  "url": "https://radio.octowow.st/listen/booty_bay_pirate_radio/radio.mp3",
+  "info": "Rock"
+ },
+ {
+  "name": "1000 HITS RADIO",
+  "url": "https://stream.1000hit.ru:8000/stream128",
+  "info": "Rock"
+ },
+ {
+  "name": "# TOP 40 DEEJAY CHARTS – CLUB CHARTS NONSTOP - DANCE & DJ MIX RA",
+  "url": "https://breakz-high.rautemusik.fm/?ref=26T40",
+  "info": "Rock"
+ },
+ {
+  "name": "80s Zoom",
+  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/SAM03AAC226_SC.mp3",
+  "info": "Rock"
+ },
+ {
+  "name": "Radio X Classic Rock",
+  "url": "https://media-ice.musicradio.com/RadioXClassicRockMP3",
+  "info": "Rock"
+ },
+ {
+  "name": "1.FM - Rock Classics Radio",
+  "url": "http://strm112.1.fm/rockclassics_mobile_mp3",
+  "info": "Rock"
+ },
+ {
+  "name": "#1 RdMix Love Songs",
+  "url": "https://maggie.torontocast.com:2020/stream/rdmixlovesongs",
+  "info": "Rock"
+ },
+ {
+  "name": "96.3 Easy Rock - DWRK",
+  "url": "https://azura.easyrock.com.ph/listen/easy_rock_manila/radio.mp3",
+  "info": "Rock"
+ },
+ {
+  "name": "93.5 jamshedpur",
+  "url": "https://stream-281.surfernetwork.com/9phrkb1e3v8uv?zt=eyJhbGciOiJIUzI1NiJ9.eyJzdHJlYW0iOiI5cGhya2IxZTN2OHV2IiwiaG9zdCI6InN0cmVhbS0yODEuc3VyZmVybmV0d29yay5jb20iLCJydHRsIjo1LCJqdGkiOiJIc2hqLVN5dVJoMm5ZZ0Fvbi1Fbm13IiwiaWF0IjoxNzkzMTE2MDcxLCJleHAiOjE3OTMxMTYxMzF9.NyLqCeI1zRJzbG5WcSSBHDNUC07p0mSR-O9hsmopGUk",
+  "info": "Rock"
+ },
+ {
+  "name": "#TOP 100 - DJ CHARTS & REMIX RADIO @ TikTok PROMO Charts, Electr",
+  "url": "https://stream.breakz.fm/?ref=top100radio-browser",
+  "info": "Rock"
+ },
+ {
+  "name": "Only Hits Gold",
+  "url": "https://gold.onlyhit.us/play",
+  "info": "Rock"
+ },
+ {
+  "name": "__CHRISTMAS SCHLAGER__ by rautemusik (rm.fm)",
+  "url": "https://christmas-schlager-high.rautemusik.fm/?ref=radiobrowser",
+  "info": "Rock"
+ },
+ {
+  "name": "1.FM - Alternative Rock X Hits Radio",
+  "url": "http://strm112.1.fm/x_mobile_mp3",
+  "info": "Rock"
+ },
+ {
+  "name": "80s Forever - We Keep The 80s Alive",
+  "url": "https://premium.shoutcastsolutions.com/radio/8050/256.mp3",
+  "info": "Rock"
+ },
+ {
+  "name": "181.FM - The Rock! (HardRock)",
+  "url": "https://listen.181fm.com/181-hardrock_128k.mp3",
+  "info": "Rock"
+ },
+ {
+  "name": "Today FM",
+  "url": "https://stream.audioxi.com/TD",
+  "info": "Rock"
+ },
+ {
+  "name": "Spoon Radio",
+  "url": "http://spoonradio.ice.infomaniak.ch/spoonradio-hd.mp3",
+  "info": "Rock"
+ },
+ {
+  "name": "Aivox",
+  "url": "https://usa14.fastcast4u.com/proxy/aivox?mp=/1",
+  "info": "Rock"
+ },
+ {
+  "name": "HD Radio - Classic Rock (USA) 128k mp3",
+  "url": "http://hdradioclassicrock-rfritschka.radioca.st/;",
+  "info": "Rock"
+ },
+ {
+  "name": "SomaFM Christmas Rocks!",
+  "url": "http://ice2.somafm.com/xmasrocks-128-mp3",
+  "info": "Rock"
+ },
+ {
+  "name": "WYML 99.9",
+  "url": "https://seahorse.juststreamwith.us:8000/stream",
+  "info": "Rock"
+ },
+ {
+  "name": "Gachi Station #3",
+  "url": "https://stream.zeno.fm/cucqe20mixktv",
+  "info": "Rock"
+ },
+ {
+  "name": "Gachi Station #2",
+  "url": "https://stream.zeno.fm/p7ume1dmbd0uv",
+  "info": "Rock"
+ },
+ {
+  "name": "__GOLDIES__ by rautemusik (rm.fm)",
+  "url": "https://goldies-high.rautemusik.fm/?ref=radiobrowser",
+  "info": "Rock"
+ },
+ {
+  "name": "Radio Vivid Voice",
+  "url": "https://stream.zeno.fm/xuin6ocdc2juv",
+  "info": "Rock"
+ },
+ {
+  "name": "Exclusively Pink Floyd - HITS",
+  "url": "https://streaming.exclusive.radio/er-app/pinkfloydhits/icecast.audio",
+  "info": "Rock"
+ },
+ {
+  "name": "Radio La Belle Aventure",
+  "url": "https://flux.radiolabelleaventure.com/listen/radio_la_belle_aventure/radio.mp3",
+  "info": "Rock"
+ },
+ {
+  "name": "Exclusively The Beatles",
+  "url": "http://streaming.exclusive.radio/er/beatles/icecast.audio",
+  "info": "Rock"
+ },
+ {
+  "name": "SomaFM Left Coast 70s (128k MP3)",
+  "url": "https://ice6.somafm.com/seventies-128-mp3",
+  "info": "Rock"
+ },
+ {
+  "name": "СИБИРСКАЯ СТАНЦИЯ 2.0",
+  "url": "https://sibstation2.ru/listen/%D1%81%D0%B8%D0%B1%D0%B8%D1%80%D1%81%D0%BA%D0%B0%D1%8F_%D1%81%D1%82%D0%B0%D0%BD%D1%86%D0%B8%D1%8F_2.0/radio.mp3",
+  "info": "Rock"
+ },
+ {
+  "name": "4U Classic Rock",
+  "url": "https://live.4uradios.com/4uclassicrock.mp3?provider=radiobrowser",
+  "info": "Rock"
+ },
+ {
+  "name": "__WACKENRADIO__ by rautemusik (rm.fm)",
+  "url": "https://wackenradio-high.rautemusik.fm/?ref=radiobrowser",
+  "info": "Rock"
+ },
+ {
+  "name": "Virgin Radio Italy",
+  "url": "https://icy.unitedradio.it/Virgin.mp3",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "Slow Rock 90'",
+  "url": "https://stream.zeno.fm/hiut6cwfoneuv",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "Virgin Radio Classic Rock",
+  "url": "http://icy.unitedradio.it/VirginRockClassics.mp3",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "BR - The Classic Rock",
+  "url": "https://stream.zeno.fm/nbq1aq62gd0uv",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "Antenne Bayern - Classic Rock Live (MP3)",
+  "url": "http://mp3channels.webradio.antenne.de/classic-rock-live",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "Bandit Rock",
+  "url": "http://fm02-ice.stream.khz.se/fm02_mp3",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "La Noventera",
+  "url": "https://host.gometri.com/proxy/lanoventera/stream/",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "Virgin Radio Rock '70",
+  "url": "http://icy.unitedradio.it/VirginRock70.mp3",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "88.6 Classic Rock",
+  "url": "http://radio886.at/streams/88.6_Classic_Rock/mp3",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "Radio Zürisee",
+  "url": "https://mp3.radio.ch/radiozuerisee256k",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "Virgin Radio Rock '80",
+  "url": "http://icy.unitedradio.it/VirginRock80.mp3",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "Punjab Rocks Radio",
+  "url": "http://radio.punjabrocks.com:9988/;",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "Radio Złote Przeboje Wrocław",
+  "url": "https://radiostream.pl/tuba9-1.mp3",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "Авторадио Минск",
+  "url": "https://live.humorfm.by:8443/avtoradio",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "Stone Radio",
+  "url": "http://eu4.fastcast4u.com:5248/;stream.mp3",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "Virgin Radio Rock '90",
+  "url": "http://icy.unitedradio.it/Virgin_03.mp3",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "Russian Rock - РУССКИЙ РОК - AMG Radio",
+  "url": "https://dirxiph.amgradio.ru/RusRock",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "Rockklassiker 106,7",
+  "url": "https://live-bauerse-fm.sharp-stream.com/rockklassiker_instream_se_mp3",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "..87,5!. Nantes",
+  "url": "https://listen.radioking.com/radio/15130/stream/28217",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "0nlineradio COUNTRY",
+  "url": "https://stream.0nlineradio.com/country?ref=radiobrowser",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "Choice Classic Rock",
+  "url": "https://streamer.radio.co/s66f2626b4/listen",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "BEATLES RADIO",
+  "url": "http://stream.zeno.fm/e4auhdgm6cquv",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "Bandit Classic Rock",
+  "url": "https://wr11-ice.stream.khz.se/wr11_mp3",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "__12PUNKS.FM__ by rautemusik (rm.fm)",
+  "url": "https://12punks-high.rautemusik.fm/?ref=radiobrowser",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "Radiostorm - Rock 104 - Classic Rock",
+  "url": "http://streaming.live365.com/b47785_128mp3",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "St Louis Classic Rock",
+  "url": "http://74.208.89.18:8000/SLCR_highdef.mp3;",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "__COUNTRYHITS.FM__ by rautemusik (rm.fm)",
+  "url": "https://country-high.rautemusik.fm/?ref=radiobrowser",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "1 A - Classic Rock von 1A Radio",
+  "url": "https://1a-classicrock.radionetz.de/1a-classicrock.mp3",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "La Nacion Mas Musica 104.9",
+  "url": "https://stream.radio.co/s2ed3bec0a/listen",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "Exclusively Pink Floyd",
+  "url": "https://streaming.exclusive.radio/er/pinkfloyd/icecast.audio",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "大嶼山廣播電台 RADIO LANTAU",
+  "url": "https://radio.dripfeed.net/listen/radiolantau/radio.mp3",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "Radio Nova 100",
+  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/RADIONOVA.mp3",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "Beatles (181.FM USA)",
+  "url": "https://listen.181fm.com/181-beatles_128k.mp3",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "[GTA IV] Liberty Rock Radio 97.8 [GTARadio.net]",
+  "url": "https://audio.gtaradio.net/4/liberty_rock",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "0 N - Classic Rock on Radio",
+  "url": "https://0n-classicrock.radionetz.de/0n-classicrock.mp3",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "Classic Rock Danmark",
+  "url": "https://netradio.classicfm.dk/classicrock",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "THE PARTY — Denver Internet Radio",
+  "url": "https://servidor36-1.brlogic.com:7182/live",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "Easy FM",
+  "url": "https://netradio.ziniur.lt/easyfm.mp3",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "RMF Classic Rock",
+  "url": "https://rs201-krk.rmfstream.pl/rmf_classic_rock",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "Exclusively Deep Purple",
+  "url": "https://streaming.exclusive.radio/er/deeppurple/icecast.audio",
+  "info": "Classic Rock"
+ },
+ {
+  "name": "Hard Rock Radio FM",
+  "url": "http://67.249.184.45:8015/",
+  "info": "Metal"
+ },
+ {
+  "name": "Metal Zone Radio",
+  "url": "https://srv8.ipstm.net:32224/stream",
+  "info": "Metal"
+ },
+ {
+  "name": "Türk Rock FM",
+  "url": "https://yayin5.radyohizmeti.com/8090/stream;",
+  "info": "Metal"
+ },
+ {
+  "name": "Dark Symphony Radio",
+  "url": "https://streaming.live365.com/a02267",
+  "info": "Metal"
+ },
+ {
+  "name": "La Grosse Radio Métal",
+  "url": "http://hd.lagrosseradio.info/lagrosseradio-metal-192.mp3",
+  "info": "Metal"
+ },
+ {
+  "name": "Bandit Metal",
+  "url": "https://wr03-ice.stream.khz.se/wr03_mp3",
+  "info": "Metal"
+ },
+ {
+  "name": "181.FM - 80's HairBand",
+  "url": "https://listen.181fm.com/181-hairband_128k.mp3",
+  "info": "Metal"
+ },
+ {
+  "name": "Mosh Head Black Metal ID",
+  "url": "https://moshhead-blackmetal.stream.laut.fm/moshhead-blackmetal",
+  "info": "Metal"
+ },
+ {
+  "name": "Rock Antenne Bayern",
+  "url": "https://stream.rockantenne.bayern/rockantenne-bayern/stream/mp3",
+  "info": "Metal"
+ },
+ {
+  "name": "88.6 Metal",
+  "url": "http://radio886.at/streams/88.6_Metal/mp3",
+  "info": "Metal"
+ },
+ {
+  "name": "Exclusively Iron Maiden",
+  "url": "https://streaming.exclusive.radio/er/ironmaiden/icecast.audio",
+  "info": "Metal"
+ },
+ {
+  "name": "1.FM - High Voltage Radio",
+  "url": "http://strm112.1.fm/highvoltage_mobile_mp3",
+  "info": "Metal"
+ },
+ {
+  "name": "Rajshahi FM",
+  "url": "https://stream.zeno.fm/nxfshdayjrdvv",
+  "info": "Metal"
+ },
+ {
+  "name": "0 N - Heavy Metal on Radio",
+  "url": "https://0n-heavymetal.radionetz.de/0n-heavymetal.mp3",
+  "info": "Metal"
+ },
+ {
+  "name": "102.9 Radio Astral",
+  "url": "https://free.rcast.net/74066",
+  "info": "Metal"
+ },
+ {
+  "name": "Bandung Death Metal Syndicate",
+  "url": "https://stream.zeno.fm/t9wdzppre5zuv",
+  "info": "Metal"
+ },
+ {
+  "name": "Rock Antenne Modern Metal",
+  "url": "https://stream.rockantenne.de/modern-metal/stream/mp3",
+  "info": "Metal"
+ },
+ {
+  "name": "Tangra Mega Rock",
+  "url": "http://stream-bg-01.radiotangra.com:8000/Tangra-high",
+  "info": "Metal"
+ },
+ {
+  "name": "Exclusively - Metallica",
+  "url": "https://streaming.exclusive.radio/er/metallica/icecast.audio",
+  "info": "Metal"
+ },
+ {
+  "name": "Crucial Velocity Radio",
+  "url": "http://ais-sa2.cdnstream1.com/1369_128",
+  "info": "Metal"
+ },
+ {
+  "name": "[GTA IV] Liberty City Hardcore [GTARadio.net]",
+  "url": "https://audio.gtaradio.net/4/hardcore",
+  "info": "Metal"
+ },
+ {
+  "name": "Exclusive Radio – Black Sabbath",
+  "url": "https://streaming.exclusive.radio/er/blacksabbath/icecast.audio",
+  "info": "Metal"
+ },
+ {
+  "name": "core-mix",
+  "url": "http://stream.laut.fm/core-mix",
+  "info": "Metal"
+ },
+ {
+  "name": "Pinguin Aardschok",
+  "url": "https://streams.pinguinradio.com/Aardschok192.mp3",
+  "info": "Metal"
+ },
+ {
+  "name": "011.fm – House of Hair",
+  "url": "https://listen.011fm.com/stream16",
+  "info": "Metal"
+ },
+ {
+  "name": "Japanradio.de",
+  "url": "https://stream.japanradio.de/live",
+  "info": "Metal"
+ },
+ {
+  "name": "metalrock.fm",
+  "url": "http://kathy.torontocast.com:2820/;?type=http&nocache=1594751889",
+  "info": "Metal"
+ },
+ {
+  "name": "Radio Rock (NO)",
+  "url": "https://live-bauerno.sharp-stream.com/radiorock_no_mp3",
+  "info": "Metal"
+ },
+ {
+  "name": "True Black Metal Radio",
+  "url": "http://trueblackmetalradio.com:666/radio",
+  "info": "Metal"
+ },
+ {
+  "name": "Metalcore",
+  "url": "https://metalcore.stream.laut.fm/metalcore",
+  "info": "Metal"
+ },
+ {
+  "name": "Heart 80s",
+  "url": "https://media-ssl.musicradio.com/Heart80sMP3",
+  "info": "Pop"
+ },
+ {
+  "name": "# TOP 100 DJ CHARTS - DJ REMIX & CHARTS RADIO @ TikTok Charts, E",
+  "url": "https://breakz-high.rautemusik.fm/?ref=radiobrowser-top100-djcharts",
+  "info": "Pop"
+ },
+ {
+  "name": "Only Hits K-Pop",
+  "url": "https://kpop.onlyhit.us/play",
+  "info": "Pop"
+ },
+ {
+  "name": "Heart 90s",
+  "url": "https://media-ssl.musicradio.com/Heart90sMP3",
+  "info": "Pop"
+ },
+ {
+  "name": "Capital FM London",
+  "url": "http://media-ice.musicradio.com/CapitalMP3",
+  "info": "Pop"
+ },
+ {
+  "name": "Power FM",
+  "url": "https://live.powerapp.com.tr/powerfmadver/mpeg/icecast.audio",
+  "info": "Pop"
+ },
+ {
+  "name": "_DEEJAY REMIXE_ Your Radio for finest House, EDM, Electro, Dance",
+  "url": "https://breakz-high.rautemusik.fm/?ref=radiobrowser-deejay-remixes-radio",
+  "info": "Pop"
+ },
+ {
+  "name": "Tinder Radio - Christmas Pop",
+  "url": "https://streaming.exclusive.radio/er/christmaspop/icecast.audio",
+  "info": "Pop"
+ },
+ {
+  "name": "Heart Dance",
+  "url": "https://media-ssl.musicradio.com/HeartDanceMP3",
+  "info": "Pop"
+ },
+ {
+  "name": "Top Hits",
+  "url": "https://api.onlyhit.us/tophits",
+  "info": "Pop"
+ },
+ {
+  "name": "# RdMix DJSET 70s 80s 90s",
+  "url": "https://cast1.torontocast.com:4560/stream",
+  "info": "Pop"
+ },
+ {
+  "name": "SomaFM Underground 80s (128k MP3)",
+  "url": "https://ice4.somafm.com/u80s-128-mp3",
+  "info": "Pop"
+ },
+ {
+  "name": "# Aktuelle HITS - 24H NON-STOP MUSIC - DANCE & DJ MIX RADIO @ Ti",
+  "url": "https://breakz-2012-high.rautemusik.fm/?ref=radiobrowser-akthits",
+  "info": "Pop"
+ },
+ {
+  "name": "NEUERSCHEINUNGEN - Radio Charts - DJ Charts - Club Charts - Top ",
+  "url": "https://breakz-high.rautemusik.fm/?ref=rb-neuerscheinungen",
+  "info": "Pop"
+ },
+ {
+  "name": "BOX : Japan City Pop - 日本のシティポップ",
+  "url": "https://play.streamafrica.net/japancitypop",
+  "info": "Pop"
+ },
+ {
+  "name": "# RdMix Italo Disco 80s",
+  "url": "https://cast1.torontocast.com:2130/stream",
+  "info": "Pop"
+ },
+ {
+  "name": "Magic Radio UK",
+  "url": "https://stream-mz.hellorayo.co.uk/magicnational.mp3?direct=true&aw_0_1st.playerid=BMUK_TuneIn&aw_0_1st.skey=7374499933&stationCode=mag",
+  "info": "Pop"
+ },
+ {
+  "name": "Pulse 102.7 FM (The Hits)",
+  "url": "https://a10.asurahosting.com:7100/radio.mp3",
+  "info": "Pop"
+ },
+ {
+  "name": "SomaFM PopTron (128k MP3)",
+  "url": "https://ice4.somafm.com/poptron-128-mp3",
+  "info": "Pop"
+ },
+ {
+  "name": "Heart UK",
+  "url": "http://media-ice.musicradio.com/HeartUKMP3",
+  "info": "Pop"
+ },
+ {
+  "name": "# REMIX & PARTYBREAKS - Your House - EDM - HipHop - RnB - Techno",
+  "url": "https://stream.breakz.fm/?ref=radiobrowser-remix-partybreaks-radio",
+  "info": "Pop"
+ },
+ {
+  "name": "#TOP 200 DJ CHARTS - JUST MUSIC - DJ REMIX & CHARTS RADIO @ TikT",
+  "url": "https://breakz-high.rautemusik.fm/stream.mp3?ref=DJCHARTSRB",
+  "info": "Pop"
+ },
+ {
+  "name": "0R - HOTEL LOUNGE || Chill, Jazz, Smooth, Relax, Soft Music, Aco",
+  "url": "https://0nlineradio.radioho.st/lounge-hotel-lounge?ref=radio-browser26",
+  "info": "Pop"
+ },
+ {
+  "name": "#1 Splash 90s Dance",
+  "url": "https://c6.auracast.net/radio/8090/radio.mp3",
+  "info": "Pop"
+ },
+ {
+  "name": "ARA FM",
+  "url": "http://141.164.38.238/listen/ara_fm/radio.mp3",
+  "info": "Pop"
+ },
+ {
+  "name": "# Mainstage Charts - Your FESTIVAL Radio @ EDM - TECHNO - DJ MIX",
+  "url": "https://breakz-high.rautemusik.fm/?ref=radiobrowser-mainstage",
+  "info": "Pop"
+ },
+ {
+  "name": "_MX2✨",
+  "url": "https://stream.zeno.fm/66gp9qukxaquv",
+  "info": "Pop"
+ },
+ {
+  "name": "TOP 100 - DJ Charts - / - REMIX DEEJAY RADIO - CLUB RADIO - HOUS",
+  "url": "https://radio2.breakz.fm/?ref=rb-gpt-t100",
+  "info": "Pop"
+ },
+ {
+  "name": "Technolovers ELECTRO HOUSE",
+  "url": "https://stream.technolovers.fm/electro-house?ref=radiobrowser",
+  "info": "Pop"
+ },
+ {
+  "name": "City Pop One",
+  "url": "http://65.21.61.215:8000/citypopone",
+  "info": "Pop"
+ },
+ {
+  "name": "Aswat FM",
+  "url": "https://broadcast.ice.infomaniak.ch/aswat-high.mp3",
+  "info": "Pop"
+ },
+ {
+  "name": "0R - 90s || 90s Pop, 90s Hits, Eurodance, Hip Hop, R&B, Grunge, ",
+  "url": "https://0nlineradio.radioho.st/0r-90s?ref=radio-browser26",
+  "info": "Pop"
+ },
+ {
+  "name": ">> *TOP 100 CHARTS* << || Pop, Rock, Dance, House, Techno, Tranc",
+  "url": "https://breakz-2012-high.rautemusik.fm/?ref=rb010326",
+  "info": "Pop"
+ },
+ {
+  "name": "Radio Red Phuket",
+  "url": "https://stream.chiliradio.app/radiored",
+  "info": "Pop"
+ },
+ {
+  "name": "City Poppers",
+  "url": "https://stream.zeno.fm/ricmeoweux2uv",
+  "info": "Pop"
+ },
+ {
+  "name": "__KRASSE WEIHNACHTEN__ by rautemusik (rm.fm)",
+  "url": "https://weihnachten-high.rautemusik.fm/?ref=radiobrowser",
+  "info": "Pop"
+ },
+ {
+  "name": "Love 92.1",
+  "url": "https://stream.zeno.fm/skbas6cdawctv",
+  "info": "Pop"
+ },
+ {
+  "name": "AutoLife Radio Azerbaijan",
+  "url": "http://radio.autoliferadio.com:8090/radio",
+  "info": "Pop"
+ },
+ {
+  "name": "Ретро FM 80e",
+  "url": "https://retro80.hostingradio.ru:8025/retro80-128.mp3",
+  "info": "Pop"
+ },
+ {
+  "name": "Pop | Radio Swiss",
+  "url": "https://stream.srg-ssr.ch/m/rsp/mp3_128",
+  "info": "Pop"
+ },
+ {
+  "name": ".977 Hitz",
+  "url": "http://18853.live.streamtheworld.com/977_HITS_SC",
+  "info": "Top 40"
+ },
+ {
+  "name": "100hitz - Top 40",
+  "url": "http://pureplay.cdnstream1.com/6025_128.mp3?DIST=TuneIn&TGT=TuneIn&maxServers=2&gdpr=0&us_privacy=1YNY&partnertok=eyJhbGciOiJIUzI1NiIsImtpZCI6InR1bmVpbiIsInR5cCI6IkpXVCJ9.eyJ0cnVzdGVkX3BhcnRuZXIiOnRydWUsImlhdCI6MTYzMzk1NTI4MSwiaXNzIjoidGlzcnYifQ.cUMfsrk262BNjQXnfXkKBefQOqoRn2nweLrx5obNPhM",
+  "info": "Top 40"
+ },
+ {
+  "name": "181.FM - Power 181 (Top 40)",
+  "url": "https://listen.181fm.com/181-power_128k.mp3",
+  "info": "Top 40"
+ },
+ {
+  "name": "181.FM - UK top 40",
+  "url": "https://listen.181fm.com/181-uktop40_128k.mp3",
+  "info": "Top 40"
+ },
+ {
+  "name": "KXBX-FM 98.3",
+  "url": "https://us9.maindigitalstream.com/ssl/KXBX",
+  "info": "Top 40"
+ },
+ {
+  "name": "2000 FM - Top 40",
+  "url": "http://bigrradio.cdnstream1.com/5106_128",
+  "info": "Top 40"
+ },
+ {
+  "name": "Hot 110.1 Fm Plus",
+  "url": "https://stream.zeno.fm/miw8qckesxnvv",
+  "info": "Top 40"
+ },
+ {
+  "name": "Nexus Radio",
+  "url": "http://stream1.nexusradio.fm/nexusdance.mp3",
+  "info": "Top 40"
+ },
+ {
+  "name": "WIFC",
+  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/WIFCFM.mp3",
+  "info": "Top 40"
+ },
+ {
+  "name": "Top Hits",
+  "url": "https://cdn.onlyhitsradio.net/tophits",
+  "info": "Top 40"
+ },
+ {
+  "name": "107.7 HOT FM",
+  "url": "https://playerservices.live.streamtheworld.com/api/livestream-redirect/KWVNFM.mp3",
+  "info": "Top 40"
+ },
+ {
+  "name": "Totally Top 40 free",
+  "url": "https://xfiniteradio.online/listen/totally_top_40_free/radio.mp3",
+  "info": "Top 40"
+ },
+ {
+  "name": "Atl Paper Chasers Radio",
+  "url": "https://servidor27.brlogic.com:7004/live",
+  "info": "Top 40"
+ },
+ {
+  "name": "Big R Radio - Rock Top 40",
+  "url": "http://bigrradio.cdnstream1.com/5204_128",
+  "info": "Top 40"
+ },
+ {
+  "name": "92.1 The X!",
+  "url": "https://streaming.live365.com/a05267",
+  "info": "Top 40"
+ },
+ {
+  "name": "Best Net Radio - Poppin' Top 40",
+  "url": "https://bigrradio.cdnstream1.com/5163_128",
+  "info": "Top 40"
+ },
+ {
+  "name": "Hitwave",
+  "url": "https://radio.synfm.online/listen/synfm_tophits/radio.mp3",
+  "info": "Top 40"
+ },
+ {
+  "name": "181.FM - Party 181",
+  "url": "https://listen.181fm.com/181-party_128k.mp3",
+  "info": "Top 40"
+ },
+ {
+  "name": "KWVN \"Hot 107.7\" Pendleton, OR",
+  "url": "http://18433.live.streamtheworld.com/KWVNFM_SC",
+  "info": "Top 40"
+ },
+ {
+  "name": "WCBH 104.3 FM Casey, IL",
+  "url": "https://cromwell-ice.streamguys1.com/WCBHFM",
+  "info": "Top 40"
+ },
+ {
+  "name": "KFMI (Power 96.3 FM)",
+  "url": "https://us9.maindigitalstream.com/ssl/KFMI",
+  "info": "Top 40"
+ },
+ {
+  "name": "Plumtree Radio 87.9FM",
+  "url": "https://das-edge93-live365-dal05.cdnstream.com/a74343",
+  "info": "Top 40"
+ },
+ {
+  "name": "Pennwood Place Radio",
+  "url": "https://radio.wowzahosting.com/listen/mike91_radio/radio.mp3",
+  "info": "Top 40"
+ },
+ {
+  "name": "Sound Bite Radio",
+  "url": "https://xfiniteradio.online/listen/sound_bite_radio/radio.mp3",
+  "info": "Top 40"
+ },
+ {
+  "name": "Mixx 99.3",
+  "url": "https://crystalout.surfernetwork.com:8001/WMNP-FM_MP3",
+  "info": "Top 40"
+ },
+ {
+  "name": "KXIX 94.1 \"Power 94\" Sunriver, OR",
+  "url": "http://18373.live.streamtheworld.com/KXIXFM_SC",
+  "info": "Top 40"
+ },
+ {
+  "name": "RadioMaxMusic (MP3)",
+  "url": "https://ssl.nexuscast.com:8031/stream;",
+  "info": "Top 40"
+ },
+ {
+  "name": "AceRadio - The Hitz Channel",
+  "url": "https://bigrradio.cdnstream1.com/5121_128",
+  "info": "Top 40"
+ },
+ {
+  "name": "Exa FM",
+  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/XHGLX.mp3",
+  "info": "Top 40"
+ },
+ {
+  "name": "Big R Radio - Explicit Top 40",
+  "url": "https://bigrradio.cdnstream1.com/5237_128",
+  "info": "Top 40"
+ },
+ {
+  "name": ".977 Country",
+  "url": "http://26343.live.streamtheworld.com/977_COUNTRY_SC",
+  "info": "Country"
+ },
+ {
+  "name": "181.FM - 90's Country",
+  "url": "https://listen.181fm.com/181-90scountry_128k.mp3",
+  "info": "Country"
+ },
+ {
+  "name": "181.FM - Highway 181",
+  "url": "https://listen.181fm.com/181-highway_128k.mp3",
+  "info": "Country"
+ },
+ {
+  "name": "Radio Country Live New York",
+  "url": "https://streaming.radiostreamlive.com/radiocountrylive_devices",
+  "info": "Country"
+ },
+ {
+  "name": "HPR1: Traditional Classic Country",
+  "url": "https://us2.maindigitalstream.com/ssl/7713",
+  "info": "Country"
+ },
+ {
+  "name": "Today's Hot Country",
+  "url": "http://ice.stream101.com:9016/stream",
+  "info": "Country"
+ },
+ {
+  "name": "2000 FM - Country",
+  "url": "http://bigrradio.cdnstream1.com/5103_128",
+  "info": "Country"
+ },
+ {
+  "name": "181.FM - Real Country",
+  "url": "https://listen.181fm.com/181-realcountry_128k.mp3",
+  "info": "Country"
+ },
+ {
+  "name": "New Country 93.3",
+  "url": "http://www.ophanim.net:9170/live",
+  "info": "Country"
+ },
+ {
+  "name": "WSM 650 Nashville, TN",
+  "url": "http://stream01048.westreamradio.com/wsm-am-mp3",
+  "info": "Country"
+ },
+ {
+  "name": "HPR1 Traditional Classic Country",
+  "url": "http://us2.maindigitalstream.com:7713/stream",
+  "info": "Country"
+ },
+ {
+  "name": "Golden Oldies",
+  "url": "https://stream.zeno.fm/e0zsc3rz3nctv",
+  "info": "Country"
+ },
+ {
+  "name": "CBN Cross Country Christmas",
+  "url": "http://cbnradio.streamguys1.com/country-christmas-128K?app=cbnplayer",
+  "info": "Country"
+ },
+ {
+  "name": "Classic Country Legends Radio",
+  "url": "https://stream-178.surfernetwork.com/wf3w5y2rjdhvv?zt=eyJhbGciOiJIUzI1NiJ9.eyJzdHJlYW0iOiJ3ZjN3NXkycmpkaHZ2IiwiaG9zdCI6InN0cmVhbS0xNzguc3VyZmVybmV0d29yay5jb20iLCJydHRsIjo1LCJqdGkiOiJFM1FWVGQ4eVNmdXBlbWRuSllHa2pnIiwiaWF0IjoxNzg1MTczMjEzLCJleHAiOjE3ODUxNzMyNzN9.dPM3C02OEnU6dj4DHGiC4_0QK07CO86tjQlDOYWARj8",
+  "info": "Country"
+ },
+ {
+  "name": "Country Classics KOUU 1290 AM 96.5 FM",
+  "url": "https://a10.asurahosting.com:8560/radio.mp3",
+  "info": "Country"
+ },
+ {
+  "name": "The Bluegrass Jamboree",
+  "url": "https://the-bluegrass-jamboree.radiocult.fm/stream",
+  "info": "Country"
+ },
+ {
+  "name": "181.FM - Christmas Kountry",
+  "url": "https://listen.181fm.com/181-xkkountry_128k.mp3",
+  "info": "Country"
+ },
+ {
+  "name": "Best Net Radio - Christmas Country",
+  "url": "https://bigrradio.cdnstream1.com/5151_128",
+  "info": "Country"
+ },
+ {
+  "name": "Hot Tejano (Austin) - Online - www.hottejano.com - hottejano.com",
+  "url": "https://ithaca.cdnstream.com/1113_96",
+  "info": "Country"
+ },
+ {
+  "name": "Classic Country Radio",
+  "url": "http://67.249.184.45:8013/",
+  "info": "Country"
+ },
+ {
+  "name": "100.7 Country",
+  "url": "https://prod-18-212-126-159.amperwave.net/guaranty-wtgefmmp3-ibc1?session-id=5bb699b7f9cf4f73eeae9da758d7fb10&source=v6player",
+  "info": "Country"
+ },
+ {
+  "name": "Best Net Radio - Country Oldies",
+  "url": "http://bigrradio.cdnstream1.com/5158_128?listenerid=43889c39c8ecf4f87725056b0d737597&cb=179032.mp3",
+  "info": "Country"
+ },
+ {
+  "name": "BluesRadio (MRG.fm)",
+  "url": "http://listen.mrg.fm:8188/stream",
+  "info": "Country"
+ },
+ {
+  "name": "93.1 KMKT - KATY COUNTRY",
+  "url": "https://live.amperwave.net/direct/alphacorporate-kmktfmmp3-ibc4",
+  "info": "Country"
+ },
+ {
+  "name": "Ocean Beach Radio",
+  "url": "http://ophanim.net:7130/;",
+  "info": "Country"
+ },
+ {
+  "name": "Big R Radio - Country Gold",
+  "url": "http://bigrradio.cdnstream1.com/5195_128",
+  "info": "Country"
+ },
+ {
+  "name": "101 Country",
+  "url": "https://crystalout.surfernetwork.com:8001/KPNC-FM_MP3",
+  "info": "Country"
+ },
+ {
+  "name": "Radio Free Texas",
+  "url": "https://server10.reliastream.com/proxy/damiller?mp=/stream",
+  "info": "Country"
+ },
+ {
+  "name": "Nude Radio",
+  "url": "https://streaming.live365.com/a07325",
+  "info": "Country"
+ },
+ {
+  "name": "Sam Meyers Classic Country",
+  "url": "http://s31.myradiostream.com:63224/;",
+  "info": "Country"
+ },
+ {
+  "name": "HPR-3 Heartland Christmas",
+  "url": "https://us2.maindigitalstream.com/ssl/7791",
+  "info": "Country"
+ },
+ {
+  "name": "AshRaven Radio",
+  "url": "https://calcifer-mini.tail5d1932.ts.net/stream",
+  "info": "Country"
+ },
+ {
+  "name": "GotRadio - Today's Country",
+  "url": "http://pureplay.cdnstream1.com/6029_128.mp3",
+  "info": "Country"
+ },
+ {
+  "name": "XL Country 100.7",
+  "url": "https://live.amperwave.net/direct/townsquare-kxlbfmmp3-ibc3.mp3",
+  "info": "Country"
+ },
+ {
+  "name": "Best Oldies Radio",
+  "url": "https://sonic.radiostream.ca/9302/stream",
+  "info": "Country"
+ },
+ {
+  "name": "Cruisin Country 93.5",
+  "url": "https://stream.radio.co/s4867e9e93/listen",
+  "info": "Country"
+ },
+ {
+  "name": "WCCQ 98.3 FM - Crest Hill, IL",
+  "url": "https://live.amperwave.net//direct/alphacorporate-wccqfmmp3-ibc2",
+  "info": "Country"
+ },
+ {
+  "name": "Dark Hollow Radio",
+  "url": "https://ec3.yesstreaming.net:1970/stream",
+  "info": "Country"
+ },
+ {
+  "name": "WBCM 100.1 FM Bristol, Virginia",
+  "url": "https://bocm.streamguys1.com/wbcm.mp3",
+  "info": "Country"
+ },
+ {
+  "name": "WORT 89.9 Madison, WI",
+  "url": "http://stream.wort-fm.org:8000/high.mp3",
+  "info": "Country"
+ },
+ {
+  "name": "AceRadio - Country Gold",
+  "url": "https://bigrradio.cdnstream1.com/5110_128",
+  "info": "Country"
+ },
+ {
+  "name": "KCWU-FM 88.1 The 'Burg",
+  "url": "https://live.amperwave.net/direct/kcwu-kcwufmmp3-ibc1",
+  "info": "Country"
+ },
+ {
+  "name": "River Theater Radio - KGGV-LP - Guerneville, California",
+  "url": "http://s30.myradiostream.com:31904/listen.m4a",
+  "info": "Country"
+ },
+ {
+  "name": "KTFB 89.3 - Texas Farm Bureau Radio - Waco, Texas",
+  "url": "https://streaming.live365.com/a40335",
+  "info": "Country"
+ },
+ {
+  "name": "WXPN HD2 - XPoNential",
+  "url": "https://wxpn.xpn.org/xpn2mp3hi",
+  "info": "Country"
+ },
+ {
+  "name": ".977 Oldies",
+  "url": "http://17573.live.streamtheworld.com/977_OLDIES_SC",
+  "info": "Oldies"
+ },
+ {
+  "name": "Hip Hop Muzic Hub",
+  "url": "https://c11.radioboss.fm:8187/stream",
+  "info": "Oldies"
+ },
+ {
+  "name": "Planet HipHop (MRG.fm)",
+  "url": "http://listen.mrg.fm:8100/stream",
+  "info": "Oldies"
+ },
+ {
+  "name": "Groovy Radio - 60's and 70's Oldies",
+  "url": "https://r1.comcities.com/proxy/emogddug/stream",
+  "info": "Oldies"
+ },
+ {
+  "name": "011.FM - Golden Oldies",
+  "url": "https://listen.011fm.com/stream14",
+  "info": "Oldies"
+ },
+ {
+  "name": "181.FM - Good Time Oldies Radio",
+  "url": "http://listen.181fm.com/181-goodtime_128k.mp3",
+  "info": "Oldies"
+ },
+ {
+  "name": "Big R Radio - Golden Oldies",
+  "url": "http://bigrradio.cdnstream1.com/5198_128",
+  "info": "Oldies"
+ },
+ {
+  "name": "MEGATON CAFE RADIO",
+  "url": "http://us2.internet-radio.com:8443/stream",
+  "info": "Oldies"
+ },
+ {
+  "name": "That Classic Rock",
+  "url": "https://streaming.live365.com/a65226",
+  "info": "Oldies"
+ },
+ {
+  "name": "Santa's North Pole Radio | Stupid Potato",
+  "url": "https://stupidpotato.com/north-pole-radio/live",
+  "info": "Oldies"
+ },
+ {
+  "name": "Boomer Xmas | Stupid Potato",
+  "url": "https://stupidpotato.com/boomer-xmas/live",
+  "info": "Oldies"
+ },
+ {
+  "name": "Beatles Radio (MP3)",
+  "url": "http://www.beatlesradio.com:8000/;",
+  "info": "Oldies"
+ },
+ {
+  "name": "60sRadio (MRG.fm)",
+  "url": "http://listen.mrg.fm:8020/stream",
+  "info": "Oldies"
+ },
+ {
+  "name": "011.FM - Cruise Control - Road Trip Radio",
+  "url": "https://listen.011fm.com/stream30",
+  "info": "Oldies"
+ },
+ {
+  "name": "Boomer Mix: 50s, 60s & 70s TV Nostalgia | Stupid Potato",
+  "url": "https://stupidpotato.com/boomer-mix/live",
+  "info": "Oldies"
+ },
+ {
+  "name": "Retro Album Rock",
+  "url": "http://ais-edge104-live365-dal02.cdnstream.com/a89824",
+  "info": "Oldies"
+ },
+ {
+  "name": "97.9 WHAV FM",
+  "url": "https://whav.streamguys1.com/live",
+  "info": "Oldies"
+ },
+ {
+  "name": "Rewound Radio",
+  "url": "http://71.125.37.66:8000/stream",
+  "info": "Oldies"
+ },
+ {
+  "name": "Classic 1260 KYA",
+  "url": "https://pavo.prostreaming.net:8038/stream",
+  "info": "Oldies"
+ },
+ {
+  "name": "Christmas Drive-In | Stupid Potato",
+  "url": "https://stupidpotato.com/christmas-drive-in/live",
+  "info": "Oldies"
+ },
+ {
+  "name": "The Memories Station",
+  "url": "https://bms.x1023.fm/BMS",
+  "info": "Oldies"
+ },
+ {
+  "name": "Outpost Radio - Christmas Oldies (VIP)",
+  "url": "http://christmasoldies.com/pvt102",
+  "info": "Oldies"
+ },
+ {
+  "name": "Highway Radio Hits",
+  "url": "https://streaming.live365.com/a61976",
+  "info": "Oldies"
+ },
+ {
+  "name": "Smooth Jazz WNUA 95.5 Chicago, IL",
+  "url": "https://vip2.fastcast4u.com/proxy/wnua?mp=/1",
+  "info": "Oldies"
+ },
+ {
+  "name": "Vieilles Chansons Françaises (Stupid Potato)",
+  "url": "https://stupidpotato.com/vieilles-chansons-francaises/live",
+  "info": "Oldies"
+ },
+ {
+  "name": "Ride Radio",
+  "url": "http://streaming.live365.com/a75084",
+  "info": "Oldies"
+ },
+ {
+  "name": "KJHB-LP 104.3 \"The Bronc\" Jackson, Wyoming",
+  "url": "https://streaming.live365.com/a24308",
+  "info": "Oldies"
+ },
+ {
+  "name": "Super Hits WILY 1210 AM - Centralia, IL",
+  "url": "https://ice103.wbcstreaming.com:8110/mp3",
+  "info": "Oldies"
+ },
+ {
+  "name": "WRXS Pure Oldies 106.9 FM - Milwaukee, WI",
+  "url": "https://live.amperwave.net/direct/saga-wrxsfmmp3-ibc2",
+  "info": "Oldies"
+ },
+ {
+  "name": "America's OTR - Gunsmoke",
+  "url": "https://streaming.live365.com/a68303",
+  "info": "Oldies"
+ },
+ {
+  "name": "ICN Radio - Italian Communications Network - New York",
+  "url": "https://icnradiostream.out.airtime.pro/icnradiostream_b",
+  "info": "Oldies"
+ },
+ {
+  "name": "Alans Golden Oldies",
+  "url": "https://streaming.live365.com/a32245",
+  "info": "Oldies"
+ },
+ {
+  "name": "TV Theme Songs Radio (Stupid Potato)",
+  "url": "https://stupidpotato.com/tv-theme-songs/live",
+  "info": "Oldies"
+ },
+ {
+  "name": "70's Hits DJ Jan The Man",
+  "url": "https://quincy.torontocast.com:2500/stream",
+  "info": "Oldies"
+ },
+ {
+  "name": "113.FM Revolution",
+  "url": "https://113fm-atunwadigital.streamguys1.com/1057",
+  "info": "Oldies"
+ },
+ {
+  "name": "The Night Shift | Stupid Potato",
+  "url": "https://stupidpotato.com/the-night-shift/live",
+  "info": "Oldies"
+ },
+ {
+  "name": "Old World: Vintage European Records 1900-1925 (Stupid Potato)",
+  "url": "https://stupidpotato.com/old-world/live",
+  "info": "Oldies"
+ },
+ {
+  "name": "Famous 56 Boss Radio",
+  "url": "https://patmos.cdnstream.com/proxy/listenup?mp=/stream&esPlayer&cb=304041.mp3",
+  "info": "Oldies"
+ },
+ {
+  "name": "WWSA 96.9 \"Retro Radio\" St. Alban's, West Virginia",
+  "url": "https://s8.yesstreaming.net:7134//stream",
+  "info": "Oldies"
+ },
+ {
+  "name": "\"The Mighty\"1290 GLI",
+  "url": "https://streaming.live365.com/a33394",
+  "info": "Oldies"
+ },
+ {
+  "name": "__80 EXITOS",
+  "url": "https://80sexitos.stream.laut.fm/80sexitos",
+  "info": "70s"
+ },
+ {
+  "name": "1000 HITS 80s",
+  "url": "http://c2.auracast.net:8048/stream",
+  "info": "70s"
+ },
+ {
+  "name": "0 N - 70s on Radio",
+  "url": "https://0n-70s.radionetz.de/0n-70s.mp3",
+  "info": "70s"
+ },
+ {
+  "name": "70 80 90",
+  "url": "https://rblive.it:8170/radio.mp3",
+  "info": "70s"
+ },
+ {
+  "name": "Chili Radio Thailand",
+  "url": "https://stream.chiliradio.app/chiliclassics",
+  "info": "70s"
+ },
+ {
+  "name": "70s 80s Disco Funk ModernSoul Boogie",
+  "url": "https://discofunk.streamingmedia.it/usa",
+  "info": "70s"
+ },
+ {
+  "name": "JOE mp3",
+  "url": "https://icecast-qmusicnl-cdp.triple-it.nl/Joe_nl.mp3",
+  "info": "70s"
+ },
+ {
+  "name": "Radio 70 80 90 Marche",
+  "url": "https://rblive.it:8020/radio.mp3",
+  "info": "70s"
+ },
+ {
+  "name": "__SCHLAGER OLDIES__ by rautemusik (rm.fm)",
+  "url": "https://schlager-oldies-high.rautemusik.fm/?ref=radiobrowser",
+  "info": "70s"
+ },
+ {
+  "name": "Laut.FM 1000 Oldies",
+  "url": "http://1000oldies.stream.laut.fm/1000oldies?t302=2018-01-16_15-40-29&uuid=37780fea-d865-4439-9a4a-66f3ec1715a0",
+  "info": "70s"
+ },
+ {
+  "name": "181.FM - Super 70s",
+  "url": "https://listen.181fm.com/181-70s_128k.mp3",
+  "info": "70s"
+ },
+ {
+  "name": "Радио Советская эстрада",
+  "url": "https://evcast.mediacp.eu:2075/stream",
+  "info": "70s"
+ },
+ {
+  "name": "0 N - Disco on Radio",
+  "url": "https://0n-disco.radionetz.de/0n-disco.mp3",
+  "info": "70s"
+ },
+ {
+  "name": "70 80 Disco Funk ModernSoul e Boogie",
+  "url": "https://discofunk.streamingmedia.it/play",
+  "info": "70s"
+ },
+ {
+  "name": "* 70s || Oldies, 70er, Disco, Funk, Soul, Classic Pop, Retro, Ku",
+  "url": "https://0nlineradio.radioho.st/0r-70s?ref=rb26",
+  "info": "70s"
+ },
+ {
+  "name": "Radio Retro",
+  "url": "https://stream.zeno.fm/07brb24epkhvv",
+  "info": "70s"
+ },
+ {
+  "name": "0 N - Oldies on Radio",
+  "url": "https://0n-oldies.radionetz.de/0n-oldies.mp3",
+  "info": "70s"
+ },
+ {
+  "name": "1000 Discohits",
+  "url": "http://stream.laut.fm/1000discohits",
+  "info": "70s"
+ },
+ {
+  "name": "Classic Hits - Éxitos que no pasan de moda",
+  "url": "https://stream-151.zeno.fm/7st5b8derm0uv?",
+  "info": "70s"
+ },
+ {
+  "name": "Decada FM 100.1",
+  "url": "http://streaming5.elitecomunicacion.es:8230/;",
+  "info": "70s"
+ },
+ {
+  "name": "0R - EURO DANCE || Eurodance, 90s Dance, Pop, Dance, Club, Party",
+  "url": "https://0nlineradio.radioho.st/technolovers-eurodance?ref=radio-browser26",
+  "info": "70s"
+ },
+ {
+  "name": "Nostalgie Disco Fever",
+  "url": "https://streaming.nrjaudio.fm/ou4swshtd2ko",
+  "info": "70s"
+ },
+ {
+  "name": "Classic FM",
+  "url": "http://webradio.classicfm.dk/classichorsens",
+  "info": "70s"
+ },
+ {
+  "name": "__BEST OF SCHLAGER__ by rautemusik (rm.fm)",
+  "url": "https://best-of-schlager-high.rautemusik.fm/?ref=radiobrowser",
+  "info": "70s"
+ },
+ {
+  "name": "Classic Hits 109",
+  "url": "https://broadcast.classichits109.com/70s-90s",
+  "info": "70s"
+ },
+ {
+  "name": ".977 80s",
+  "url": "http://26433.live.streamtheworld.com/977_80_SC",
+  "info": "80s"
+ },
+ {
+  "name": "Retro Rádió",
+  "url": "https://icast.connectmedia.hu/5001/live.mp3",
+  "info": "80s"
+ },
+ {
+  "name": "OLDIE ANTENNE",
+  "url": "https://s1-webradio.oldie-antenne.de/oldie-antenne?aw_0_1st.playerid=OldieAntenneWebPlayer",
+  "info": "80s"
+ },
+ {
+  "name": "100% Radio 80",
+  "url": "http://100radio-80.ice.infomaniak.ch/100radio-80-128.mp3",
+  "info": "80s"
+ },
+ {
+  "name": "NIUS",
+  "url": "http://radio.nius.de/live?ref=radiobrowser",
+  "info": "80s"
+ },
+ {
+  "name": ".977 The Mix",
+  "url": "http://24293.live.streamtheworld.com/977_MIX_SC",
+  "info": "80s"
+ },
+ {
+  "name": "Chante France 80's",
+  "url": "http://stream1.chantefrance.com/cf-80",
+  "info": "80s"
+ },
+ {
+  "name": "Radio 80",
+  "url": "http://str01.fluidstream.net:7020/;stream.mp3",
+  "info": "80s"
+ },
+ {
+  "name": "Intamixx 80s 90s Radio UK",
+  "url": "https://radio.intamixx.uk:8443/radio2",
+  "info": "80s"
+ },
+ {
+  "name": "0 N - Greatest Hits on Radio",
+  "url": "https://0n-greatesthits.radionetz.de/0n-greatesthits.mp3",
+  "info": "80s"
+ },
+ {
+  "name": "La Retro 80s Chile",
+  "url": "https://s2.radio.co:80/s9ecef4f68/listen",
+  "info": "80s"
+ },
+ {
+  "name": "RBB 88.8 Radio Berlin",
+  "url": "http://dispatcher.rndfnk.com/rbb/rbb888/live/mp3/mid",
+  "info": "80s"
+ },
+ {
+  "name": "Rafi hit songs",
+  "url": "https://stream-143.zeno.fm/0zkr7x8ztm0uv?zs=WTPQx8TiQXSo11XU0iyTAQ",
+  "info": "80s"
+ },
+ {
+  "name": "100hitz The Mix - 80s 90s & Today's Hits",
+  "url": "http://pureplay.cdnstream1.com/6038_128.mp3?DIST=TuneIn&TGT=TuneIn&maxServers=2&gdpr=0&us_privacy=1YNY&partnertok=eyJhbGciOiJIUzI1NiIsImtpZCI6InR1bmVpbiIsInR5cCI6IkpXVCJ9.eyJ0cnVzdGVkX3BhcnRuZXIiOnRydWUsImlhdCI6MTYzMzk1Nzc4NCwiaXNzIjoidGlzcnYifQ.pcgS3hF5YBvvbD9rJO3OMBWPgEGE037nPVwPu4hamPY%22",
+  "info": "80s"
+ },
+ {
+  "name": "0R - 80s || 80s Pop, 80s Hits, Synthpop, New Wave, Dance, Disco,",
+  "url": "https://0nlineradio.radioho.st/0r-80s?ref=radio-browser26",
+  "info": "80s"
+ },
+ {
+  "name": "[GTA IV] Vice City FM [GTARadio.net]",
+  "url": "https://audio.gtaradio.net/4/vcfm",
+  "info": "80s"
+ },
+ {
+  "name": "Sláger FM",
+  "url": "http://92.61.114.159:7812/slagerfm256.mp3",
+  "info": "80s"
+ },
+ {
+  "name": "NDR 2 (Hamburg)",
+  "url": "http://icecast.ndr.de/ndr/ndr2/hamburg/mp3/128/stream.mp3",
+  "info": "80s"
+ },
+ {
+  "name": "Remember the music FM 96.6",
+  "url": "https://eu1.lhdserver.es:9041/stream",
+  "info": "80s"
+ },
+ {
+  "name": "ITALIA Italia 80",
+  "url": "https://icy.unitedradio.it/um016.mp3",
+  "info": "80s"
+ },
+ {
+  "name": "RMC 80",
+  "url": "http://edge.radiomontecarlo.net/rmcweb008",
+  "info": "80s"
+ },
+ {
+  "name": "Hit Radio FFH - 80er",
+  "url": "http://mp3.ffh.de/ffhchannels/hq80er.mp3",
+  "info": "80s"
+ },
+ {
+  "name": "Sky Radio 80's Hits",
+  "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/SRGSTR04.mp3",
+  "info": "80s"
+ },
+ {
+  "name": "181.FM - Awesome 80's",
+  "url": "https://listen.181fm.com/181-awesome80s_128k.mp3",
+  "info": "80s"
+ },
+ {
+  "name": "Heart 80s",
+  "url": "http://media-ice.musicradio.com/Heart80sMP3",
+  "info": "80s"
+ },
+ {
+  "name": "MajorFM",
+  "url": "http://stream.zeno.fm/pkza99xshkhvv",
+  "info": "80s"
+ },
+ {
+  "name": "Radio 10 80's Hits",
+  "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/TLPSTR20.mp3",
+  "info": "80s"
+ },
+ {
+  "name": "Easy 80s",
+  "url": "http://procyon.shoutca.st:8032/;",
+  "info": "80s"
+ },
+ {
+  "name": "SomaFM Underground 80s (256k MP3)",
+  "url": "https://ice4.somafm.com/u80s-256-mp3",
+  "info": "80s"
+ },
+ {
+  "name": "105.9 United Heart FM",
+  "url": "https://radio.905heartfm.com:8000/radio.mp3",
+  "info": "80s"
+ },
+ {
+  "name": "Naxi 80e",
+  "url": "https://naxidigital-80s128ssl.streaming.rs:8042/;",
+  "info": "80s"
+ },
+ {
+  "name": "Allzic Radio 80s",
+  "url": "http://allzic08.ice.infomaniak.ch/allzic08.mp3",
+  "info": "80s"
+ },
+ {
+  "name": "1 A - Oldies von 1A Radio",
+  "url": "https://1a-oldies.radionetz.de/1a-oldies.mp3",
+  "info": "80s"
+ },
+ {
+  "name": "Smooth 80s",
+  "url": "https://media-ice.musicradio.com/Smooth80sMP3",
+  "info": "80s"
+ },
+ {
+  "name": "Funky Radio - Classic Funk Only",
+  "url": "https://my.streamingmedia.it/listen/discofunk/play",
+  "info": "80s"
+ },
+ {
+  "name": "Nostalgic Bollywood 90s",
+  "url": "https://www.desizoneradio.com/relay3",
+  "info": "90s"
+ },
+ {
+  "name": "Radio Hotstar",
+  "url": "https://leo.streamerr.co/8004/stream",
+  "info": "90s"
+ },
+ {
+  "name": "Kiss FM España",
+  "url": "https://adhandler.kissfmradio.cires21.com/get_link?url=https://bbkissfm.kissfmradio.cires21.com/bbkissfm.mp3",
+  "info": "90s"
+ },
+ {
+  "name": "0 N - 90s on Radio",
+  "url": "https://0n-90s.radionetz.de/0n-90s.mp3",
+  "info": "90s"
+ },
+ {
+  "name": "Dance Wave Retro!",
+  "url": "https://dancewave.online/retrodance.mp3",
+  "info": "90s"
+ },
+ {
+  "name": "## CLUB CHARTS - TOP 100 CLUB CHARTS - DJ CHARTS - CLUBBING HITS",
+  "url": "https://breakz-2012-high.rautemusik.fm/?ref=rb-clubcharts26",
+  "info": "90s"
+ },
+ {
+  "name": "RADIOACTIVO 98 1/2: Fuck Everyone Else!",
+  "url": "http://stream.zeno.fm/0dede0adz4zuv",
+  "info": "90s"
+ },
+ {
+  "name": "Dipak",
+  "url": "http://stream.zeno.fm/2k6xfu1pvs8uv",
+  "info": "90s"
+ },
+ {
+  "name": "Radio Dancefloor 90s",
+  "url": "http://streaming.radiodancefloor.it:443/",
+  "info": "90s"
+ },
+ {
+  "name": "__90S__ by rautemusik (rm.fm)",
+  "url": "https://90s-high.rautemusik.fm/?ref=radiobrowser",
+  "info": "90s"
+ },
+ {
+  "name": ".977 90s",
+  "url": "http://26433.live.streamtheworld.com/977_90_SC",
+  "info": "90s"
+ },
+ {
+  "name": "Energy NRJ Bulgaria 90s Only",
+  "url": "http://play.global.audio/energy-90s",
+  "info": "90s"
+ },
+ {
+  "name": "Radio Cumbia 90s",
+  "url": "https://emiteradio.com/proxy/cumbia90s?mp=/stream",
+  "info": "90s"
+ },
+ {
+  "name": "#1 Splash 90s",
+  "url": "https://c4.auracast.net/radio/8050/radio.mp3",
+  "info": "90s"
+ },
+ {
+  "name": "100 % - HANDSUP <3 - Non-stop 140 BPM",
+  "url": "https://club-high.rautemusik.fm/?ref=radiobrowser-100-handsup",
+  "info": "90s"
+ },
+ {
+  "name": "181.FM - 90's Alternative",
+  "url": "https://listen.181fm.com/181-90salt_128k.mp3",
+  "info": "90s"
+ },
+ {
+  "name": "NIUS",
+  "url": "https://radio.nius.de/live?ref=radio-browser",
+  "info": "90s"
+ },
+ {
+  "name": "FOREVER 90",
+  "url": "https://stream.laut.fm/forever90",
+  "info": "90s"
+ },
+ {
+  "name": "KISSTORY (UK)",
+  "url": "https://live-bauerkiss.sharp-stream.com/kisstory.mp3?direct=true&aw_0_1st.skey=1602676850",
+  "info": "90s"
+ },
+ {
+  "name": "Hitrádio Devadesátka",
+  "url": "http://ice.abradio.cz/hit90128.mp3",
+  "info": "90s"
+ },
+ {
+  "name": "90s 3nergy",
+  "url": "https://s11.ssl-stream.com:8807/stream",
+  "info": "90s"
+ },
+ {
+  "name": "80 Hits Barcelona",
+  "url": "https://80sexitos.stream.laut.fm/80sexitos?t302=2026-11-14_16-05-22&uuid=99b772f6-e878-453b-39dc-8d9a8ef3405a",
+  "info": "90s"
+ },
+ {
+  "name": "+Exclusively Shakira",
+  "url": "https://streaming.exclusive.radio/er-app/shakira/icecast.audio",
+  "info": "90s"
+ },
+ {
+  "name": "Dance Wave!",
+  "url": "https://dancewave.online/dance.mp3",
+  "info": "Dance"
+ },
+ {
+  "name": "FUN Radio",
+  "url": "http://icecast.funradio.fr/fun-1-44-128",
+  "info": "Dance"
+ },
+ {
+  "name": "EuroDance 90 radio",
+  "url": "https://stream-eurodance90.fr/radio/8000/128.mp3?1627933323",
+  "info": "Dance"
+ },
+ {
+  "name": "Intense Radio - We love Dance 256K",
+  "url": "https://secure.live-streams.nl/main",
+  "info": "Dance"
+ },
+ {
+  "name": "Los 40 Dance",
+  "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/LOS40_DANCE_SC",
+  "info": "Dance"
+ },
+ {
+  "name": "Bollywood_Dance",
+  "url": "http://drive.uber.radio/uber/bollywooddance/icecast.audio",
+  "info": "Dance"
+ },
+ {
+  "name": "DJ & CLUB CHARTS ---> Club Classics, Festival-Hits, Remixes, Sin",
+  "url": "https://breakz-2012-high.rautemusik.fm/?ref=rb-djclubcharts",
+  "info": "Dance"
+ },
+ {
+  "name": "Chocolate FM",
+  "url": "http://streaming5.elitecomunicacion.es:8082/live.mp3",
+  "info": "Dance"
+ },
+ {
+  "name": "Mixadance FM",
+  "url": "https://stream.mixadance.fm/mixadance",
+  "info": "Dance"
+ },
+ {
+  "name": "ESKA - Gorąca 20",
+  "url": "https://waw.ic.smcdn.pl/6130-1.mp3",
+  "info": "Dance"
+ },
+ {
+  "name": "Energy NRJ Bulgaria",
+  "url": "http://play.global.audio/nrj128",
+  "info": "Dance"
+ },
+ {
+  "name": "SLAM!",
+  "url": "http://stream.slam.nl/slam",
+  "info": "Dance"
+ },
+ {
+  "name": "Nostalgie 80 90",
+  "url": "https://streaming.nrjaudio.fm/ou62iyxp336f?origine=fluxradios&aw_0_1st.station=Nostalgie-80-90",
+  "info": "Dance"
+ },
+ {
+  "name": "Deep FM",
+  "url": "https://dirxiph.amgradio.ru/DeepFM?dirxiph",
+  "info": "Dance"
+ },
+ {
+  "name": "Pescobar Radio",
+  "url": "https://listen.radioking.com/radio/701141/stream/766385",
+  "info": "Dance"
+ },
+ {
+  "name": "Kiss FM Ukrainian",
+  "url": "https://online.kissfm.ua/KissFM_Ukr",
+  "info": "Dance"
+ },
+ {
+  "name": "0 N - 2000s on Radio",
+  "url": "https://0n-2000s.radionetz.de/0n-2000s.mp3",
+  "info": "Dance"
+ },
+ {
+  "name": "House vs. Hip-Hop, Rap, Deutschrap, R&B, Trap, Techno, House, ED",
+  "url": "https://breakz-office.rautemusik.fm/?ref=rb-festival",
+  "info": "Dance"
+ },
+ {
+  "name": "Capital Dance",
+  "url": "https://icecast.thisisdax.com/CapitalDanceMP3",
+  "info": "Dance"
+ },
+ {
+  "name": "Galaxy FM 100.2 FM ZZinna!",
+  "url": "https://stream.zeno.fm/ahtmyttw5mftv",
+  "info": "Dance"
+ },
+ {
+  "name": "Radio Eska Kraków",
+  "url": "http://ic1.smcdn.pl/2070-1.mp3",
+  "info": "Dance"
+ },
+ {
+  "name": "Club Hits 2000s",
+  "url": "https://radio.retrolan.party:8000/radio.mp3",
+  "info": "Dance"
+ },
+ {
+  "name": "Digital Hits FM",
+  "url": "https://dhits.frilab.com:8443/dhits",
+  "info": "Dance"
+ },
+ {
+  "name": "DJ DUGEM",
+  "url": "https://stream.zeno.fm/ooaqxeogpfdvv",
+  "info": "Dance"
+ },
+ {
+  "name": "WeRave Music Radio 01 - Dark and Underground",
+  "url": "https://stream.zeno.fm/pjktyby8dn5tv",
+  "info": "Dance"
+ },
+ {
+  "name": "__CLUB__ by rautemusik (rm.fm)",
+  "url": "https://club-high.rautemusik.fm/?ref=radiobrowser",
+  "info": "Dance"
+ },
+ {
+  "name": "* TOP 100 CLUB CHARTS * | DJ TOP 100 | UP-TO-DATE | DJ CHARTS - ",
+  "url": "https://breakz-high.rautemusik.fm/?ref=rb26-t100clubcharts",
+  "info": "Dance"
+ },
+ {
+  "name": "Power Dance",
+  "url": "https://listen.powerapp.com.tr/powerdance/mpeg/icecast.audio",
+  "info": "Dance"
+ },
+ {
+  "name": "0 N - Electro on Radio",
+  "url": "https://0n-electro.radionetz.de/0n-electro.mp3",
+  "info": "Dance"
+ },
+ {
+  "name": "Radio Raheem",
+  "url": "https://radioraheem.out.airtime.pro/radioraheem_a",
+  "info": "Dance"
+ },
+ {
+  "name": "Metro 95.1",
+  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/METRO.mp3",
+  "info": "Dance"
+ },
+ {
+  "name": "DJ Radio Romania",
+  "url": "https://stream.djradio.ro/radio/8000/stream.mp3",
+  "info": "Dance"
+ },
+ {
+  "name": "RMF MAXX",
+  "url": "http://195.150.20.242/rmf_maxxx",
+  "info": "Dance"
+ },
+ {
+  "name": "Clubmix",
+  "url": "https://stream.zeno.fm/vztn8ux96zhvv",
+  "info": "Dance"
+ },
+ {
+  "name": "0R - SOFT HOUSE || Chill, Lounge, Dance, Deep House, Smooth, Voc",
+  "url": "https://0nlineradio.radioho.st/lounge-soft-house-lounge?ref=radio-browser26",
+  "info": "Dance"
+ },
+ {
+  "name": "Retro-Ko Radio",
+  "url": "https://radio.retroko.com/listen/retroko/radio.mp3",
+  "info": "Electronic"
+ },
+ {
+  "name": "Frisky",
+  "url": "http://stream2.friskyradio.com/frisky_mp3_hi",
+  "info": "Electronic"
+ },
+ {
+  "name": "TechnoBase.FM",
+  "url": "https://listener3.mp3.tb-group.fm/tb.mp3",
+  "info": "Electronic"
+ },
+ {
+  "name": "__TRANCE__ by rautemusik (rm.fm)",
+  "url": "https://trance-high.rautemusik.fm/?ref=radiobrowser",
+  "info": "Electronic"
+ },
+ {
+  "name": "Radio Meuh",
+  "url": "http://radiomeuh.ice.infomaniak.ch/radiomeuh-128.mp3",
+  "info": "Electronic"
+ },
+ {
+  "name": "Melodic House & Techno @ Technolovers.FM (Chillout, Beach, Festi",
+  "url": "https://stream.technolovers.fm/melodic-house-techno?ref=radiobrowser-2",
+  "info": "Electronic"
+ },
+ {
+  "name": "Best Pro Electronic",
+  "url": "https://az1.sednastream.com/radio/8150/Live?1582297952",
+  "info": "Electronic"
+ },
+ {
+  "name": "0R - DEEP HOUSE || Chillout, Ambient House, Chill, Lounge, Elect",
+  "url": "https://0nlineradio.radioho.st/technolovers-deep-house?ref=radio-browser26",
+  "info": "Electronic"
+ },
+ {
+  "name": "SomaFM Fluid (128k MP3)",
+  "url": "https://ice6.somafm.com/fluid-128-mp3",
+  "info": "Electronic"
+ },
+ {
+  "name": "Los 40 Catalunya",
+  "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/LOS40_CAT_SC",
+  "info": "Electronic"
+ },
+ {
+  "name": "Ambient Sleeping Pill",
+  "url": "https://radio.stereoscenic.com/asp-h",
+  "info": "Electronic"
+ },
+ {
+  "name": "SomaFM Deep Space One (128k MP3)",
+  "url": "https://ice4.somafm.com/deepspaceone-128-mp3",
+  "info": "Electronic"
+ },
+ {
+  "name": "SomaFM Synphaera Radio",
+  "url": "https://ice4.somafm.com/synphaera-256-mp3",
+  "info": "Electronic"
+ },
+ {
+  "name": "TMM 2",
+  "url": "https://listen-msmn.sharp-stream.com/nme2.mp3",
+  "info": "Electronic"
+ },
+ {
+  "name": "SomaFM Lush (128k MP3)",
+  "url": "https://ice6.somafm.com/lush-128-mp3",
+  "info": "Electronic"
+ },
+ {
+  "name": "LOCA FM",
+  "url": "http://s3.we4stream.com:8045/live",
+  "info": "Electronic"
+ },
+ {
+  "name": "Radio Art - Chillout",
+  "url": "http://air.radioart.com/fChillout.mp3",
+  "info": "Electronic"
+ },
+ {
+  "name": "RaveTrax Drum & Bass",
+  "url": "https://stream.ravetrax.com/dnb",
+  "info": "Electronic"
+ },
+ {
+  "name": "Technolovers DEEP HOUSE",
+  "url": "https://stream.technolovers.fm/deep-house?ref=radiobrowser",
+  "info": "Electronic"
+ },
+ {
+  "name": "* Meme dans les orties *",
+  "url": "https://radio.sk8ter.org:8443/stream",
+  "info": "Electronic"
+ },
+ {
+  "name": "Russian Dance Radio",
+  "url": "https://lux-radio.com:8015/stream",
+  "info": "Electronic"
+ },
+ {
+  "name": "ambient.fm",
+  "url": "https://ambient.fm/live/",
+  "info": "Electronic"
+ },
+ {
+  "name": "* HYPERTECHNO || Techno, Hard Techno, Hands Up, Industrial Techn",
+  "url": "https://0nlineradio.radioho.st/technolovers-hypertechno?ref=radio-browser26",
+  "info": "Electronic"
+ },
+ {
+  "name": "Pure Ibiza Radio",
+  "url": "https://pureibizaradio.clubbingradios.com:9518/PureIbizaRadio",
+  "info": "Electronic"
+ },
+ {
+  "name": "Happy Hardcore",
+  "url": "https://audio-edge-3mayu.fra.h.radiomast.io/73055724-1141-41e2-a69b-24a6ca96c8e7",
+  "info": "Electronic"
+ },
+ {
+  "name": "Wa3 Radio وع",
+  "url": "https://stream.wa3.live/wa3.mp3",
+  "info": "Electronic"
+ },
+ {
+  "name": "XHEXA \"Exa FM\" 104.9 FM Mexico City, DF",
+  "url": "http://26313.live.streamtheworld.com/XHEXA_SC",
+  "info": "Electronic"
+ },
+ {
+  "name": "Costa del Mar - Deep House",
+  "url": "http://stream.cdm-chillout.com:8012/stream-mp3-Deep",
+  "info": "Electronic"
+ },
+ {
+  "name": "Frisky Chill",
+  "url": "http://chill.friskyradio.com/friskychill_mp3_high",
+  "info": "Electronic"
+ },
+ {
+  "name": "Deeper Shades Of House",
+  "url": "http://andromeda.housejunkie.ca:8000/radio.mp3",
+  "info": "Electronic"
+ },
+ {
+  "name": "Radio ACID - Everything Chill.",
+  "url": "https://stream.radioacid.com/stream",
+  "info": "Electronic"
+ },
+ {
+  "name": "# PartyHits - Dein Musikmix aus Ballermann, Apres Ski, Wiesn, Ka",
+  "url": "https://partyhits-high.rautemusik.fm/?ref=radio-browser-ph2",
+  "info": "Electronic"
+ },
+ {
+  "name": "Kiss FM 87.6, 87.8 & 88.0 Melbourne, VIC",
+  "url": "http://cc.net2streams.com:8565/kissfm.mp3",
+  "info": "Electronic"
+ },
+ {
+  "name": "electronic music club",
+  "url": "http://stream.laut.fm/emc",
+  "info": "Electronic"
+ },
+ {
+  "name": "+Buena FM",
+  "url": "https://sonic.mediatelekom.net/8156/stream",
+  "info": "Electronic"
+ },
+ {
+  "name": "SomaFM Groove Salad (128k MP3)",
+  "url": "https://ice4.somafm.com/groovesalad-128-mp3",
+  "info": "Ambient"
+ },
+ {
+  "name": "Ambient Sleeping Pill",
+  "url": "http://radio.stereoscenic.com/asp-h",
+  "info": "Ambient"
+ },
+ {
+  "name": "Ambient Modern",
+  "url": "http://radio.stereoscenic.com/mod-h",
+  "info": "Ambient"
+ },
+ {
+  "name": "雨声轻音乐",
+  "url": "https://stream.zeno.fm/689zc32y4x8uv",
+  "info": "Ambient"
+ },
+ {
+  "name": "SomaFM Drone Zone (128k MP3)",
+  "url": "https://ice6.somafm.com/dronezone-128-mp3",
+  "info": "Ambient"
+ },
+ {
+  "name": "NATURE RADIO SLEEP",
+  "url": "https://az1.mediacp.eu/listen/natureradiosleep/radio.mp3",
+  "info": "Ambient"
+ },
+ {
+  "name": "__TECHNO__ by rautemusik.fm",
+  "url": "https://streams.rautemusik.fm/techno/mp3-192/?ref=radiobrowser",
+  "info": "Ambient"
+ },
+ {
+  "name": "__LOUNGE__ by rautemusik (rm.fm)",
+  "url": "https://lounge-high.rautemusik.fm/?ref=radiobrowser",
+  "info": "Ambient"
+ },
+ {
+  "name": "Nature Radio Rain",
+  "url": "https://maggie.torontocast.com:2020/stream/natureradiorain",
+  "info": "Ambient"
+ },
+ {
+  "name": "DEEP IN SPACE",
+  "url": "https://stream.drugradio.ru:8020/stream128",
+  "info": "Ambient"
+ },
+ {
+  "name": "Positively Sleep Classical -om",
+  "url": "https://streaming.positivity.radio/pr/sleepclassical/icecast.audio",
+  "info": "Ambient"
+ },
+ {
+  "name": "MyNoise Pure Nature",
+  "url": "https://purenature-mynoise.radioca.st/stream",
+  "info": "Ambient"
+ },
+ {
+  "name": "0 N - Lounge on Radio",
+  "url": "https://0n-lounge.radionetz.de/0n-lounge.mp3",
+  "info": "Ambient"
+ },
+ {
+  "name": "Cafe Roma Lounge | Music Jazz, Ambient, Lounge and Chillout 24/7",
+  "url": "https://cafe-roma-lounge.stream.laut.fm/cafe-roma-lounge",
+  "info": "Ambient"
+ },
+ {
+  "name": "#1 Splash Coffee",
+  "url": "https://ais-sa2.cdnstream1.com/2345_128.mp3",
+  "info": "Ambient"
+ },
+ {
+  "name": "#1 Splash Spa",
+  "url": "https://ais-sa2.cdnstream1.com/2347_128.mp3",
+  "info": "Ambient"
+ },
+ {
+  "name": "0R - DINNER LOUNGE || Lounge, Chill, Jazz, Soft Music, Acoustic,",
+  "url": "https://0nlineradio.radioho.st/lounge-dinner-lounge?ref=radio-browser26",
+  "info": "Ambient"
+ },
+ {
+  "name": "SomaFM Groove Salad Classic (128k MP3)",
+  "url": "https://ice6.somafm.com/gsclassic-128-mp3",
+  "info": "Ambient"
+ },
+ {
+  "name": "Psychedelik Ambient Chill by Yuman",
+  "url": "http://163.172.98.143:8002/relay.mp3",
+  "info": "Ambient"
+ },
+ {
+  "name": "*CLUB CHARTS TOP 100 || IMMER AKTUELL || DJ CHARTS || HOUSE, EDM",
+  "url": "https://breakz-2012-high.rautemusik.fm/?ref=N1CLUBBING26",
+  "info": "Ambient"
+ },
+ {
+  "name": "Epic Lounge - SLEEP & MEDITATION",
+  "url": "https://stream.epic-lounge.com/sleep-meditation?ref=radiobrowser",
+  "info": "Ambient"
+ },
+ {
+  "name": "0R - ROMANTIC PIANO || Piano, Romantic, Soft, Classical, Ballads",
+  "url": "https://0nlineradio.radioho.st/piano-romantic-piano?ref=radio-browser26",
+  "info": "Ambient"
+ },
+ {
+  "name": "WeRave Music Radio 02 - Study and Chillout",
+  "url": "https://stream.zeno.fm/cpnv07rjvp0vv",
+  "info": "Ambient"
+ },
+ {
+  "name": "Sleep Radio",
+  "url": "http://65.109.81.84:9851/stream",
+  "info": "Ambient"
+ },
+ {
+  "name": "EPIC CLASSICAL - Classical Music For Sleep",
+  "url": "https://stream.epic-classical.com/classical-music-for-sleep",
+  "info": "Ambient"
+ },
+ {
+  "name": "0R - MOZART - CLASSICAL || Orchestra, Piano, Strings, Chamber, S",
+  "url": "https://0nlineradio.radioho.st/0r-mozart?ref=radio-browser26",
+  "info": "Ambient"
+ },
+ {
+  "name": "0R - RESTAURANT LOUNGE || Lounge, Jazz, Chill, Soft Music, Backg",
+  "url": "https://0nlineradio.radioho.st/lounge-restaurant-lounge?ref=radio-browser26",
+  "info": "Ambient"
+ },
+ {
+  "name": "SomaFM Groove Salad (256k MP3)",
+  "url": "https://ice6.somafm.com/groovesalad-256-mp3",
+  "info": "Ambient"
+ },
+ {
+  "name": "EPIC CLASSICAL - Classical Piano",
+  "url": "https://stream.epic-classical.com/classical-piano",
+  "info": "Ambient"
+ },
+ {
+  "name": "雨声",
+  "url": "https://stream.zeno.fm/ckptaagp6x8uv",
+  "info": "Ambient"
+ },
+ {
+  "name": "Smooth Chill",
+  "url": "https://media-ssl.musicradio.com/ChillMP3",
+  "info": "Chill"
+ },
+ {
+  "name": "SomaFM Christmas Lounge 256k",
+  "url": "https://ice4.somafm.com/christmas-256-mp3",
+  "info": "Chill"
+ },
+ {
+  "name": "Lofi 24/7",
+  "url": "http://usa9.fastcast4u.com/proxy/jamz?mp=/1",
+  "info": "Chill"
+ },
+ {
+  "name": "Antenne Bayern - Chillout",
+  "url": "http://mp3channels.webradio.antenne.de/chillout",
+  "info": "Chill"
+ },
+ {
+  "name": "Luxury Lounge - Late night, Deep sleep & Meditation",
+  "url": "http://188.40.109.122:8000/ices3",
+  "info": "Chill"
+ },
+ {
+  "name": "Psyndora Chillout",
+  "url": "http://cast.magicstreams.gr:9125/stream",
+  "info": "Chill"
+ },
+ {
+  "name": "1.FM - Ambient Psychill",
+  "url": "http://strm112.1.fm/ambientpsy_mobile_mp3",
+  "info": "Chill"
+ },
+ {
+  "name": "Chilltrax",
+  "url": "http://server1.chilltrax.com:9000/",
+  "info": "Chill"
+ },
+ {
+  "name": "0R - NATURE RELAX || Nature Sounds, Sleep, Relax, Calm, Forest, ",
+  "url": "https://0nlineradio.radioho.st/lounge-nature-sounds?ref=radio-browser26",
+  "info": "Chill"
+ },
+ {
+  "name": "Sunset Chillout Lounge",
+  "url": "https://listen.radioking.com/radio/571682/stream/631712",
+  "info": "Chill"
+ },
+ {
+  "name": "0R - SPA LOUNGE || Relax, Spa, Calm, Meditation, Nature, Ambient",
+  "url": "https://0nlineradio.radioho.st/lounge-spa-lounge?ref=radio-browser26",
+  "info": "Chill"
+ },
+ {
+  "name": "Chillofi Radio: relax & study beats",
+  "url": "http://rdstream-0625.dez.ovh:8000/radio.mp3",
+  "info": "Chill"
+ },
+ {
+  "name": "1.FM - Ibiza Chill Tropical",
+  "url": "http://strm112.1.fm/ibizachill_mobile_mp3?aw_0_req.gdpr=true",
+  "info": "Chill"
+ },
+ {
+  "name": "Costa del Mar - Chill Out",
+  "url": "http://stream.cdm-chillout.com:8020/stream-mp3-Chill",
+  "info": "Chill"
+ },
+ {
+  "name": "Palmera Blanca radio - Daystream",
+  "url": "https://daystream.palmerablanca.com/daystream-128.mp3",
+  "info": "Chill"
+ },
+ {
+  "name": "0 N - Smooth Jazz on Radio",
+  "url": "https://0n-smoothjazz.radionetz.de/0n-smoothjazz.mp3",
+  "info": "Chill"
+ },
+ {
+  "name": "SomaFM Beat Blender (128k MP3)",
+  "url": "https://ice4.somafm.com/beatblender-128-mp3",
+  "info": "Chill"
+ },
+ {
+  "name": "181.FM - Chilled Out",
+  "url": "https://listen.181fm.com/181-chilled_128k.mp3",
+  "info": "Chill"
+ },
+ {
+  "name": "Hirschmilch Radio",
+  "url": "https://hirschmilch.de:7001/chillout.mp3",
+  "info": "Chill"
+ },
+ {
+  "name": "0R - CLASSICAL HOTEL LOUNGE - CLASSICAL || Classical, Lounge, Pi",
+  "url": "https://0nlineradio.radioho.st/classical-classical-hotel-lounge?ref=radio-browser26",
+  "info": "Chill"
+ },
+ {
+  "name": "OFFradio (320)",
+  "url": "https://s7.yesstreaming.net/stream/8000",
+  "info": "Chill"
+ },
+ {
+  "name": "TripHop Beats - Downtempo.Radio",
+  "url": "https://live.triphop.radio/",
+  "info": "Chill"
+ },
+ {
+  "name": "Traxx FM - Ambient",
+  "url": "http://traxx011.ice.infomaniak.ch/traxx011-low.mp3",
+  "info": "Chill"
+ },
+ {
+  "name": "0R - BEACH CLUB LOUNGE || Lounge, Chill, Deep House, Balearic, S",
+  "url": "https://0nlineradio.radioho.st/lounge-beach-club-lounge?ref=radio-browser26",
+  "info": "Chill"
+ },
+ {
+  "name": "NICHT EINSCHALTEN -- !!! Nichts außer House - EDM - HipHop - RnB",
+  "url": "https://breakz-2012-high.rautemusik.fm/?ref=rbnichteinschalten",
+  "info": "Chill"
+ },
+ {
+  "name": "Bushwick Radio",
+  "url": "https://streaming.live365.com/a62613",
+  "info": "Hip Hop"
+ },
+ {
+  "name": "senshiphop",
+  "url": "https://sensihiphop.radioca.st/stream",
+  "info": "Hip Hop"
+ },
+ {
+  "name": "Urban Radio - Hip Hop / R&B",
+  "url": "http://hydra.cdnstream.com/1536_128",
+  "info": "Hip Hop"
+ },
+ {
+  "name": "181.FM - Old School HipHop/RnB",
+  "url": "http://listen.181fm.com/181-oldschool_128k.mp3",
+  "info": "Hip Hop"
+ },
+ {
+  "name": "The Network Radio HipHop & R&B",
+  "url": "https://a3.asurahosting.com/listen/the_network_radio_hiphop__rb/radio.mp3",
+  "info": "Hip Hop"
+ },
+ {
+  "name": "Urban Radio - Hip Hop Hits",
+  "url": "http://hydra.cdnstream.com/1525_128",
+  "info": "Hip Hop"
+ },
+ {
+  "name": "Captain Baltimore - Hip Hop and R&B",
+  "url": "https://radio.captainbaltimore.com/listen/local_baltimore_hip_hop_and_rb/radio.mp3",
+  "info": "Hip Hop"
+ },
+ {
+  "name": "GotRadio Hip Hop Stop",
+  "url": "http://pureplay.cdnstream1.com/6041_128.mp3",
+  "info": "Hip Hop"
+ },
+ {
+  "name": "Urban Radio - All The Hip Hop Hits",
+  "url": "http://hydra.cdnstream.com/1537_128",
+  "info": "Hip Hop"
+ },
+ {
+  "name": "Blazin' 101",
+  "url": "https://stream.blazin101.com/listen/blazin101/radio.mp3",
+  "info": "Hip Hop"
+ },
+ {
+  "name": "Captain Baltimore Radio",
+  "url": "https://radio.captainbaltimore.com/listen/captainbaltimore/radio.mp3",
+  "info": "Hip Hop"
+ },
+ {
+  "name": "fubu radio",
+  "url": "https://streaming.radio.co/s9a5207ec7/listen",
+  "info": "Hip Hop"
+ },
+ {
+  "name": "Empire Radio",
+  "url": "https://empireradio.duckdns.org/stream.mp3",
+  "info": "Hip Hop"
+ },
+ {
+  "name": "SMR247Jams",
+  "url": "https://servidor39.brlogic.com:7148/live",
+  "info": "Hip Hop"
+ },
+ {
+  "name": "BEATS RADIO",
+  "url": "https://servidor37.brlogic.com:7100/live",
+  "info": "Hip Hop"
+ },
+ {
+  "name": "Rijan Archer 365 Hip-Hop Pop RnB EDM Cloud Radio",
+  "url": "https://stream.zeno.fm/lgvz1mxjp3iuv",
+  "info": "Hip Hop"
+ },
+ {
+  "name": "CoastFunk Radio",
+  "url": "https://coastfunk.com/listen/live/radio.mp3",
+  "info": "Hip Hop"
+ },
+ {
+  "name": "Deus Entertainment Radio",
+  "url": "https://streaming.live365.com/a46210",
+  "info": "Hip Hop"
+ },
+ {
+  "name": "SUPERMASSIVE RADIO",
+  "url": "https://radio.supermassiveverse.com/stream",
+  "info": "Hip Hop"
+ },
+ {
+  "name": "WMXR-LP 92.7 HD3 - \"The Crib\" - Miami, Florida",
+  "url": "https://radio.thisisarealdomain.com/THE-CRIB",
+  "info": "Hip Hop"
+ },
+ {
+  "name": "Best Net Radio - Jamz",
+  "url": "https://bigrradio.cdnstream1.com/5160_128",
+  "info": "Hip Hop"
+ },
+ {
+  "name": "Big R Radio - 108.1 JAMZ",
+  "url": "https://bigrradio.cdnstream1.com/5178_128",
+  "info": "Hip Hop"
+ },
+ {
+  "name": "Queen City 417",
+  "url": "https://streaming.live365.com/a62640",
+  "info": "Hip Hop"
+ },
+ {
+  "name": "Worldwide Jam Pony Express Radio",
+  "url": "https://icy.cloudrad.io/e9aa28f3",
+  "info": "Hip Hop"
+ },
+ {
+  "name": "Big R Radio - 101.1 The Beat",
+  "url": "https://bigrradio.cdnstream1.com/5176_128",
+  "info": "Hip Hop"
+ },
+ {
+  "name": "Uganda DJs",
+  "url": "https://stream.zeno.fm/muzrp86994zuv",
+  "info": "R&B Soul"
+ },
+ {
+  "name": "WEFUNK",
+  "url": "https://s-17.wefunkradio.com:8443/wefunk64.mp3",
+  "info": "R&B Soul"
+ },
+ {
+  "name": ".977 Jamz",
+  "url": "http://15113.live.streamtheworld.com/977_JAMZ_SC",
+  "info": "R&B Soul"
+ },
+ {
+  "name": "Easy FM 101.5",
+  "url": "https://stream.zeno.fm/wvw02zaqpxquv",
+  "info": "R&B Soul"
+ },
+ {
+  "name": "181.FM - Soul",
+  "url": "https://listen.181fm.com/181-soul_128k.mp3",
+  "info": "R&B Soul"
+ },
+ {
+  "name": "AIR AI Radio",
+  "url": "https://listentoair.live/stream",
+  "info": "R&B Soul"
+ },
+ {
+  "name": "House FM",
+  "url": "https://uksoutha.streaming.broadcast.radio:19920/housefm",
+  "info": "R&B Soul"
+ },
+ {
+  "name": "The Groove",
+  "url": "http://uk7.internet-radio.com:8352/",
+  "info": "R&B Soul"
+ },
+ {
+  "name": "Color Music Radio",
+  "url": "http://sc.ipip.cz:8206/;stream",
+  "info": "R&B Soul"
+ },
+ {
+  "name": "OpenLab Radio",
+  "url": "https://ice04.fluidstream.net/openlab.mp3",
+  "info": "R&B Soul"
+ },
+ {
+  "name": "#TOP 100 - DJ CHARTS & REMIX RADIO @ TikTok PROMO Charts, Electr",
+  "url": "https://stream.breakz.fm/?ref=top100radiobrowser",
+  "info": "R&B Soul"
+ },
+ {
+  "name": "Solid Soul Grooves Radio - Stourbridge (MP3)",
+  "url": "http://stream.zeno.fm/u08ymmrybg8uv",
+  "info": "R&B Soul"
+ },
+ {
+  "name": "CHARTS <3 EINFACH....DEIN LIEBLINGSRADIO <3, BEST OF REMIXES, CL",
+  "url": "https://breakz-high.rautemusik.fm/?ref=radiobrowser-LOVE",
+  "info": "R&B Soul"
+ },
+ {
+  "name": "Retro Soul Radio",
+  "url": "https://streaming.galaxywebsolutions.com/stream/retrosoul",
+  "info": "R&B Soul"
+ },
+ {
+  "name": "WFMU Rock 'n' Soul Radio",
+  "url": "http://stream0.wfmu.org/rocknsoul",
+  "info": "R&B Soul"
+ },
+ {
+  "name": "54 Funk Soul Dance (laut.fm)",
+  "url": "http://54-funk-soul-dance.stream.laut.fm/54-funk-soul-dance",
+  "info": "R&B Soul"
+ },
+ {
+  "name": "SomaFM Seven Inch Soul (128k MP3)",
+  "url": "https://ice6.somafm.com/7soul-128-mp3",
+  "info": "R&B Soul"
+ },
+ {
+  "name": "181.FM - Christmas R&B",
+  "url": "https://listen.181fm.com/181-xtrue_128k.mp3",
+  "info": "R&B Soul"
+ },
+ {
+  "name": "Station X - Northern Soul",
+  "url": "http://161.97.144.188:4000/",
+  "info": "R&B Soul"
+ },
+ {
+  "name": "Smooth FM",
+  "url": "https://stream-icy.bauermedia.pt/smooth.mp3",
+  "info": "R&B Soul"
+ },
+ {
+  "name": "1.FM - Slow Jamz Radio",
+  "url": "http://strm112.1.fm/slowjamz_mobile_mp3",
+  "info": "R&B Soul"
+ },
+ {
+  "name": "Zion Radio",
+  "url": "https://play.radioking.io/zion-radio4/891366",
+  "info": "R&B Soul"
+ },
+ {
+  "name": "AceRadio - Classic R&B",
+  "url": "https://bigrradio.cdnstream1.com/5109_128",
+  "info": "R&B Soul"
+ },
+ {
+  "name": "1.FM - Funky Express",
+  "url": "http://strm112.1.fm/funkyexpress_mobile_mp3",
+  "info": "R&B Soul"
+ },
+ {
+  "name": "1.FM - Jamz Radio",
+  "url": "http://strm112.1.fm/jamz_mobile_mp3",
+  "info": "R&B Soul"
+ },
+ {
+  "name": "La Grosse Radio Reggae",
+  "url": "http://hd.lagrosseradio.info/lagrosseradio-reggae-192.mp3",
+  "info": "Reggae"
+ },
+ {
+  "name": "Loca FM Urban",
+  "url": "http://locafm02.we4stream.com:8015/live",
+  "info": "Reggae"
+ },
+ {
+  "name": "Radio Nova France",
+  "url": "https://novazz.ice.infomaniak.ch/novazz-128.mp3",
+  "info": "Reggae"
+ },
+ {
+  "name": "Irie FM",
+  "url": "https://stream.iriefm.net:8008/stream",
+  "info": "Reggae"
+ },
+ {
+  "name": "Latina Reggaeton",
+  "url": "http://latinareggaeton.ice.infomaniak.ch/latinareggaeton.mp3",
+  "info": "Reggae"
+ },
+ {
+  "name": "King Dub Radio",
+  "url": "http://london-dedicated.myautodj.com:8862/stream",
+  "info": "Reggae"
+ },
+ {
+  "name": "Salsa y mas Cali",
+  "url": "https://stream.zeno.fm/42w3pfn7pzzuv",
+  "info": "Reggae"
+ },
+ {
+  "name": "Cuban Flow Radio",
+  "url": "http://nap.casthost.net:9194/stream.mp3",
+  "info": "Reggae"
+ },
+ {
+  "name": "Alpha Boys School Radio",
+  "url": "http://alphaboys-live.streamguys1.com/alphaboys.mp3",
+  "info": "Reggae"
+ },
+ {
+  "name": "CLÁSICOS REGGAETON 24_7",
+  "url": "https://stream.zeno.fm/2g1qkn4cbpeuv",
+  "info": "Reggae"
+ },
+ {
+  "name": "OUI FM REGGAE",
+  "url": "https://ouifmganja.ice.infomaniak.ch/ouifmganja-128.mp3",
+  "info": "Reggae"
+ },
+ {
+  "name": "ghetto vibes radio",
+  "url": "https://www.radioking.com/play/ghetto-vibes-radio-station",
+  "info": "Reggae"
+ },
+ {
+  "name": "radioeins-rbb-56 kbit/s",
+  "url": "http://dispatcher.rndfnk.com/rbb/radioeins/live/mp3/low",
+  "info": "Reggae"
+ },
+ {
+  "name": "La Ke Buena Ciudad de México 92.9 FM (Stream alternativo)",
+  "url": "https://streaming.servicioswebmx.com/8218/stream",
+  "info": "Reggae"
+ },
+ {
+  "name": "+Exclusively Bad Bunny",
+  "url": "https://streaming.exclusive.radio/er-app/badbunny/icecast.audio",
+  "info": "Reggae"
+ },
+ {
+  "name": "Top Urbano",
+  "url": "https://radio.dominiserver.com/proxy/topurbano?mp=/stream",
+  "info": "Reggae"
+ },
+ {
+  "name": "Club Charts - DEEJAY & REMIX Radio @ NON-STOP MUSIC, Ibiza House",
+  "url": "https://breakz-office.rautemusik.fm/?ref=radiobrowser-club-charts",
+  "info": "Reggae"
+ },
+ {
+  "name": "Bess 100 FM",
+  "url": "https://stream-281.surfernetwork.com/vphgsxfrwcduv",
+  "info": "Reggae"
+ },
+ {
+  "name": "1.FM - Reggaeton Heat",
+  "url": "http://strm112.1.fm/reggaeton_mobile_mp3",
+  "info": "Reggae"
+ },
+ {
+  "name": "181.FM - Reggae Roots",
+  "url": "https://listen.181fm.com/181-reggae_128k.mp3",
+  "info": "Reggae"
+ },
+ {
+  "name": "Mellow Bangla",
+  "url": "https://radio.mellowbangla.com/stream",
+  "info": "Folk"
+ },
+ {
+  "name": "Irish Pub Radio",
+  "url": "http://solid24.streamupsolutions.com:8026/stream",
+  "info": "Folk"
+ },
+ {
+  "name": "Exclusively Johnny Cash",
+  "url": "https://streaming.exclusive.radio/er/johnnycash/icecast.audio",
+  "info": "Folk"
+ },
+ {
+  "name": "Onda De Libertad Radio | Contenido de liberación",
+  "url": "https://radios.blumhost.es:8220/stream",
+  "info": "Folk"
+ },
+ {
+  "name": "Celtcast",
+  "url": "https://caster04.streampakket.com/proxy/8982/CeltCast",
+  "info": "Folk"
+ },
+ {
+  "name": "Nature Mountain Radio (Live365)",
+  "url": "https://streaming.live365.com/a51903",
+  "info": "Folk"
+ },
+ {
+  "name": "Exclusively Bob Dylan",
+  "url": "https://streaming.exclusive.radio/er/bobdylan/icecast.audio",
+  "info": "Folk"
+ },
+ {
+  "name": "Hawaiian Rainbow",
+  "url": "http://stream1.hawaiianrainbow.com/",
+  "info": "Folk"
+ },
+ {
+  "name": "CBC Music Atlantic (Halifax) MP3 Stream",
+  "url": "https://26733.live.streamtheworld.com/CBH_CBC_SC",
+  "info": "Folk"
+ },
+ {
+  "name": "Exclusively Simon And Garfunkel",
+  "url": "https://streaming.exclusive.radio/er/simongarfunkle/icecast.audio",
+  "info": "Folk"
+ },
+ {
+  "name": "SomaFM ThistleRadio (128k MP3)",
+  "url": "https://ice6.somafm.com/thistle-128-mp3",
+  "info": "Folk"
+ },
+ {
+  "name": "WFMT 98.7 Chicago, IL (MP3)",
+  "url": "http://stream.wfmt.com/main-mp3",
+  "info": "Folk"
+ },
+ {
+  "name": "WUMB Christmas Music 24/7 Music Stream",
+  "url": "http://wumb.streamguys1.com/wumb919hol",
+  "info": "Folk"
+ },
+ {
+  "name": "Concertzender Folk it!",
+  "url": "http://streams.greenhost.nl:8080/folkit",
+  "info": "Folk"
+ },
+ {
+  "name": "Irish Country Music Radio",
+  "url": "http://streaming.galaxywebsolutions.com:7502/stream",
+  "info": "Folk"
+ },
+ {
+  "name": "JAG Music Radio",
+  "url": "https://radio.jagmusic.com/listen/romyaj_rom_radio/radio.mp3",
+  "info": "Folk"
+ },
+ {
+  "name": "radiorara",
+  "url": "https://sonicpanel.chileservidores.cl/8004/stream",
+  "info": "Folk"
+ },
+ {
+  "name": "5fm Radio Zambia",
+  "url": "http://ca9.rcast.net:8014/;stream.mp3",
+  "info": "Folk"
+ },
+ {
+  "name": "Nakama Radio - More Than J-Pop",
+  "url": "https://stream.zeno.fm/8l8swh5f10yuv",
+  "info": "Folk"
+ },
+ {
+  "name": "WUMB Celtic Journey 24/7 Music Stream",
+  "url": "http://wumb.streamguys1.com/wumb919cj",
+  "info": "Folk"
+ },
+ {
+  "name": "ArtSound FM",
+  "url": "https://stream.artsound.fm/mp3",
+  "info": "Folk"
+ },
+ {
+  "name": "Kiwi Folk Radio",
+  "url": "https://streamer.radio.co/sde527a41e/listen",
+  "info": "Folk"
+ },
+ {
+  "name": "Express-FM Digital",
+  "url": "http://198.7.59.28:34235/stream",
+  "info": "Folk"
+ },
+ {
+  "name": "CBC Music Eastern (Toronto) MP3 Stream",
+  "url": "https://22983.live.streamtheworld.com/CBLFM_CBC_SC",
+  "info": "Folk"
+ },
+ {
+  "name": "WerrOzan FM",
+  "url": "https://werrad.io/stream",
+  "info": "Folk"
+ },
+ {
+  "name": "American Roots Radio",
+  "url": "https://stream.americanrootsradio.com:3035/stream",
+  "info": "Bluegrass"
+ },
+ {
+  "name": "Country Gospel Radio",
+  "url": "https://solid24.streamupsolutions.com/proxy/agtzpadc/stream",
+  "info": "Bluegrass"
+ },
+ {
+  "name": "CHCR 102.9 / 104.5 FM \"Canadian Homegrown Community Radio\" Killa",
+  "url": "https://canada1.reliastream.com/proxy/canadian?mp=/stream",
+  "info": "Bluegrass"
+ },
+ {
+  "name": "KZUM 89.3 - Lincoln, NE",
+  "url": "http://us4.internet-radio.com:8030/stream",
+  "info": "Bluegrass"
+ },
+ {
+  "name": "WIGN - 1550 AM Bluegrass Gospel",
+  "url": "https://mountain.radioca.st/stream",
+  "info": "Bluegrass"
+ },
+ {
+  "name": "KHEN-LP 106.9 \"Free Range Radio\" Salida, Colorado",
+  "url": "https://stream.pacificaservice.org:9000/khen_128",
+  "info": "Bluegrass"
+ },
+ {
+  "name": "Folk Alley FreshGrass",
+  "url": "https://freshgrass.streamguys1.com/ss1-128mp3",
+  "info": "Bluegrass"
+ },
+ {
+  "name": "Allegheny Mountain Radio",
+  "url": "http://amber.streamguys.com:5750/",
+  "info": "Bluegrass"
+ },
+ {
+  "name": "Glaz | Radio",
+  "url": "https://www.glazradio.tech/listen/glazradio/radio.mp3",
+  "info": "Bluegrass"
+ },
+ {
+  "name": "181.FM - Front Porch (Bluegrass)",
+  "url": "https://listen.181fm.com/181-frontporch_128k.mp3",
+  "info": "Bluegrass"
+ },
+ {
+  "name": "KSZN-LP 101.5 FM - Radio Sunnyside – Flagstaff, Arizona",
+  "url": "http://208.113.128.99:8000/stream",
+  "info": "Bluegrass"
+ },
+ {
+  "name": "The Maestro Radio – Country",
+  "url": "https://radio.themaestroradio.com/listen/maestro_country/radio.mp3",
+  "info": "Bluegrass"
+ },
+ {
+  "name": "WKNH Keene",
+  "url": "https://streams.radio.co/sa460c8a9d/listen",
+  "info": "Bluegrass"
+ },
+ {
+  "name": "WRGG 93.7 Greencastle, Pennsylvania",
+  "url": "https://s3.radio.co/s390f1795f/listen",
+  "info": "Bluegrass"
+ },
+ {
+  "name": "Gaslight Square Bluegrass",
+  "url": "https://stream.zeno.fm/74k513pf6f0uv",
+  "info": "Bluegrass"
+ },
+ {
+  "name": "WRHG-LP 102.9 \"Home Grown Radio\" Charleston, South Carolina",
+  "url": "https://streaming.live365.com/a30248",
+  "info": "Bluegrass"
+ },
+ {
+  "name": "Independent Baptist Radio",
+  "url": "https://www.ibradio.org/stream/192",
+  "info": "Bluegrass"
+ },
+ {
+  "name": "WPIL 91.7 Heflin, Alabama",
+  "url": "https://streaming.live365.com/a31138",
+  "info": "Bluegrass"
+ },
+ {
+  "name": "WSDL 90.7 Rhythm & News",
+  "url": "https://26153.live.streamtheworld.com/WSDLFM.mp3",
+  "info": "Bluegrass"
+ },
+ {
+  "name": "Martha Kowaski",
+  "url": "https://streaming.live365.com/a95708",
+  "info": "Bluegrass"
+ },
+ {
+  "name": "1000 Christmas",
+  "url": "https://ais-edge147-dal03.cdnstream.com/2553_128.mp3",
+  "info": "Christian"
+ },
+ {
+  "name": "PAX LO-FI",
+  "url": "https://das-edge16-live365-dal02.cdnstream.com/a24494",
+  "info": "Christian"
+ },
+ {
+  "name": "Classical Catholic Radio",
+  "url": "https://streaming.live365.com/a64105",
+  "info": "Christian"
+ },
+ {
+  "name": "Footprint Radio Broadcast Ministry 美蹤廣播電台",
+  "url": "https://cast6.my-control-panel.com/proxy/footprint/stream",
+  "info": "Christian"
+ },
+ {
+  "name": "89.5 KTSY",
+  "url": "https://streaming.live365.com/a51327",
+  "info": "Christian"
+ },
+ {
+  "name": "CBN Southern Gospel",
+  "url": "https://streams.cbnradio.com//southern-gospel-128K",
+  "info": "Christian"
+ },
+ {
+  "name": "Christian Industrial Radio",
+  "url": "https://christianindustrial.net/listen/radio/radio.mp3",
+  "info": "Christian"
+ },
+ {
+  "name": "eBible Fellowship",
+  "url": "https://listen.ebiblefellowship.org/mp3",
+  "info": "Christian"
+ },
+ {
+  "name": "Parastande - Bashde Persian Christian Worship",
+  "url": "https://streamer.radio.co/sa75a4bb19/listen",
+  "info": "Christian"
+ },
+ {
+  "name": "Voice of Truth Radio - Telugu",
+  "url": "https://radio.truth.fm:8000/telugu",
+  "info": "Christian"
+ },
+ {
+  "name": "WTHM-LP 92.5 Ravenswood, West Virginia",
+  "url": "https://trenden.net:8000/wthm",
+  "info": "Christian"
+ },
+ {
+  "name": "KIHL-LP 103.7 Hilo, Hawaii",
+  "url": "http://streaming.live365.com/a95022",
+  "info": "Christian"
+ },
+ {
+  "name": "CRnet Hard Rock (128)",
+  "url": "https://shoutcast.christianrock.net/stream/3/",
+  "info": "Christian"
+ },
+ {
+  "name": "C.A.F.E. Tropical Cristiana",
+  "url": "https://stream-172.zeno.fm/k556wx45uc9uv",
+  "info": "Christian"
+ },
+ {
+  "name": "KVHH-LP 107.3 \"Christian Hits FM\" Turlock, California",
+  "url": "https://streaming.live365.com/a55870",
+  "info": "Christian"
+ },
+ {
+  "name": "The Christian Mix",
+  "url": "http://199.180.72.2:10572/live",
+  "info": "Christian"
+ },
+ {
+  "name": "CityHill Radio",
+  "url": "https://cityhillradio.com/listen/showcase/radio.mp3",
+  "info": "Christian"
+ },
+ {
+  "name": "His Grace Christian Hip-hop & R&B",
+  "url": "https://streaming.live365.com/a48337",
+  "info": "Christian"
+ },
+ {
+  "name": "Cape Christian Radio",
+  "url": "https://ice64.securenetsystems.net/CCR1MP3",
+  "info": "Christian"
+ },
+ {
+  "name": "ZChristmas",
+  "url": "https://ice.zradio.org/c/high.mp3",
+  "info": "Christian"
+ },
+ {
+  "name": "JOY512",
+  "url": "http://streaming.live365.com/a90216",
+  "info": "Christian"
+ },
+ {
+  "name": "Tasabih - Bashde Arabic Christian Worship",
+  "url": "https://s5.radio.co/s9686345c7/listen",
+  "info": "Christian"
+ },
+ {
+  "name": "Victory Radio AM 1380 WLRV",
+  "url": "https://shout2.brnstream.com/proxy/wlrv?mp=/stream",
+  "info": "Christian"
+ },
+ {
+  "name": "CBN Classic Christian Radio",
+  "url": "https://streams.cbnradio.com/Classic-Christian-128K?app=cbnplayer",
+  "info": "Christian"
+ },
+ {
+  "name": "DOC Radio: Contemporary Christian Music",
+  "url": "https://streaming.live365.com/a08828",
+  "info": "Christian"
+ },
+ {
+  "name": "3ABN Music Channel (non SSL)",
+  "url": "http://war.str3am.com:7180/MC01",
+  "info": "Christian"
+ },
+ {
+  "name": "100.7 KGBI",
+  "url": "https://nwmedia-kgbi.streamguys1.com/kgbi-mp3",
+  "info": "Christian"
+ },
+ {
+  "name": "Truth Radio Network - WLEB-LP 93.1 Lebanon, Pennsylvania • WTWH ",
+  "url": "https://broadcast.shoutcheap.com/proxy/wleblpt1/stream",
+  "info": "Christian"
+ },
+ {
+  "name": "181.FM - Christmas Spirit",
+  "url": "https://listen.181fm.com/181-xspirit_128k.mp3",
+  "info": "Christian"
+ },
+ {
+  "name": "KXTO 1550 \"Radio Vida\" Reno, Nevada",
+  "url": "https://shout2.brnstream.com/proxy/kxto?mp=/stream",
+  "info": "Christian"
+ },
+ {
+  "name": "KNVBC Revival Radio",
+  "url": "http://stream.knvbc.com:8000/listen",
+  "info": "Christian"
+ },
+ {
+  "name": "All Saints Rock",
+  "url": "https://s20.reliastream.com/stream/8126",
+  "info": "Christian"
+ },
+ {
+  "name": "CBN Christian Contemporary",
+  "url": "https://streams.cbnradio.com/contemporary-128K",
+  "info": "Christian"
+ },
+ {
+  "name": "KWRG-LP 99.9 \"Alaska Adventist Radio Network\" - Wrangell, Alaska",
+  "url": "https://kqqn.streamguys1.com/live#.mp3",
+  "info": "Christian"
+ },
+ {
+  "name": "WIGV 96.5 - Radio Renacer - Providence, Rhode Island",
+  "url": "http://198.7.59.28:8072/stream",
+  "info": "Christian"
+ },
+ {
+  "name": "181.FM - Christmas Gospel",
+  "url": "https://listen.181fm.com/181-xgospel_128k.mp3",
+  "info": "Gospel"
+ },
+ {
+  "name": "Radio Alléluia Ministries",
+  "url": "https://radioalleluia.radioca.st/stream",
+  "info": "Gospel"
+ },
+ {
+  "name": "Concrete Jungle Radio Brooklyn",
+  "url": "https://dial.concretejungleradio.com/listen/concrete_jungle_radio_brooklyn/radio.mp3",
+  "info": "Gospel"
+ },
+ {
+  "name": "KDFJ 105.9 Fairbanks, Alaska - In Truth Radio",
+  "url": "https://shout2.brnstream.com/proxy/intruth?mp=/stream",
+  "info": "Gospel"
+ },
+ {
+  "name": "WJCR 90.1 Upton, Kentucky",
+  "url": "https://streaming.live365.com/a47172",
+  "info": "Gospel"
+ },
+ {
+  "name": "KBNG-LP 90.9 Bangs, Texas",
+  "url": "https://radio.tullstar.org/radio/8030/kbng.mp3",
+  "info": "Gospel"
+ },
+ {
+  "name": "WJAH 99.3 \"Good News Radio\" Union, Maine",
+  "url": "https://play.radioking.io/good-news-radio-99-3",
+  "info": "Gospel"
+ },
+ {
+  "name": "All It Radio",
+  "url": "https://s3.radio.co/s94747499d/listen",
+  "info": "Gospel"
+ },
+ {
+  "name": "KTYT 107.5 FM God's Country",
+  "url": "https://streaming.live365.com/a09921",
+  "info": "Gospel"
+ },
+ {
+  "name": "SMN Radio",
+  "url": "https://stream.zeno.fm/cdk2knhrbd0uv",
+  "info": "Gospel"
+ },
+ {
+  "name": "Captain Baltimore - Gospel",
+  "url": "https://radio.captainbaltimore.com/listen/gospel/radio.mp3",
+  "info": "Gospel"
+ },
+ {
+  "name": "BodyLottery Heritage Radio",
+  "url": "https://radio.bodylottery.com/live",
+  "info": "Gospel"
+ },
+ {
+  "name": "BKP Radio",
+  "url": "https://streams.radio.co/s7c6f5aad9/listen",
+  "info": "Gospel"
+ },
+ {
+  "name": "WKKM 106.5 \"King Of Kings Media\" Harrison, Michigan",
+  "url": "https://radio.shoutcheap.com/proxy/hopebapt/stream",
+  "info": "Gospel"
+ },
+ {
+  "name": "ASSK Radio",
+  "url": "https://icy.cloudrad.io/b4e3680f",
+  "info": "Gospel"
+ },
+ {
+  "name": "KJIW 94.5 Helena, Arkansas",
+  "url": "https://streaming.live365.com/a73967",
+  "info": "Gospel"
+ },
+ {
+  "name": "WBIL \"Magic 93.1\" Sardis, Mississippi",
+  "url": "https://us1.streamingpulse.com/stream/rufus",
+  "info": "Gospel"
+ },
+ {
+  "name": "Radio Aliento 100.5 FM",
+  "url": "https://streams.radio.co:80/s22a35bf51/listen",
+  "info": "Gospel"
+ },
+ {
+  "name": "Gospel Grind Radio",
+  "url": "https://streaming.live365.com/a85627",
+  "info": "Gospel"
+ },
+ {
+  "name": "24.7PraiseRadio",
+  "url": "https://s4.radio.co/s7bd982a3e/listen",
+  "info": "Gospel"
+ },
+ {
+  "name": "Viva FM Orlando 99.5 Orange County/103.7 Osceola County",
+  "url": "https://stream.broadcastserver.net:2020/stream/wvvo?_=23526",
+  "info": "Latin"
+ },
+ {
+  "name": "JazzRadio (MRG.fm)",
+  "url": "http://listen.mrg.fm:8040/stream",
+  "info": "Latin"
+ },
+ {
+  "name": "Radio El Tarantin",
+  "url": "https://radio.eltarantin.com/live.mp3",
+  "info": "Latin"
+ },
+ {
+  "name": "El Garagito Radio Online & Podcasts",
+  "url": "https://stream.zeno.fm/y1odz3uiburvv",
+  "info": "Latin"
+ },
+ {
+  "name": "Latinurbano Radio",
+  "url": "https://s2.reliastream.com/proxy/latinurb/stream",
+  "info": "Latin"
+ },
+ {
+  "name": "Houston Radio Platinum",
+  "url": "https://streaming.live365.com/a83297",
+  "info": "Latin"
+ },
+ {
+  "name": "SalsaViva",
+  "url": "https://streaming.live365.com/a37497?_=1778197802894",
+  "info": "Latin"
+ },
+ {
+  "name": "Maravilla 93",
+  "url": "https://radio-ca1.cdnrad.com/listen/radio-309/radio.mp3",
+  "info": "Latin"
+ },
+ {
+  "name": "Big R Radio - Latin Merengue",
+  "url": "https://bigrradio.cdnstream1.com/5225_128",
+  "info": "Latin"
+ },
+ {
+  "name": "Tropicalísima.fm - Bachata",
+  "url": "https://stream.zeno.fm/77w1swbrzxrvv",
+  "info": "Latin"
+ },
+ {
+  "name": "Big R Radio - Latin Reggaeton",
+  "url": "https://bigrradio.cdnstream1.com/5228_128",
+  "info": "Latin"
+ },
+ {
+  "name": "Radio Moderna 407",
+  "url": "https://mars.streamerr.co:7168/stream",
+  "info": "Latin"
+ },
+ {
+  "name": "Pa' Que Goces Musics",
+  "url": "https://custom-azura1.asurahosting.com/listen/pa_que_goces_musics/radio.mp3",
+  "info": "Latin"
+ },
+ {
+  "name": "Fuego 98.9",
+  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/KCVRFM.mp3",
+  "info": "Latin"
+ },
+ {
+  "name": "Big R Radio - Latin Pop",
+  "url": "https://bigrradio.cdnstream1.com/5226_128",
+  "info": "Latin"
+ },
+ {
+  "name": "Big R Radio - Latin Salsa",
+  "url": "https://bigrradio.cdnstream1.com/5231_128",
+  "info": "Latin"
+ },
+ {
+  "name": "boogaloostereo",
+  "url": "http://149.56.157.81:8399/",
+  "info": "Latin"
+ },
+ {
+  "name": "La Primera 104.1 fm & 1190 am",
+  "url": "https://stream20.usastreams.com/8112/stream",
+  "info": "Latin"
+ },
+ {
+  "name": "Cartoon Network Latinoamerica",
+  "url": "https://stream.zeno.fm/cystjbtmelduv",
+  "info": "Latin"
+ },
+ {
+  "name": "Latino 97.9",
+  "url": "https://stream.zeno.fm/wovv13ab11kuv",
+  "info": "Latin"
+ },
+ {
+  "name": "Big R Radio - Latin Hip Hop",
+  "url": "https://bigrradio.cdnstream1.com/5223_128",
+  "info": "Latin"
+ },
+ {
+  "name": "Viva Rock Radio",
+  "url": "https://streaming.live365.com/a21096",
+  "info": "Latin"
+ },
+ {
+  "name": "Big R Radio - Latin Regional Mexican",
+  "url": "https://bigrradio.cdnstream1.com/5229_128",
+  "info": "Latin"
+ },
+ {
+  "name": "Big R Radio - Latin Rock",
+  "url": "https://bigrradio.cdnstream1.com/5230_128",
+  "info": "Latin"
+ },
+ {
+  "name": "Big R Radio - Latin Tango",
+  "url": "https://bigrradio.cdnstream1.com/5232_128",
+  "info": "Latin"
+ },
+ {
+  "name": "Yabiladi Chaabi Maroc",
+  "url": "https://radio.yabiladi.com:8102/;stream.mp3",
+  "info": "World"
+ },
+ {
+  "name": "ByteFM (192k)",
+  "url": "https://bytefm.cast.addradio.de/bytefm/main/high/stream",
+  "info": "World"
+ },
+ {
+  "name": "WDR 3 HQ",
+  "url": "http://wdr-wdr3-live.icecast.wdr.de/wdr/wdr3/live/mp3/256/stream.mp3",
+  "info": "World"
+ },
+ {
+  "name": "Yabiladi Radio",
+  "url": "https://radio.yabiladi.com:8002/;stream.mp3",
+  "info": "World"
+ },
+ {
+  "name": "Yabiladi Azawan Amazigh",
+  "url": "https://radio.yabiladi.com:9002/;stream.mp3",
+  "info": "World"
+ },
+ {
+  "name": "Persian Vibe Radio",
+  "url": "https://radio.aydayazdani.com/stream",
+  "info": "World"
+ },
+ {
+  "name": "Radio IN Beograd",
+  "url": "https://radio3-64ssl.streaming.rs:9212/;*.mp3",
+  "info": "World"
+ },
+ {
+  "name": "1.FM - Cafe Radio",
+  "url": "http://strm112.1.fm/caferadio_mobile_mp3",
+  "info": "World"
+ },
+ {
+  "name": "ΕΡΤ Kosmos",
+  "url": "https://radiostreaming.ert.gr/ert-kosmos",
+  "info": "World"
+ },
+ {
+  "name": "Wa3 Radio وع - Arabica",
+  "url": "https://stream.wa3.live/arabica.mp3",
+  "info": "World"
+ },
+ {
+  "name": "0 N - K-Pop on Radio",
+  "url": "https://0n-kpop.radionetz.de/0n-kpop.mp3",
+  "info": "World"
+ },
+ {
+  "name": "RMC Nights Story",
+  "url": "http://edge.radiomontecarlo.net/rmcweb012",
+  "info": "World"
+ },
+ {
+  "name": "FreaksOnly",
+  "url": "https://streaming.live365.com/a77923",
+  "info": "World"
+ },
+ {
+  "name": "1.FM - Radio Gaia",
+  "url": "http://strm112.1.fm/radiogaia_mobile_mp3",
+  "info": "World"
+ },
+ {
+  "name": "Emisora de Radio \"ATodaMecha\"",
+  "url": "https://stream.zeno.fm/gjexooyemj3uv",
+  "info": "World"
+ },
+ {
+  "name": "Polushon",
+  "url": "https://whsh4u-clients.com:18323/proxy/ndhfnbqx?mp=/stream",
+  "info": "World"
+ },
+ {
+  "name": "RMC Voyage Voyage",
+  "url": "http://edge.radiomontecarlo.net/rmcweb022",
+  "info": "World"
+ },
+ {
+  "name": "101.1 BIG HEART FM",
+  "url": "http://162.220.162.10:8011/stream",
+  "info": "World"
+ },
+ {
+  "name": "[GTA VI] Worldwide FM [GTARadio.net]",
+  "url": "https://audio.gtaradio.net/6/worldwide",
+  "info": "World"
+ },
+ {
+  "name": "Tranzistor",
+  "url": "https://ec2s.crolive.com.hr/tranzistor",
+  "info": "World"
+ },
+ {
+  "name": "ICI Musique - Montreal, QC",
+  "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/CBFXFM_SRC.mp3",
+  "info": "World"
+ },
+ {
+  "name": "World Music Radio (WMR)",
+  "url": "https://radioserver.dk/wmr",
+  "info": "World"
+ },
+ {
+  "name": "Le Grigri",
+  "url": "https://www.radioking.com/play/legrigri/273715",
+  "info": "World"
+ },
+ {
+  "name": "1 A - Schlager Kult von 1A Radio",
+  "url": "https://1a-schlagerkult.radionetz.de/1a-schlagerkult.mp3",
+  "info": "World"
+ },
+ {
+  "name": "Radio Bolivariana FM (HJA94, 92.4 MHz FM, Medellín) Universidad ",
+  "url": "http://streaming.radiobolivarianavirtual.com:7630/",
+  "info": "World"
+ },
+ {
+  "name": "ROKit Radio : British Comedy 1",
+  "url": "https://streaming04.liveboxstream.uk/proxy/roksta14/stream",
+  "info": "Comedy"
+ },
+ {
+  "name": "Comedy 104 - Radiostorm",
+  "url": "https://ais-sa5.cdnstream1.com/b42761_64mp3",
+  "info": "Comedy"
+ },
+ {
+  "name": ".977 Comedy",
+  "url": "http://17573.live.streamtheworld.com/977_COMEDY_SC",
+  "info": "Comedy"
+ },
+ {
+  "name": "BritCom 3 - Pumpkin FM",
+  "url": "https://cast2.asurahosting.com/proxy/britcom3/stream",
+  "info": "Comedy"
+ },
+ {
+  "name": "Britcom 4",
+  "url": "https://cast2.asurahosting.com/proxy/britcom4/stream.mp3",
+  "info": "Comedy"
+ },
+ {
+  "name": "WALM - Old Time Radio",
+  "url": "https://icecast.walmradio.com:8443/otr",
+  "info": "Comedy"
+ },
+ {
+  "name": "ROKit Radio : British Comedy 2",
+  "url": "https://streaming05.liveboxstream.uk/proxy/jondreas/stream",
+  "info": "Comedy"
+ },
+ {
+  "name": "Old Time Radio for Sleep - Gentle Classic Radio Shows 24/7 (Stup",
+  "url": "https://stupidpotato.com/old-time-radio-for-sleep/live",
+  "info": "Comedy"
+ },
+ {
+  "name": "ROKit Radio : Comedy Gold",
+  "url": "https://streaming06.liveboxstream.uk/proxy/rokstar8/stream",
+  "info": "Comedy"
+ },
+ {
+  "name": "181.FM - Christmas Fun",
+  "url": "https://listen.181fm.com/181-xfun_128k.mp3",
+  "info": "Comedy"
+ },
+ {
+  "name": "American Gold - Pumpkin FM",
+  "url": "https://cast2.asurahosting.com/proxy/americangold/stream",
+  "info": "Comedy"
+ },
+ {
+  "name": "ROKit Radio : Classic Old Time Radio Shows",
+  "url": "https://streaming04.liveboxstream.uk/proxy/roksta18/stream",
+  "info": "Comedy"
+ },
+ {
+  "name": "Classic Old Time Radio",
+  "url": "https://stream.zeno.fm/b6v6nu8uhnruv",
+  "info": "Comedy"
+ },
+ {
+  "name": "Radio England - Pumpkin FM",
+  "url": "https://cast2.asurahosting.com/proxy/radioengland/stream",
+  "info": "Comedy"
+ },
+ {
+  "name": "Laugh Track: Old-Time Radio Comedy | Stupid Potato",
+  "url": "https://stupidpotato.com/laugh-track/live",
+  "info": "Comedy"
+ },
+ {
+  "name": "Fun Kids Junior",
+  "url": "http://listen-funkids.sharp-stream.com/funkidsjunior.mp3",
+  "info": "Kids"
+ },
+ {
+  "name": "181.FM - Christmas Kids",
+  "url": "https://listen.181fm.com/181-xkids_128k.mp3",
+  "info": "Kids"
+ },
+ {
+  "name": "Positively Sleep Kids -om",
+  "url": "https://streaming.positivity.radio/pr/sleepkids/icecast.audio",
+  "info": "Kids"
+ },
+ {
+  "name": "Saturday Mornings | Stupid Potato",
+  "url": "https://stupidpotato.com/saturday-mornings/live",
+  "info": "Kids"
+ },
+ {
+  "name": "Radio of Magic",
+  "url": "https://listen.radioking.com/radio/418372/stream/471466",
+  "info": "Kids"
+ },
+ {
+  "name": "Fun Radio For Kids - Bedtime Stories",
+  "url": "https://drive.uber.radio/uber/forkidzbedtimestories/icecast.audio",
+  "info": "Kids"
+ },
+ {
+  "name": "Kids Public Radio Jabberwocky",
+  "url": "http://kidspublicradio.got.net:8000/jabberwocky",
+  "info": "Kids"
+ },
+ {
+  "name": "Creature Feature Kids | Stupid Potato",
+  "url": "https://stupidpotato.com/creature-feature-kids/live",
+  "info": "Kids"
+ },
+ {
+  "name": "Galactic Hearts Radio",
+  "url": "https://cloud.stream.tmghls.com/n778sd.mp3",
+  "info": "Kids"
+ },
+ {
+  "name": "Radio Kids",
+  "url": "https://live.radiokids.ro/radio",
+  "info": "Kids"
+ },
+ {
+  "name": "Radio K - Real College Radio (KUOM)",
+  "url": "https://radiok.broadcasttool.stream/play_256",
+  "info": "College"
+ },
+ {
+  "name": "KXLU 88.9FM Los Angeles, CA",
+  "url": "http://www.ednixon.com:8120/stream",
+  "info": "College"
+ },
+ {
+  "name": "WERS",
+  "url": "http://marconi.emerson.edu:8000/wers",
+  "info": "College"
+ },
+ {
+  "name": "WMUH (91.7 FM) Allentown",
+  "url": "http://192.104.181.26:8000/stream",
+  "info": "College"
+ },
+ {
+  "name": "KUSF-LP 96.1 University of San Francisco, California",
+  "url": "https://listen.kusf.org/stream",
+  "info": "College"
+ },
+ {
+  "name": "KANM",
+  "url": "https://icecast.kanm.org/listen",
+  "info": "College"
+ },
+ {
+  "name": "WVKR 91.3 FM – Independent Radio",
+  "url": "https://26733.live.streamtheworld.com/WVKRFM.mp3",
+  "info": "College"
+ },
+ {
+  "name": "WNYU",
+  "url": "https://www.wnyu-ice-cast-relay.com/wnyu.mp3",
+  "info": "College"
+ },
+ {
+  "name": "Osage Orange Radio",
+  "url": "https://das-edge62-live365-dal03.cdnstream.com/a08442",
+  "info": "College"
+ },
+ {
+  "name": "Pizza FM",
+  "url": "https://s2.radio.co/s80b4371af/listen",
+  "info": "College"
+ },
+ {
+  "name": "WTBU Radio",
+  "url": "https://headphones.bu.edu:8443/listen",
+  "info": "College"
+ },
+ {
+  "name": "WIIT 88.9 Illinois Institute of Technology, Chicago, IL",
+  "url": "http://216.47.133.68:8000/WIITstream",
+  "info": "College"
+ },
+ {
+  "name": "KRNU-FM 90.3 (192k MP3)",
+  "url": "https://s8.yesstreaming.net:17004/krnu",
+  "info": "College"
+ },
+ {
+  "name": "KSPC",
+  "url": "https://kspc.radioca.st/stream?type=http&nocache=41177",
+  "info": "College"
+ },
+ {
+  "name": "KBVR 88.7 FM",
+  "url": "https://node-10.zeno.fm/9ympbz9nfa0uv",
+  "info": "College"
+ },
+ {
+  "name": "WKNC 88.1 HD2",
+  "url": "https://streaming.live365.com/a30009",
+  "info": "College"
+ },
+ {
+  "name": "WMUAx",
+  "url": "https://usa17.fastcast4u.com/proxy/dferre05?mp=/1",
+  "info": "College"
+ },
+ {
+  "name": "KCSB UC Santa Barbara",
+  "url": "https://kcsb.streamguys1.com/live",
+  "info": "College"
+ },
+ {
+  "name": "WMUA 91.1 FM",
+  "url": "https://usa5.fastcast4u.com/proxy/qernhlca?mp=/1",
+  "info": "College"
+ },
+ {
+  "name": "KSFS Embrace the Chaos",
+  "url": "https://us2.maindigitalstream.com/ssl/KSFS",
+  "info": "College"
+ },
+ {
+  "name": "WCHC 88.1-FM",
+  "url": "https://s2.radio.co/sc161fe4c9/listen",
+  "info": "College"
+ },
+ {
+  "name": "KZSC 88.1 Santa Cruz, CA",
+  "url": "https://kzscfms1-geckohost.radioca.st/kzschigh?type=.mp3",
+  "info": "College"
+ },
+ {
+  "name": "KWNK - Reno Community Radio",
+  "url": "http://s3.radio.co/sd2b4bf544/listen",
+  "info": "College"
+ },
+ {
+  "name": "KUPS 90.1 FM TACOMA WA",
+  "url": "http://nap.casthost.net:8244/stream",
+  "info": "College"
+ },
+ {
+  "name": "WLOY 1620 Loyola Radio - Baltimore, MD",
+  "url": "http://war.str3am.com:8130/live",
+  "info": "College"
+ },
+ {
+  "name": "BBC Arabic",
+  "url": "https://stream.live.vc.bbcmedia.co.uk/bbc_arabic_radio",
+  "info": "BBC"
+ },
+ {
+  "name": "BBC for Australasia",
+  "url": "https://stream.live.vc.bbcmedia.co.uk/bbc_world_service_australasia",
+  "info": "BBC"
+ },
+ {
+  "name": "Bbc tv",
+  "url": "http://stream.live.vc.bbcmedia.co.uk/bbc_world_service?s=1619733260&e=1619747660&h=f8bc47f18c4b24de16cf2efa7951f91d",
+  "info": "BBC"
+ },
+ {
+  "name": "BBC WS East Asia",
+  "url": "https://stream.live.vc.bbcmedia.co.uk/bbc_world_service_east_asia",
+  "info": "BBC"
+ },
+ {
+  "name": "WBCQ Area 51",
+  "url": "http://splatterbox.us/area51",
+  "info": "Shortwave"
+ },
+ {
+  "name": "WRMI-Radio Miami International",
+  "url": "http://wrmi.listen.creek.fm/stream",
+  "info": "Shortwave"
+ },
+ {
+  "name": "WRMI LEGENDS THE BIGGER ONE",
+  "url": "https://streaming2.tux-support.com/8020/stream",
+  "info": "Shortwave"
+ },
+ {
+  "name": "WWCR 3",
+  "url": "http://wwcr.gsradio.net:3963/",
+  "info": "Shortwave"
+ },
+ {
+  "name": "World Wide Christian Radio (WWCR Shortwave 1)",
+  "url": "http://wwcr.gsradio.net:3763/;?type=http&nocache=26333",
+  "info": "Shortwave"
+ },
+ {
+  "name": "WWCR Shortwave - Nashville, TN",
+  "url": "http://wwcr.gsradio.net:3763/;.mp3",
+  "info": "Shortwave"
+ },
+ {
+  "name": "WWCR 2",
+  "url": "http://wwcr.gsradio.net:3863/",
+  "info": "Shortwave"
+ },
+ {
+  "name": "WWCR 4",
+  "url": "http://wwcr.gsradio.net:4063/",
+  "info": "Shortwave"
+ },
+ {
+  "name": "SomaFM Beat Blender",
+  "url": "https://ice1.somafm.com/beatblender-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Black Rock FM",
+  "url": "https://ice1.somafm.com/brfm-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Boot Liquor",
+  "url": "https://ice1.somafm.com/bootliquor-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Bossa Beyond",
+  "url": "https://ice1.somafm.com/bossa-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Chillits Radio",
+  "url": "https://ice1.somafm.com/chillits-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Christmas Lounge",
+  "url": "https://ice1.somafm.com/christmas-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Christmas Rocks!",
+  "url": "https://ice1.somafm.com/xmasrocks-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM cliqhop idm",
+  "url": "https://ice1.somafm.com/cliqhop-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Covers",
+  "url": "https://ice1.somafm.com/covers-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM The Dark Zone",
+  "url": "https://ice1.somafm.com/darkzone-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Deep Space One",
+  "url": "https://ice1.somafm.com/deepspaceone-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM DEF CON Radio",
+  "url": "https://ice1.somafm.com/defcon-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Department Store Christmas",
+  "url": "https://ice1.somafm.com/deptstore-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Digitalis",
+  "url": "https://ice1.somafm.com/digitalis-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Doomed",
+  "url": "https://ice1.somafm.com/doomed-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Drone Zone",
+  "url": "https://ice1.somafm.com/dronezone-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Drone Zone 2",
+  "url": "https://ice1.somafm.com/dz2-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Dub Step Beyond",
+  "url": "https://ice1.somafm.com/dubstep-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Fluid",
+  "url": "https://ice1.somafm.com/fluid-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Folk Forward",
+  "url": "https://ice1.somafm.com/folkfwd-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Groove Salad",
+  "url": "https://ice1.somafm.com/groovesalad-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Groove Salad 2",
+  "url": "https://ice1.somafm.com/groovesalad2-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Groove Salad Classic",
+  "url": "https://ice1.somafm.com/gsclassic-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Heavyweight Reggae",
+  "url": "https://ice1.somafm.com/reggae-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Illinois Street Lounge",
+  "url": "https://ice1.somafm.com/illstreet-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM The In-Sound",
+  "url": "https://ice1.somafm.com/insound-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Indie Pop Rocks!",
+  "url": "https://ice1.somafm.com/indiepop-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Jolly Ol' Soul",
+  "url": "https://ice1.somafm.com/jollysoul-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Left Coast 70s",
+  "url": "https://ice1.somafm.com/seventies-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Lush",
+  "url": "https://ice1.somafm.com/lush-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Metal Detector",
+  "url": "https://ice1.somafm.com/metal-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Mission Control",
+  "url": "https://ice1.somafm.com/missioncontrol-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM n5MD Radio",
+  "url": "https://ice1.somafm.com/n5md-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM PopTron",
+  "url": "https://ice1.somafm.com/poptron-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Secret Agent",
+  "url": "https://ice1.somafm.com/secretagent-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Seven Inch Soul",
+  "url": "https://ice1.somafm.com/7soul-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM SF 10-33",
+  "url": "https://ice1.somafm.com/sf1033-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM SF in SF",
+  "url": "https://ice1.somafm.com/sfinsf-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM SF Police Scanner",
+  "url": "https://ice1.somafm.com/scanner-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM SomaFM Live",
+  "url": "https://ice1.somafm.com/live-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM SomaFM Specials",
+  "url": "https://ice1.somafm.com/specials-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Sonic Universe",
+  "url": "https://ice1.somafm.com/sonicuniverse-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Space Station Soma",
+  "url": "https://ice1.somafm.com/spacestation-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Suburbs of Goa",
+  "url": "https://ice1.somafm.com/suburbsofgoa-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Synphaera Radio",
+  "url": "https://ice1.somafm.com/synphaera-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM ThistleRadio",
+  "url": "https://ice1.somafm.com/thistle-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Tiki Time",
+  "url": "https://ice1.somafm.com/tikitime-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM The Trip",
+  "url": "https://ice1.somafm.com/thetrip-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Underground 80s",
+  "url": "https://ice1.somafm.com/u80s-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Vaporwaves",
+  "url": "https://ice1.somafm.com/vaporwaves-128-mp3",
+  "info": "SomaFM"
+ },
+ {
+  "name": "SomaFM Xmas in Frisko",
+  "url": "https://ice1.somafm.com/xmasinfrisko-128-mp3",
+  "info": "SomaFM"
+ }
 ]
