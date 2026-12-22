@@ -57,6 +57,18 @@ static const char* AP_PASS = "theshelf";
 
 static AsyncWebServer server80(80), server8080(8080);
 void* shelfHeapReserve = nullptr;   // emergency internal-RAM reserve (see setup/loop)
+// TLS needs ~40KB of internal RAM in big pieces (16KB in + 16KB out buffers
+// + cert workspace); with the 16KB emergency reserve held and the heap
+// fragmented (Wayne log 2026-12-22: free 69KB, largest 26KB) every HTTPS
+// fetch died "SSL - Memory allocation failed" - radio channels, Ham Clock,
+// wiki/xkcd - while plain-http weather worked. Release the reserve before
+// a TLS handshake; loop() re-arms it when free heap recovers (>80KB).
+void shelfReleaseHeapReserve(const char* why) {
+  if (shelfHeapReserve) { free(shelfHeapReserve); shelfHeapReserve = nullptr;
+    Serial.printf("[shelf] released heap reserve for %s (free %u largest %u)\n", why,
+                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)); }
+}
 static DNSServer dns;
 static Preferences prefs;
 #if CONFIG_IDF_TARGET_ESP32

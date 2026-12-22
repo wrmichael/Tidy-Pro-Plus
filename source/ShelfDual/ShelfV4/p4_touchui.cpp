@@ -516,7 +516,7 @@ static void drawRadio() {
                                         : String(RADIO_CATS[radioCat].name);
   sub += "  -  " + String(total) + " stations";
   if (radioBusy()) sub += "  -  fetching...";
-  else if (!builtin && radioStatus().length()) sub += "  -  " + radioStatus();
+  else if (radioStatus().length()) sub += "  -  " + radioStatus();   // 3.6.86: was hidden when builtin (SD empty), so a failed fetch just vanished
   p4lcd::text(340, 22, sub.c_str(), F_INFO, DIM, BLACK, 1, 660);
   for (int i = 0; i < 6; i++) {
     Btn b = rowBtn(i);
@@ -2720,6 +2720,59 @@ static void hamTableHead(const char* c1, int x1, const char* c2, int x2r,
   if (c4) p4lcd::text(x4, 83, c4, F_BTN, ACCENT, PLATE);
   p4lcd::flush(24, 80, 976, 28);
 }
+
+// Greyline world map for Ham Clock (3.6.86, Wayne: "no map clock").
+// Coarse continent polygons (lon,lat), day/night from solar position,
+// home marker Indianapolis. Drawn in 4px cells; no tiles/network needed.
+static const int16_t MAP_NA[] = {-168,66,-140,70,-125,71,-110,68,-95,69,-85,66,-80,62,-78,58,-65,50,-55,47,-60,42,-70,42,-74,39,-76,35,-80,32,-81,26,-84,30,-89,29,-94,29,-97,26,-97,22,-94,18,-90,14,-83,9,-78,7,-83,15,-87,21,-90,21,-97,16,-105,20,-110,24,-114,29,-117,33,-122,37,-124,46,-130,54,-150,60,-165,60};
+static const int16_t MAP_SA[] = {-78,7,-72,12,-64,10,-52,5,-44,-3,-35,-8,-39,-13,-40,-22,-48,-26,-52,-33,-58,-39,-65,-41,-65,-47,-68,-52,-71,-54,-74,-50,-73,-44,-73,-37,-71,-30,-70,-20,-70,-18,-75,-15,-79,-8,-80,-4,-77,1,-77,4};
+static const int16_t MAP_AF[] = {-6,35,10,37,20,32,30,31,34,28,38,22,43,12,51,12,48,5,42,-2,40,-10,36,-20,33,-27,28,-33,20,-35,17,-30,13,-20,12,-15,9,-5,8,4,-13,8,-17,15,-16,23,-10,31};
+static const int16_t MAP_EU[] = {-9,37,-9,43,-2,49,0,51,5,53,8,55,8,57,18,56,21,60,25,60,30,70,45,68,60,69,40,65,30,60,28,50,23,40,19,42,12,44,8,44,3,43,0,39,-2,37};
+static const int16_t MAP_AS[] = {30,70,60,69,90,75,120,73,150,70,178,66,170,60,158,52,142,50,140,40,129,33,122,30,115,23,108,12,104,6,100,8,98,16,92,16,89,22,80,15,77,8,72,20,66,25,57,27,50,29,48,30,44,38,36,36,30,41,28,50,30,60};
+static const int16_t MAP_AU[] = {113,-22,114,-28,115,-34,118,-35,124,-33,130,-32,135,-35,138,-36,140,-38,145,-38,150,-37,153,-32,153,-27,151,-24,149,-20,146,-19,142,-11,142,-17,136,-15,136,-12,132,-11,126,-14,122,-17,118,-20,114,-22};
+static const int16_t MAP_GL[] = {-58,64,-52,60,-44,60,-40,63,-32,68,-22,70,-20,76,-30,82,-50,80,-58,76,-55,70};
+static bool mapLand(float lon, float lat) {
+  const int16_t* polys[] = {MAP_NA, MAP_SA, MAP_AF, MAP_EU, MAP_AS, MAP_AU, MAP_GL};
+  const int ns[] = {(int)sizeof(MAP_NA)/4,(int)sizeof(MAP_SA)/4,(int)sizeof(MAP_AF)/4,(int)sizeof(MAP_EU)/4,(int)sizeof(MAP_AS)/4,(int)sizeof(MAP_AU)/4,(int)sizeof(MAP_GL)/4};
+  for (int k = 0; k < 7; k++) {
+    bool in = false; const int16_t* q = polys[k]; int n = ns[k];
+    for (int i = 0, j = n - 1; i < n; j = i++) {
+      float xi = q[2*i], yi = q[2*i+1], xj = q[2*j], yj = q[2*j+1];
+      if ((yi > lat) != (yj > lat) && lon < (xj - xi) * (lat - yi) / (yj - yi) + xi) in = !in;
+    }
+    if (in) return true;
+  }
+  return false;
+}
+static void drawGreyline(int x0, int y0, int w, int h) {
+  time_t now = time(nullptr); struct tm ut; gmtime_r(&now, &ut);
+  int doy = ut.tm_yday + 1;
+  float decl = -23.44f * cosf(2 * M_PI * (doy + 10) / 365.0f) * M_PI / 180.0f;
+  float utcH = ut.tm_hour + ut.tm_min / 60.0f;
+  float sunLon = 180.0f - utcH * 15.0f; if (sunLon < -180) sunLon += 360;
+  for (int py = 0; py < h; py += 4) {
+    float lat = 90.0f - (py + 2) * 180.0f / h;
+    float latR = lat * M_PI / 180.0f;
+    for (int px = 0; px < w; px += 4) {
+      float lon = -180.0f + (px + 2) * 360.0f / w;
+      float ha = (lon - sunLon) * M_PI / 180.0f;
+      float cosZ = sinf(latR) * sinf(decl) + cosf(latR) * cosf(decl) * cosf(ha);
+      bool land = mapLand(lon, lat);
+      uint16_t c = land ? (cosZ > 0.05f ? 0x4A69 : cosZ > -0.08f ? 0x39A6 : 0x2145)
+                        : (cosZ > 0.05f ? 0x0A4D : cosZ > -0.08f ? 0x082B : 0x0410);
+      p4lcd::fill(x0 + px, y0 + py, 4, 4, c, false);
+    }
+  }
+  // Equator + home (Indianapolis) + subsolar point
+  p4lcd::fill(x0, y0 + h / 2, w, 1, 0x4208, false);
+  int hx = x0 + (int)((-86.16f + 180) / 360.0f * w), hy = y0 + (int)((90 - 39.77f) / 180.0f * h);
+  p4lcd::discAA(hx, hy, 5, 0xF800); p4lcd::ringAA(hx, hy, 8, 0xFFFF, 2);
+  int sx = x0 + (int)((sunLon + 180) / 360.0f * w);
+  int sy = y0 + (int)((90 - decl * 180.0f / M_PI) / 180.0f * h);
+  p4lcd::discAA(sx, sy, 6, 0xFFE0); p4lcd::ringAA(sx, sy, 9, 0xFD20, 2);
+  p4lcd::fill(x0, y0, w, 2, EDGE, false); p4lcd::fill(x0, y0 + h - 2, w, 2, EDGE, false);
+  p4lcd::fill(x0, y0, 2, h, EDGE, false); p4lcd::fill(x0 + w - 2, y0, 2, h, EDGE, false);
+}
 static void drawHam() {
   if (hamOpen < 0) return;
   p4lcd::Batch batch;
@@ -2738,26 +2791,34 @@ static void drawHam() {
   p4lcd::text(24, 50, st.c_str(), HAM_SMALL, DIM, BLACK, 1, 976);
   auto lines = hamLines(hamOpen);
   String footer;
-  if (lines.empty() && hamActivators().empty() && hamDxSpots().empty())
+  if (hamOpen != HAM_CLOCK && lines.empty() && hamActivators().empty() && hamDxSpots().empty())
     p4lcd::text(24, 100, hamBusy(hamOpen) ? "Fetching live data..." : "No data yet - tap Refresh.", F_INFO, WARN, BLACK, 1, 976);
-  else if (hamOpen == HAM_CLOCK && !hamBandOutlook().empty()) {
-    int y = 80;
-    for (size_t i = 0; i < lines.size() && lines[i].length() && y < 140; i++, y += 26)
-      p4lcd::text(24, y, lines[i].c_str(), F_INFO, INK, BLACK, 1, 976);
-    p4lcd::text(24, y + 2, "Band outlook (estimate, daytime)", F_BTN, ACCENT, BLACK);
+  else if (hamOpen == HAM_CLOCK) {
+    drawGreyline(24, 80, 640, 320);
+    int y = 88;
+    if (lines.empty()) {
+      p4lcd::text(688, y, hamBusy(hamOpen) ? "Fetching NOAA..." : "No solar data yet", F_INFO, WARN, BLACK, 1, 312);
+      p4lcd::text(688, y + 30, "tap Refresh", F_INFO, DIM, BLACK, 1, 312);
+    }
+    for (size_t i = 0; i < lines.size() && lines[i].length() && y < 220; i++, y += 34)
+      p4lcd::text(688, y, lines[i].c_str(), F_INFO, INK, BLACK, 1, 312);
+    p4lcd::text(688, 250, clk, F_BTN, ACCENT, BLACK, 1, 312);
+    p4lcd::text(688, 292, "Greyline map", F_BTN, INK, BLACK);
+    p4lcd::text(688, 326, "red dot = home (Indy)", HAM_SMALL, DIM, BLACK, 1, 312);
+    p4lcd::text(688, 350, "yellow = subsolar point", HAM_SMALL, DIM, BLACK, 1, 312);
     auto outlook = hamBandOutlook();
     const uint16_t COL[4] = {0xF800, 0xFFE0, 0x07E0, 0x05E0};
-    int ty = y + 36;
-    for (size_t i = 0; i < outlook.size() && i < 9; i++) {
-      int tx = 24 + (int)(i % 3) * 328, tyy = ty + (int)(i / 3) * 96;
-      uint16_t c = COL[outlook[i].level < 0 ? 0 : outlook[i].level > 3 ? 3 : outlook[i].level];
-      p4lcd::fill(tx, tyy, 320, 88, c, false);
-      p4lcd::text(tx + 16, tyy + 8, outlook[i].band.c_str(), F_TITLE, 0x0000, c);
-      p4lcd::text(tx + 16, tyy + 46, outlook[i].cond.c_str(), F_BTN, 0x0000, c, 1, 288);
-      for (int seg = 0; seg < 4; seg++)
-        p4lcd::fill(tx + 196 + seg * 28, tyy + 12, 22, 16, seg <= outlook[i].level ? 0x0000 : 0x2104, false);
+    if (!outlook.empty()) {
+      p4lcd::text(24, 408, "Band outlook (estimate, daytime)", F_BTN, ACCENT, BLACK);
+      for (size_t i = 0; i < outlook.size() && i < 9; i++) {
+        int tx = 24 + (int)i * 109;
+        uint16_t c = COL[outlook[i].level < 0 ? 0 : outlook[i].level > 3 ? 3 : outlook[i].level];
+        p4lcd::fill(tx, 440, 104, 48, c, false);
+        p4lcd::text(tx + 8, 444, outlook[i].band.c_str(), F_BTN, 0x0000, c);
+        for (int seg = 0; seg < 4; seg++)
+          p4lcd::fill(tx + 8 + seg * 22, 468, 18, 10, seg <= outlook[i].level ? 0x0000 : 0x2104, false);
+      }
     }
-    p4lcd::flush(24, ty, 976, 288);
     footer = "Green = Good/Excellent   Yellow = Fair   Red = Poor      Source: NOAA SWPC";
   } else if (hamOpen == HAM_DX && !hamDxSpots().empty()) {
     hamTableHead("DX", 32, "Freq kHz", 392, "Spotter", 424, "Info", 624);

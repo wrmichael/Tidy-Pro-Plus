@@ -218,7 +218,7 @@ static bool devHttpBegin(HTTPClient& http, WiFiClientSecure& tls, const String& 
   http.addHeader("Cache-Control", "no-cache");
   http.setUserAgent("TheShelf/" FW_VERSION " (on-device update)");
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-  tls.setInsecure(); tls.setHandshakeTimeout(15);
+  shelfReleaseHeapReserve("OTA TLS"); tls.setInsecure(); tls.setHandshakeTimeout(15);
   return http.begin(tls, url);
 }
 static bool devCheck() {

@@ -64,6 +64,7 @@ struct SpiRamAllocator : ArduinoJson::Allocator {
   void* reallocate(void* p, size_t n) override;
 };
 extern SpiRamAllocator psAlloc;
+void shelfReleaseHeapReserve(const char* why);  // main.cpp: free 16KB reserve so TLS can allocate (3.6.86)
 bool loadJsonFile(const String& path, JsonDocument& doc);
 bool saveJsonFile(const String& path, JsonDocument& doc);
 

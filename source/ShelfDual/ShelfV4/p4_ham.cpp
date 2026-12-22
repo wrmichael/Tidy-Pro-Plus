@@ -60,12 +60,19 @@ struct BigBodySink : public Stream {
   }
 };
 // Fetch URL body into sink (PSRAM). Returns HTTP code (negative = transport).
-static int fetchToPsram(const String& url, BigBodySink& sink, int timeoutMs = 20000) {
+// 3.6.86: HTTPS was dying "SSL - Memory allocation failed" on every fetch
+// (Wayne log: free 69KB, largest block 26KB; TLS wants 16+16KB buffers +
+// cert workspace). Radio Browser answers plain http - use it, no TLS at
+// all. For https-only hosts (GitHub, NOAA) release the 16KB heap reserve
+// first and retry once after a pause.
+static int fetchOnce(const String& url, BigBodySink& sink, int timeoutMs, bool follow) {
   HTTPClient http; http.setTimeout(timeoutMs);
   http.setUserAgent("TheShelf/1.22 (personal board; AC9HP)");
-  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-  WiFiClientSecure tls; tls.setInsecure(); tls.setHandshakeTimeout(10);
-  if (!http.begin(tls, url)) return -1000;
+  http.setFollowRedirects(follow ? HTTPC_STRICT_FOLLOW_REDIRECTS : HTTPC_DISABLE_FOLLOW_REDIRECTS);
+  bool https = url.startsWith("https://");
+  WiFiClientSecure tls; WiFiClient plain;
+  if (https) { shelfReleaseHeapReserve("TLS fetch"); tls.setInsecure(); tls.setHandshakeTimeout(10); }
+  if (!http.begin(https ? (WiFiClient&)tls : plain, url)) return -1000;
   int code = http.GET();
   if (code == 200) {
     int wrote = http.writeToStream(&sink);   // decodes chunked encoding
@@ -73,11 +80,27 @@ static int fetchToPsram(const String& url, BigBodySink& sink, int timeoutMs = 20
                   (unsigned)sink.len, sink.oom ? " OOM/cap" : "");
     if (sink.oom) code = -1001;
   } else {
-    char eb[64]; tls.lastError(eb, sizeof eb);
-    Serial.printf("[fetch] %s -> %d tls:%s heap %u internal %u\n", url.c_str(), code, eb,
-                  (unsigned)ESP.getFreeHeap(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    char eb[64] = ""; if (https) tls.lastError(eb, sizeof eb);
+    Serial.printf("[fetch] %s -> %d tls:%s heap %u internal %u largest %u\n", url.c_str(), code, eb,
+                  (unsigned)ESP.getFreeHeap(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
   }
   http.end();
+  return code;
+}
+static int fetchToPsram(const String& url, BigBodySink& sink, int timeoutMs = 20000) {
+  if (url.startsWith("https://") && url.indexOf("api.radio-browser.info") > 0) {
+    int code = fetchOnce("http://" + url.substring(8), sink, timeoutMs, false);
+    if (code == 200) return code;
+    sink.len = 0; if (sink.buf) sink.buf[0] = 0; sink.oom = false;
+  }
+  int code = fetchOnce(url, sink, timeoutMs, true);
+  if (code == -1) {   // transport/TLS failure: pause, retry once
+    delay(600);
+    sink.len = 0; if (sink.buf) sink.buf[0] = 0; sink.oom = false;
+    Serial.printf("[fetch] retrying %s\n", url.c_str());
+    code = fetchOnce(url, sink, timeoutMs, true);
+  }
   return code;
 }
 template <typename T> struct PsAlloc {
@@ -431,7 +454,7 @@ static bool downloadPng(const String& url, uint8_t** out, size_t* outLen) {
   // OSM tile policy: identify the app; personal, occasional, SD-cached.
   http.setUserAgent("TheShelf/1.22 (personal ESP32-P4 board; AC9HP)");
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-  WiFiClientSecure tls; tls.setInsecure(); tls.setHandshakeTimeout(10);
+  shelfReleaseHeapReserve("TLS fetch"); WiFiClientSecure tls; tls.setInsecure(); tls.setHandshakeTimeout(10);
   if (!http.begin(tls, url)) { Serial.printf("[map] begin failed %s\n", url.c_str()); return false; }
   int code = http.GET();
   int total = http.getSize();   // -1 when the CDN answers chunked
@@ -713,7 +736,7 @@ void hamStart(int kind, bool force) {
   bool expected = false;
   if (!__atomic_compare_exchange_n(&s_busy[kind], &expected, true, false,
                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
-  if (xTaskCreatePinnedToCore(hamTask, "ham", 24576, (void*)(intptr_t)kind, 1, nullptr, 1) != pdPASS) {
+  if (xTaskCreatePinnedToCore(hamTask, "ham", 16384, (void*)(intptr_t)kind, 1, nullptr, 1) != pdPASS) {
     s_busy[kind] = false;
     Serial.printf("[ham] kind %d task create FAILED (internal free %u largest %u)\n", kind,
                   (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
@@ -839,7 +862,7 @@ static void radioStart(const String& q) {
   if (s_radioBusy || !staOK) return;
   s_radioQuery = q;
   s_radioBusy = true;
-  if (xTaskCreatePinnedToCore(radioTask, "radio", 24576, nullptr, 1, nullptr, 1) != pdPASS)
+  if (xTaskCreatePinnedToCore(radioTask, "radio", 16384, nullptr, 1, nullptr, 1) != pdPASS)
     { s_radioBusy = false;
     Serial.printf("[radio] %s task create FAILED (internal free %u largest %u)\n", __func__,
                   (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
@@ -1005,7 +1028,7 @@ static void channelsTask(void*) {
 void radioUpdateChannels() {
   if (s_radioBusy || !staOK) return;
   s_radioBusy = true;
-  if (xTaskCreatePinnedToCore(channelsTask, "channels", 24576, nullptr, 1, nullptr, 1) != pdPASS)
+  if (xTaskCreatePinnedToCore(channelsTask, "channels", 16384, nullptr, 1, nullptr, 1) != pdPASS)
     { s_radioBusy = false;
     Serial.printf("[radio] %s task create FAILED (internal free %u largest %u)\n", __func__,
                   (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
@@ -1071,7 +1094,7 @@ static void localFmTask(void*) {
 void localFmUpdate() {
   if (s_radioBusy || !staOK) return;
   s_radioBusy = true;
-  if (xTaskCreatePinnedToCore(localFmTask, "localfm", 24576, nullptr, 1, nullptr, 1) != pdPASS)
+  if (xTaskCreatePinnedToCore(localFmTask, "localfm", 16384, nullptr, 1, nullptr, 1) != pdPASS)
     { s_radioBusy = false;
     Serial.printf("[radio] %s task create FAILED (internal free %u largest %u)\n", __func__,
                   (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),

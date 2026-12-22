@@ -456,7 +456,7 @@ static bool getJson(const String& url, JsonDocument& doc, JsonDocument& filter) 
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   WiFiClientSecure tls; WiFiClient plain;
   bool ok;
-  if (url.startsWith("https://")) { tls.setInsecure(); tls.setHandshakeTimeout(10); ok = http.begin(tls, url); } else ok = http.begin(plain, url);
+  if (url.startsWith("https://")) { shelfReleaseHeapReserve("TLS fetch"); tls.setInsecure(); tls.setHandshakeTimeout(10); ok = http.begin(tls, url); } else ok = http.begin(plain, url);
   if (!ok) { wxLastCode = -100; Serial.printf("[shelf] weather: begin failed %s\n", url.substring(0, 48).c_str()); return false; }
   int code = http.GET(); wxLastCode = code;
   if (code != 200) { char eb[64] = ""; if (url.startsWith("https://")) tls.lastError(eb, sizeof eb);
@@ -523,7 +523,7 @@ void wxHistoryTick() {
   if (histAt && millis() - histAt < 1800000) return;   // refresh outside temp every 30 min
   if (!tlsRoom("weather")) { histAt = millis() - 3300000; return; }           // try again in 5 minutes
   histBusy = true;
-  if (xTaskCreatePinnedToCore(wxTask, "wxhist", 20480, nullptr, 1, nullptr, 1) != pdPASS) { histBusy = false; histAt = millis() - 3300000; }
+  if (xTaskCreatePinnedToCore(wxTask, "wxhist", 16384, nullptr, 1, nullptr, 1) != pdPASS) { histBusy = false; histAt = millis() - 3300000; }
 }
 
 // ------------------------------------------------------------ news headlines, for the screen
@@ -748,7 +748,7 @@ void sundayComicStart() {
   if (have == sundayWeekKey() && sundayComicReady(title, sizeof title)) return;   // this week's page cached
   if (!tlsRoom("comic")) return;
   sundayBusy = true;
-  if (xTaskCreatePinnedToCore(sundayTask, "comic", 20480, nullptr, 1, nullptr, 1) != pdPASS) sundayBusy = false;
+  if (xTaskCreatePinnedToCore(sundayTask, "comic", 16384, nullptr, 1, nullptr, 1) != pdPASS) sundayBusy = false;
 }
 
 void dailyTick() {
@@ -759,7 +759,7 @@ void dailyTick() {
   if (dailyAt && millis() - dailyAt < 3600000) return;
   if (!tlsRoom("daily")) { dailyAt = millis() - 3300000; return; }
   dailyBusy = true;
-  if (xTaskCreatePinnedToCore(dailyTask, "daily", 20480, nullptr, 1, nullptr, 1) != pdPASS) { dailyBusy = false; dailyAt = millis() - 3300000; }
+  if (xTaskCreatePinnedToCore(dailyTask, "daily", 16384, nullptr, 1, nullptr, 1) != pdPASS) { dailyBusy = false; dailyAt = millis() - 3300000; }
 }
 
 // a browser passing on what it fetched: {titles:[...], source}
@@ -828,7 +828,7 @@ void alertTick() {
   if (alertAt && millis() - alertAt < 600000) return;            // every 10 min
   if (!tlsRoom("alerts")) { alertAt = millis() - 300000; return; }
   alertBusy = true;
-  if (xTaskCreatePinnedToCore(alertTask, "wxalert", 20480, nullptr, 1, nullptr, 1) != pdPASS) { alertBusy = false; alertAt = millis() - 300000; }
+  if (xTaskCreatePinnedToCore(alertTask, "wxalert", 16384, nullptr, 1, nullptr, 1) != pdPASS) { alertBusy = false; alertAt = millis() - 300000; }
 }
 // RainViewer public API (free personal use, attribution shown on screen): past frames, PNG tiles
 #define RADAR_FRAMES 6
@@ -955,7 +955,7 @@ static void radarTask(void*) {
 void radarStart() {
   if (radarBusy || !staOK) return;
   radarBusy = true;
-  if (xTaskCreatePinnedToCore(radarTask, "radar", 20480, nullptr, 1, nullptr, 1) != pdPASS) radarBusy = false;
+  if (xTaskCreatePinnedToCore(radarTask, "radar", 16384, nullptr, 1, nullptr, 1) != pdPASS) radarBusy = false;
 }
 
 // ------------------------------------------------------------ Weather (Open-Meteo, cached 10 minutes)
