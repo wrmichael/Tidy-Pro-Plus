@@ -406,6 +406,13 @@ static int dvPendingFrom=-2,dvFloorX=-1,dvFloorY=-1; // from: -1 floor, >=0 bag 
 static const char* DV_SLOT[4]={"Weapon","Armor","Necklace","Ring"};
 static String dvLog[4];
 static void dvSay(const String& m){dvLog[3]=dvLog[2];dvLog[2]=dvLog[1];dvLog[1]=dvLog[0];dvLog[0]=m;gMsg=m;}
+// Menu feedback (3.6.81, Wayne: "pushing magic items not working"): spell/
+// potion refusals only wrote dvLog, which the Magic/Bag screens never drew,
+// so locked spells + Heal at full HP looked like dead buttons. Refusals now
+// also land in dvMenuMsg, drawn on those screens; cleared on entry so a
+// stale combat line never poses as menu feedback.
+static String dvMenuMsg;
+static void dvRefuse(const String& m){dvMenuMsg=m;dvSay(m);}
 static int dvBonus(int which){int t=0;for(auto&e:dvEquip)if(e.has)t+=which==0?e.atk:which==1?e.def:which==2?e.hp:e.mp;return t;}
 static int dvMaxHP(){return (dvDiff==0?36:dvDiff==1?28:22)+(dvLevel-1)*4+dvBonus(2);}
 static int dvMaxMP(){return 6+(dvLevel-1)*2+dvBonus(3);}
@@ -731,38 +738,39 @@ static void dvEquipResolve(int act){ // 0 equip 1 keep in bag 2 leave/back
 }
 static void dvUnequip(int slot){
   if(!dvEquip[slot].has)return;
-  if(slot<2&&dvEquip[slot].tier==0){dvSay("Nothing to take off");return;}
-  int f=dvBagFree();if(f<0){dvSay("Bag full");return;}
+  if(slot<2&&dvEquip[slot].tier==0){dvRefuse("Nothing to take off");return;}
+  int f=dvBagFree();if(f<0){dvRefuse("Bag full");return;}
   dvBag[f]=dvEquip[slot];
   dvEquip[slot]=slot<2?dvMakeItem(slot,0):DvItem();
   dvSyncTiers();dvSay("Took off - ATK "+String(dvAtk())+" DEF "+dvDef());}
-static void dvUsePotion(){
-  if(dvPotions<=0){dvSay("No potions in your bag");return;}
-  if(dvHP>=dvMaxHP()){dvSay("Already at full HP");return;}
+static bool dvUsePotion(){   // true = drank (turn taken); false = refused, stay in Bag
+  if(dvPotions<=0){dvRefuse("No potions in your bag");return false;}
+  if(dvHP>=dvMaxHP()){dvRefuse("Already at full HP");return false;}
   dvPotions--;int heal=dvDiff==0?14:dvDiff==1?11:9;
   dvHP=min(dvMaxHP(),dvHP+heal);
   dvSay("Potion! HP "+String(dvHP)+"/"+dvMaxHP());
   dvEndTurn();
+  return true;
 }
 // Spells: 0 Heal 3MP, 1 Fireball 4MP (nearest visible), 2 Lightning 6MP (all visible)
 static void dvCast(int spell){
   static const int COST[3]={3,4,6};
-  if(spell==1&&dvLevel<2){dvSay("Fireball unlocks at level 2");return;}
-  if(spell==2&&dvLevel<3){dvSay("Lightning unlocks at level 3");return;}
-  if(dvMP<COST[spell]){dvSay("Not enough MP ("+String(dvMP)+"/"+COST[spell]+")");return;}
-  if(spell==0){if(dvHP>=dvMaxHP()){dvSay("Already at full HP");return;}
+  if(spell==1&&dvLevel<2){dvRefuse("Fireball unlocks at level 2");return;}
+  if(spell==2&&dvLevel<3){dvRefuse("Lightning unlocks at level 3");return;}
+  if(dvMP<COST[spell]){dvRefuse("Not enough MP ("+String(dvMP)+"/"+COST[spell]+")");return;}
+  if(spell==0){if(dvHP>=dvMaxHP()){dvRefuse("Already at full HP");return;}
     dvMP-=COST[0];dvHP=min(dvMaxHP(),dvHP+10+dvLevel*2);
     dvSay("Heal! HP "+String(dvHP)+"/"+dvMaxHP());}
   else if(spell==1){int best=-1,bd=999;
     for(int y=0;y<DV_H;y++)for(int x=0;x<DV_W;x++){int i=y*DV_W+x;
       if(dvMon[i]&&dvVisible(x,y)){int d=abs(x-dvX)+abs(y-dvY);if(d<bd){bd=d;best=i;}}}
-    if(best<0){dvSay("No monster in sight");return;}
+    if(best<0){dvRefuse("No monster in sight");return;}
     dvMP-=COST[1];int dmg=6+dvLevel*2+rnd(4);dvHitMonster(best,dmg,"Fireball hits");
     spkSfx(3);}
   else{int hits=0;dvMP-=COST[2];
     for(int y=0;y<DV_H;y++)for(int x=0;x<DV_W;x++){int i=y*DV_W+x;
       if(dvMon[i]&&dvVisible(x,y)){hits++;dvHitMonster(i,4+dvLevel,"Lightning hits");}}
-    if(!hits){dvMP+=COST[2];dvSay("No monster in sight");return;}
+    if(!hits){dvMP+=COST[2];dvRefuse("No monster in sight");return;}
     dvSay("Lightning strikes "+String(hits)+" monster(s)!");spkSfx(2);}
   dvScreen=DV_PLAY;
   dvEndTurn();
@@ -1407,7 +1415,8 @@ static void dvDrawScreen(){
     char b[160];
     snprintf(b,sizeof b,"Potions %d    Torches %d spare    Lanterns %d spare",dvPotions,dvTorches,dvLanterns);
     text(72,322,b,F_INFO,INK,BLACK);
-    text(72,356,"Tap worn item to take off. Tap bag item to equip.",F_INFO,DIM,BLACK);
+    if(dvMenuMsg.length())text(72,356,dvMenuMsg.c_str(),F_INFO,WARN,BLACK,1,860);
+    else text(72,356,"Tap worn item to take off. Tap bag item to equip.",F_INFO,DIM,BLACK);
     // worn slots (right column, tappable)
     for(int i=0;i<4;i++){Btn btn={560,100+i*62,390,54};
       button(btn,"",F_BTN,FACE,INK,EDGE);
@@ -1455,11 +1464,14 @@ static void dvDrawScreen(){
     dvGoldCenter(36,"MAGIC",1);
     char b[96];snprintf(b,sizeof b,"MP %d/%d    Level %d",dvMP,dvMaxMP(),dvLevel);
     dvCenter(104,b,F_INFO,0x07FF);
-    button({262,150,500,66},"Heal - 3 MP",F_BTN,FACE,INK,EDGE);
-    button({262,232,500,66},dvLevel<2?"Fireball - level 2":"Fireball - 4 MP",F_BTN,FACE,dvLevel<2?DIM:INK,EDGE);
-    button({262,314,500,66},dvLevel<3?"Lightning - level 3":"Lightning - 6 MP",F_BTN,FACE,dvLevel<3?DIM:INK,EDGE);
+    // Dimmed = unavailable right now (locked / MP short / Heal at full HP)
+    // but still tappable, so the feedback line below explains why.
+    button({262,150,500,66},"Heal - 3 MP",F_BTN,FACE,(dvHP>=dvMaxHP()||dvMP<3)?DIM:INK,EDGE);
+    button({262,232,500,66},dvLevel<2?"Fireball - level 2":"Fireball - 4 MP",F_BTN,FACE,(dvLevel<2||dvMP<4)?DIM:INK,EDGE);
+    button({262,314,500,66},dvLevel<3?"Lightning - level 3":"Lightning - 6 MP",F_BTN,FACE,(dvLevel<3||dvMP<6)?DIM:INK,EDGE);
     button({362,412,300,66},"Back",F_BTN,FACE,INK,EDGE);
-    dvCenter(500,"Casting takes a turn - monsters move after.",F_INFO,DIM);
+    if(dvMenuMsg.length())dvCenter(492,dvMenuMsg,F_INFO,WARN);
+    dvCenter(528,"Casting takes a turn - monsters move after.",F_INFO,DIM);
   }else if(dvScreen==DV_SLOTS){
     dvGoldCenter(36,dvSlotMode?"LOAD GAME":"SAVE GAME",1);
     if(!dvSD())dvCenter(130,"No SD card - saves are off",F_INFO,WARN);
@@ -1546,10 +1558,16 @@ static void drawNewGame() {
           int mh=dvMonMaxHP(dvMon[mi]);fill(px+5,py+2,40,6,BLACK,false);
           fill(px+6,py+3,38*max(0,(int)dvMonHP[mi])/max(1,mh),4,0xF800,false);}
       }
-      {int px=DV_X+(dvX-camX)*DV_T,py=DV_Y+(dvY-camY)*DV_T;   // hooded delver + light glow
-       discAA(px+25,py+25,24,p4lcd::blend565(0xFD20,BLACK,40));
-       discAA(px+25,py+18,12,0x07FF);discAA(px+25,py+20,8,0xFDC0);
-       roundRect(px+10,py+30,30,18,6,0x001F);}
+      {int px=DV_X+(dvX-camX)*DV_T,py=DV_Y+(dvY-camY)*DV_T;   // hooded delver
+       // No light-glow disc (3.6.81): the r24 dark disc filled the tile and
+       // its AA rim read as a blue dotted halo around the avatar in Wayne's
+       // 2026-12-22 photo. Clean sprite only: cloak, belt, hood, face, eyes.
+       roundRect(px+11,py+28,28,20,7,0x001F);              // cloak
+       fill(px+11,py+38,28,4,0x8B45,false);                // belt
+       discAA(px+25,py+40,3,0xFFE0);                       // buckle
+       discAA(px+25,py+17,13,0x07FF);                      // hood
+       discAA(px+25,py+19,9,0xFDC0);                       // face
+       discAA(px+21,py+18,1.8f,BLACK);discAA(px+29,py+18,1.8f,BLACK);}
       drawPad(); dvDrawPlayExtras();
       break; }
     case GAME_INVADERS: {
@@ -2372,7 +2390,7 @@ void gameAct(int code) {
       case 202: dvSlotMode = 1; dvScreen = DV_SLOTS; break;  // continue
       case 203: dvScreen = DV_SCORES; break;
       case 204: dvScreen = DV_SPLASH; gOver = false; break;  // back to splash
-      case 205: dvUsePotion(); if (dvScreen == DV_BAG && !gOver) dvScreen = DV_PLAY; break;
+      case 205: if (dvUsePotion() && dvScreen == DV_BAG && !gOver) dvScreen = DV_PLAY; break; // refused: stay, reason shown
       case 206: dvScreen = dvScreen == DV_SLOTS && dvSlotMode == 1 && gScore == 0 && dvDepth == 1 && dvTurns == 0 ? DV_SPLASH : DV_PLAY; break;
       case 210: case 211: case 212: dvCast(code - 210); break;
       case 230: dvEquipResolve(0); break;
@@ -2392,8 +2410,8 @@ void gameAct(int code) {
   }
   if (gKind == GAME_DELVE && dvScreen == DV_PLAY) {
     if (code == 2) { dvSlotMode = 0; dvScreen = DV_SLOTS; gameDraw(); return; }   // Save
-    if (code == 3) { dvScreen = DV_BAG; gameDraw(); return; }                     // Bag
-    if (code == 20) { dvScreen = DV_MAGIC; gameDraw(); return; }                  // Magic
+    if (code == 3) { dvMenuMsg = ""; dvScreen = DV_BAG; gameDraw(); return; }      // Bag
+    if (code == 20) { dvMenuMsg = ""; dvScreen = DV_MAGIC; gameDraw(); return; }   // Magic
   }
   if (code == 21) { bool on = !spkGameMusicOn(); spkGameMusicSetOn(on);
     if (on && gKind != GAME_CALLSIGN && gKind != GAME_SIMON) spkGameMusicStart();
