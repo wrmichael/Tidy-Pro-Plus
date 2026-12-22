@@ -423,7 +423,9 @@ static const int AX=24, AY=24, AW=640, AH=320;
 static uint16_t INKc(){return rgb(231,240,255);} static uint16_t DIMc(){return rgb(140,165,190);}
 static uint16_t ACC(){return rgb(0,220,200);} static uint16_t GOLD(){return rgb(255,190,60);}
 static uint16_t BLUE(){return rgb(70,160,255);} static uint16_t RED(){return rgb(255,90,80);}
-static void bg(){ gradV(AX,AY,AW,AH,rgb(16,34,52),rgb(6,12,22)); }
+static void bg(){ fill(0,0,W,AY,rgb(0,0,0),false); fill(0,AY+AH,W,H-AY-AH,rgb(0,0,0),false);
+  fill(0,AY,AX,AH,rgb(0,0,0),false); fill(AX+AW,AY,W-AX-AW,AH,rgb(0,0,0),false);   // margins too: present cache-line expansion copies shadow just outside the card
+  gradV(AX,AY,AW,AH,rgb(16,34,52),rgb(6,12,22)); }
 static void title(const char*t,const char*r=nullptr){
   text(AX+22,AY+12,t,u8g2_font_helvB24_tf,INKc(),rgb(14,30,46));
   if(r){int w=textW(r,u8g2_font_helvB18_tf); text(AX+AW-22-w,AY+18,r,u8g2_font_helvB18_tf,ACC(),rgb(14,30,46));}
@@ -437,7 +439,7 @@ static bool watch(){
   struct timeval tv; gettimeofday(&tv,nullptr);
   time_t lt=tv.tv_sec+(time_t)shelfTzMin()*60; struct tm t; gmtime_r(&lt,&t);
   static int lastSec=-1,lastMin=-1;
-  bool full = natLastPage!=P_WATCH || t.tm_min!=lastMin || pageAreaDirty;   // no timed full redraw (flicker)
+  bool full = true;   // 3.6.71: full batched redraw each second -- partial redraw left a stray white line across the card (stale shadow/present edge)
   if(!full && t.tm_sec==lastSec){ scrolling=true; return true; }   // nothing changed: no flicker
   lastSec=t.tm_sec; lastMin=t.tm_min;
   float cx=AX+168,cy=AY+172,R=128;
@@ -470,7 +472,7 @@ static bool watch(){
 static bool clock(){
   struct tm t; localNow(&t); char b[64];
   static int lastSec=-1,lastMin=-1;
-  bool full = natLastPage!=P_CLOCK || t.tm_min!=lastMin || pageAreaDirty;   // no timed full redraw (flicker)
+  bool full = true;   // 3.6.71: see watch() -- erase stray line, batched so no flicker
   if(!full && t.tm_sec==lastSec){ scrolling=true; return true; }
   float cx=AX+AW/2,cy=AY+148,R=118;
   if(full){ bg(); natLastFull=millis(); lastMin=t.tm_min;
@@ -783,7 +785,11 @@ static bool colorPage(){
 // Ham Clock as a home-page frame like the other clock (Wayne): UTC time +
 // band outlook tiles (green/yellow/red); tap the card for the full screen.
 static bool hamclock(){
-  hamStart(HAM_CLOCK);                              // no-op if fresh/busy
+  // Start a fetch at most every 10 s from draw (3.6.71): paging onto this
+  // card repeatedly must not churn fetch tasks; hamStart also no-ops if
+  // fresh (<60 s) or busy, and claims atomically.
+  { static uint32_t lastTry=0; uint32_t nowMs=millis();
+    if(nowMs-lastTry>=10000){ lastTry=nowMs; hamStart(HAM_CLOCK); } }
   bg(); title("HAM CLOCK","tap for full screen");
   time_t now=time(nullptr); struct tm u; gmtime_r(&now,&u);
   char b[48]; snprintf(b,sizeof b,"%02d:%02d UTC",u.tm_hour,u.tm_min);

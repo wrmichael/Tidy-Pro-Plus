@@ -135,10 +135,19 @@ static int idfLog(const char * fmt, va_list ap)
   return k;
 }
 
+// FatFS is not thread-safe (3.6.71): the log writer fopen()ed the card every
+// second with no lock, racing Songs scans / the player -- Opus scan read 0
+// and abort() in writerTask>fopen (Wayne log). The Shelf defines these hooks
+// (fsLock); TidyOS Pro, which has no such lock, leaves them weak/null.
+extern "C" __attribute__((weak)) void logFsLock();
+extern "C" __attribute__((weak)) void logFsUnlock();
+struct LogFsGuard { LogFsGuard(){ if(logFsLock) logFsLock(); } ~LogFsGuard(){ if(logFsUnlock) logFsUnlock(); } };
+
 // ---- the files
 struct LogFile { std::string name; time_t mtime; };
 static void purge()
 {
+  LogFsGuard fs;
   DIR * d = opendir(s_dir.c_str());
   if (!d) return;
   std::vector<LogFile> files;
@@ -174,6 +183,7 @@ static void newFile()
 static void writeOut(const char * b, size_t n)
 {
   if (!n) return;
+  LogFsGuard fs;
   if (s_fileBytes + n > FILE_MAX) { ++s_part; newFile(); }
   FILE * f = fopen(s_path.c_str(), "a");
   if (!f) return;                                          // (the card is out: these lines are lost)

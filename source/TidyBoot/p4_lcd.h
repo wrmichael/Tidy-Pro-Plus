@@ -432,8 +432,22 @@ inline void pxBlend(int x,int y,uint16_t c,int a){ // a 0..255, caller holds dra
 // ran at a few fps); these fill solid spans and blend only the 1px edges.
 // Caller may already hold drawLock (recursive); flush() just grows the dirty
 // box inside a Batch.
+// Solid span fill with full clipping (3.6.71): the old inline clamp
+// (cx0=ix0<0?0:ix0, cx1=ix1>=W?W-1:ix1) wrote out of bounds when a span lay
+// entirely off-screen -- row[ix0] past the right edge (odd ix0) or row[cx1]
+// with negative cx1 -- corrupting the PSRAM heap while paging home cards
+// (Wayne 3.6.70: lwIP timeout handler=2, Instruction access fault).
+inline void spanFill(uint16_t* row,int ix0,int ix1,uint16_t c){
+  if(ix1<0||ix0>=W||ix1<ix0)return;
+  int cx0=ix0<0?0:ix0, cx1=ix1>=W?W-1:ix1;
+  uint32_t c32=((uint32_t)c<<16)|c; int n=cx1-cx0+1, i=cx0;
+  if(i&1){row[i++]=c;n--;}
+  uint32_t*r32=(uint32_t*)(row+i);
+  for(int k=0;k<n/2;k++)r32[k]=c32;
+  if(n&1)row[cx1]=c;
+}
 inline void discAA(float cx, float cy, float r, uint16_t c){
-  std::lock_guard<std::recursive_mutex> lk(drawLock()); if(!fb||r<=0)return;
+  std::lock_guard<std::recursive_mutex> lk(drawLock()); if(!fb||!(r>0)||!isfinite(cx)||!isfinite(cy)||!isfinite(r))return;
   if (r < 1.6f) {   // tiny dot: 3x3 blend
     for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){
       float d=sqrtf((float)(i*i+j*j)); int a=(int)((r+0.5f-d)*255); if(a>255)a=255;
@@ -446,16 +460,7 @@ inline void discAA(float cx, float cy, float r, uint16_t c){
     float dy=y-cy, dx=sqrtf(r*r-dy*dy);
     int xa=(int)ceilf(cx-dx), xb=(int)floorf(cx+dx);
     // solid interior (leave 1px each side for the AA edge)
-    int ix0=xa+1, ix1=xb-1;
-    if(ix1>=ix0){
-      int cx0=ix0<0?0:ix0, cx1=ix1>=W?W-1:ix1;
-      uint16_t*row=fb+(size_t)y*W;
-      uint32_t c32=((uint32_t)c<<16)|c; int n=cx1-cx0+1, i=cx0;
-      if(i&1){row[i++]=c;n--;}
-      uint32_t*r32=(uint32_t*)(row+i);
-      for(int k=0;k<n/2;k++)r32[k]=c32;
-      if(n&1)row[cx1]=c;
-    }
+    spanFill(fb+(size_t)y*W,xa+1,xb-1,c);
     float covL=(cx-dx)-(xa-1);            // 0..1 coverage of left edge pixel
     pxBlend(xa-1,y,c,(int)(covL*255)); pxBlend(xa,y,c,200);
     float covR=(xb+1)-(cx+dx);
@@ -464,7 +469,7 @@ inline void discAA(float cx, float cy, float r, uint16_t c){
   flush((int)(cx-r)-2,(int)(cy-r)-2,(int)(2*r)+5,(int)(2*r)+5);
 }
 inline void ringAA(float cx, float cy, float r, uint16_t c, float width=2.0f){
-  std::lock_guard<std::recursive_mutex> lk(drawLock()); if(!fb||r<=0)return;
+  std::lock_guard<std::recursive_mutex> lk(drawLock()); if(!fb||!(r>0)||!isfinite(cx)||!isfinite(cy)||!isfinite(r)||!isfinite(width))return;
   float ro=r+width/2, ri=r-width/2; if(ri<0)ri=0;
   int y0=(int)ceilf(cy-ro), y1=(int)floorf(cy+ro);
   for(int y=y0;y<=y1;y++){
@@ -477,15 +482,7 @@ inline void ringAA(float cx, float cy, float r, uint16_t c, float width=2.0f){
     for(int side=0;side<2;side++){
       float fx0=side?cx+xi:cx-xo, fx1=side?cx+xo:cx-xi;
       int xa=(int)ceilf(fx0), xb=(int)floorf(fx1);
-      int ix0=xa+1, ix1=xb-1;
-      if(ix1>=ix0){
-        int cx0=ix0<0?0:ix0, cx1=ix1>=W?W-1:ix1;
-        uint32_t c32=((uint32_t)c<<16)|c; int n=cx1-cx0+1, i=cx0;
-        if(i&1){row[i++]=c;n--;}
-        uint32_t*r32=(uint32_t*)(row+i);
-        for(int k=0;k<n/2;k++)r32[k]=c32;
-        if(n&1)row[cx1]=c;
-      }
+      spanFill(row,xa+1,xb-1,c);
       pxBlend(xa-1,y,c,(int)((fx0-(xa-1))*255)); pxBlend(xa,y,c,200);
       pxBlend(xb+1,y,c,(int)(((xb+1)-fx1)*255)); pxBlend(xb,y,c,200);
     }
@@ -498,7 +495,7 @@ inline void lineAA(float x0,float y0,float x1,float y1,uint16_t c,float width=2.
   // version stamped a discAA every ~1-4px along the line: Roller Coaster
   // alone was ~4,800 disc stamps/frame (rails+sleepers+posts), each taking
   // the recursive drawLock -- 6 fps on hardware. This is O(rows + area).
-  std::lock_guard<std::recursive_mutex> lk(drawLock()); if(!fb)return;
+  std::lock_guard<std::recursive_mutex> lk(drawLock()); if(!fb||!isfinite(x0)||!isfinite(y0)||!isfinite(x1)||!isfinite(y1)||!isfinite(width))return;
   float dx=x1-x0,dy=y1-y0,len=sqrtf(dx*dx+dy*dy);
   float r=width/2; if(r<0.4f)r=0.4f;
   if(len<0.5f){ discAA(x0,y0,r,c); return; }
@@ -508,7 +505,6 @@ inline void lineAA(float x0,float y0,float x1,float y1,uint16_t c,float width=2.
   float yMin=qy[0],yMax=qy[0];
   for(int i=1;i<4;i++){ if(qy[i]<yMin)yMin=qy[i]; if(qy[i]>yMax)yMax=qy[i]; }
   int ya=(int)ceilf(yMin), yb=(int)floorf(yMax);
-  uint32_t c32=((uint32_t)c<<16)|c;
   for(int y=ya;y<=yb;y++){
     if(y<0||y>=H)continue;
     float fx0=1e9f,fx1=-1e9f;
@@ -522,16 +518,7 @@ inline void lineAA(float x0,float y0,float x1,float y1,uint16_t c,float width=2.
     }
     if(fx1<fx0)continue;
     int xa=(int)ceilf(fx0), xb=(int)floorf(fx1);
-    int ix0=xa+1, ix1=xb-1;
-    uint16_t*row=fb+(size_t)y*W;
-    if(ix1>=ix0){
-      int cx0=ix0<0?0:ix0, cx1=ix1>=W?W-1:ix1;
-      int n=cx1-cx0+1, i=cx0;
-      if(i&1){row[i++]=c;n--;}
-      uint32_t*r32=(uint32_t*)(row+i);
-      for(int k=0;k<n/2;k++)r32[k]=c32;
-      if(n&1)row[cx1]=c;
-    }
+    spanFill(fb+(size_t)y*W,xa+1,xb-1,c);
     pxBlend(xa-1,y,c,(int)((fx0-(xa-1))*255)); pxBlend(xa,y,c,200);
     pxBlend(xb+1,y,c,(int)(((xb+1)-fx1)*255)); pxBlend(xb,y,c,200);
   }

@@ -39,6 +39,8 @@ bool onSD = false;
 volatile bool statsDirty = true;
 uint64_t storeTotal = 0, storeUsed = 0;
 SemaphoreHandle_t fsLock;
+extern "C" void logFsLock() { if (fsLock) xSemaphoreTakeRecursive(fsLock, portMAX_DELAY); }     // serial log writer (p4_seriallog.cpp)
+extern "C" void logFsUnlock() { if (fsLock) xSemaphoreGiveRecursive(fsLock); }
 
 String hostName, apName, wifiSSID;
 static String wifiPass;

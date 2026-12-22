@@ -455,10 +455,13 @@ static bool getJson(const String& url, JsonDocument& doc, JsonDocument& filter) 
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   WiFiClientSecure tls; WiFiClient plain;
   bool ok;
-  if (url.startsWith("https://")) { tls.setInsecure(); tls.setHandshakeTimeout(15); ok = http.begin(tls, url); } else ok = http.begin(plain, url);
+  if (url.startsWith("https://")) { tls.setInsecure(); tls.setHandshakeTimeout(10); ok = http.begin(tls, url); } else ok = http.begin(plain, url);
   if (!ok) { Serial.printf("[shelf] weather: begin failed %s\n", url.substring(0, 48).c_str()); return false; }
   int code = http.GET();
-  if (code != 200) { Serial.printf("[shelf] weather: %s answered %d\n", url.substring(0, 48).c_str(), code); http.end(); return false; }
+  if (code != 200) { char eb[64] = ""; if (url.startsWith("https://")) tls.lastError(eb, sizeof eb);
+    Serial.printf("[shelf] weather: %s answered %d tls:%s heap %u internal %u\n", url.substring(0, 48).c_str(), code, eb,
+                  (unsigned)ESP.getFreeHeap(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    http.end(); return false; }
   DeserializationError e = deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter));
   http.end();
   if (e) Serial.printf("[shelf] weather: bad JSON from %s (%s)\n", url.substring(0, 48).c_str(), e.c_str());
@@ -500,8 +503,8 @@ static void wxTask(void*) {
   if (ok && !j["current"]["temperature_2m"].isNull()) {
     curF = j["current"]["temperature_2m"]; curCode = j["current"]["weather_code"] | -1; curDay = (j["current"]["is_day"] | 1) != 0; curAt = millis() | 1;
   }
-  wxErr = ok ? "" : "Couldn't get weather - retrying in 5 min";
-  histAt = ok ? millis() | 1 : millis() - 3300000;                  // didn't work: try again in 5 minutes
+  wxErr = ok ? "" : "Couldn't get weather - retrying in 1 min";
+  histAt = ok ? millis() | 1 : millis() - 1740000;                  // didn't work: try again in 1 minute (3.6.71)
   histBusy = false;
   vTaskDelete(nullptr);
 }
@@ -856,7 +859,7 @@ struct RadarSink : Stream {
 };
 static bool downloadBytes(const String& url, uint8_t** out, size_t* outLen) {
   HTTPClient http; http.setTimeout(12000); http.setUserAgent("TheShelf/1.22 (personal board; AC9HP)");
-  WiFiClientSecure tls; tls.setInsecure(); tls.setHandshakeTimeout(15);
+  WiFiClientSecure tls; tls.setInsecure(); tls.setHandshakeTimeout(10);
   if (!http.begin(tls, url)) return false;
   int code = http.GET();
   if (code != 200) { Serial.printf("[radar] %s -> %d\n", url.substring(0, 60).c_str(), code); http.end(); return false; }

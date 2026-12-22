@@ -12,7 +12,7 @@
 
 static std::vector<String> s_lines[HAM_KINDS];
 static String s_status[HAM_KINDS];
-static volatile bool s_busy[HAM_KINDS] = {};
+static bool s_busy[HAM_KINDS] = {};   // claimed atomically in hamStart (3.6.71)
 static volatile uint32_t s_ver[HAM_KINDS] = {};
 static uint32_t s_at[HAM_KINDS] = {};
 static std::mutex s_mx;
@@ -37,10 +37,13 @@ static bool getJson(const String& url, JsonDocument& doc, JsonDocument* filter =
   HTTPClient http; http.setTimeout(12000);
   http.setUserAgent("TheShelf/1.22 (personal board; AC9HP)");
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-  WiFiClientSecure tls; tls.setInsecure(); tls.setHandshakeTimeout(15);
+  WiFiClientSecure tls; tls.setInsecure(); tls.setHandshakeTimeout(10);
   if (!http.begin(tls, url)) return false;
   int code = http.GET();
-  if (code != 200) { Serial.printf("[ham] %s -> %d\n", url.c_str(), code); http.end(); return false; }
+  if (code != 200) { char eb[64]; tls.lastError(eb, sizeof eb);
+    Serial.printf("[ham] %s -> %d tls:%s heap %u internal %u\n", url.c_str(), code, eb,
+                  (unsigned)ESP.getFreeHeap(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    http.end(); return false; }
   DeserializationError e = filter ? deserializeJson(doc, http.getStream(), DeserializationOption::Filter(*filter))
                                   : deserializeJson(doc, http.getStream());
   http.end();
@@ -80,8 +83,12 @@ static void fetchClock() {
     snprintf(b, sizeof b, "Planetary K index: %.1f (%s)", kp, g); L.push_back(b);
   }
   if (L.empty()) {
-    { std::lock_guard<std::mutex> lk(s_mx); s_outlook.clear(); }
-    publish(HAM_CLOCK, {"Could not reach NOAA SWPC.", "Check Wi-Fi and try Refresh."}, "fetch failed"); return;
+    // Keep last-good outlook/lines (3.6.71): a failed refresh must not blank
+    // a working Ham Clock card. Only publish the error if we have nothing.
+    bool have; { std::lock_guard<std::mutex> lk(s_mx); have = !s_outlook.empty(); }
+    if (!have) publish(HAM_CLOCK, {"Could not reach NOAA SWPC.", "Check Wi-Fi and try Refresh."}, "fetch failed");
+    else { std::lock_guard<std::mutex> lk(s_mx); s_status[HAM_CLOCK] = "refresh failed - showing last good"; s_ver[HAM_CLOCK]++; }
+    return;
   }
   // Rough HF outlook from SFI/Kp (rule of thumb, labelled as estimate).
   // level drives the green/yellow/red tiles in the touch UI.
@@ -356,7 +363,7 @@ static bool downloadPng(const String& url, uint8_t** out, size_t* outLen) {
   // OSM tile policy: identify the app; personal, occasional, SD-cached.
   http.setUserAgent("TheShelf/1.22 (personal ESP32-P4 board; AC9HP)");
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-  WiFiClientSecure tls; tls.setInsecure(); tls.setHandshakeTimeout(15);
+  WiFiClientSecure tls; tls.setInsecure(); tls.setHandshakeTimeout(10);
   if (!http.begin(tls, url)) { Serial.printf("[map] begin failed %s\n", url.c_str()); return false; }
   int code = http.GET();
   int total = http.getSize();   // -1 when the CDN answers chunked
@@ -629,9 +636,15 @@ static void hamTask(void* arg) {
   vTaskDelete(nullptr);
 }
 void hamStart(int kind, bool force) {
-  if (kind < 0 || kind >= HAM_KINDS || s_busy[kind] || !staOK) return;
+  if (kind < 0 || kind >= HAM_KINDS || !staOK) return;
   if (!force && s_at[kind] && millis() - s_at[kind] < 60000) return;   // fresh enough
-  s_busy[kind] = true;
+  // Atomic claim (3.6.71): hamStart is called from the screen task (Ham Clock
+  // home card draw), the touch UI and refresh timers on different cores; the
+  // old check-then-set let two fetch tasks for one kind run at once while
+  // Wayne paged home cards rapidly (duplicate TLS/JSON, heap pressure).
+  bool expected = false;
+  if (!__atomic_compare_exchange_n(&s_busy[kind], &expected, true, false,
+                                   __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
   if (xTaskCreatePinnedToCore(hamTask, "ham", 24576, (void*)(intptr_t)kind, 1, nullptr, 1) != pdPASS)
     s_busy[kind] = false;
 }
@@ -841,7 +854,7 @@ static void channelsTask(void*) {
   const char* url = "https://raw.githubusercontent.com/wrmichael/Tidy-Pro-Plus/main/radio/channels.json";
   HTTPClient http; http.setTimeout(15000);
   http.setUserAgent("TheShelf/1.22 (personal board; AC9HP)");
-  WiFiClientSecure tls; tls.setInsecure(); tls.setHandshakeTimeout(15);
+  WiFiClientSecure tls; tls.setInsecure(); tls.setHandshakeTimeout(10);
   String text;
   if (http.begin(tls, url) && http.GET() == 200) text = http.getString();
   http.end();

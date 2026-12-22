@@ -113,7 +113,7 @@ struct HttpReader : SpkReader {
       int colon = hostport.indexOf(':');
       String host = colon < 0 ? hostport : hostport.substring(0, colon);
       int port = colon < 0 ? (https ? 443 : 80) : hostport.substring(colon + 1).toInt();
-      if (https) { tls.setInsecure(); c = &tls; } else c = &plain;
+      if (https) { tls.setInsecure(); tls.setHandshakeTimeout(8); c = &tls; } else c = &plain;   // 3.6.71: no handshake timeout = player task blocked in connect() forever (STUCK opening, BBC/SomaFM https)
       c->setTimeout(6000);
       if (!c->connect(host.c_str(), port)) { err = "stream didn't answer (" + host + ":" + String(port) + ")";
         Serial.printf("[radio] connect %s:%d failed\n", host.c_str(), port); return false; }
@@ -720,7 +720,7 @@ static void spkWatchdog() {   // loop task: never leave a silent 0:00
   esp_rom_printf("[speaker] STUCK opening=%d heartbeat %lu ms ago\n",
                  (int)s_opening, (unsigned long)(now - s_heartbeatMs));
   { std::lock_guard<std::mutex> lk(s_mx);
-    s_lastErr = "player stuck opening it - tap Stop, then Play"; }
+    s_lastErr = "stream slow to open - retrying"; spkAbort(); }   // 3.6.71: auto-recover, no manual Stop/Play
   s_changed++;
 }
 static volatile uint32_t s_pendingSeekMs = 0;
@@ -762,11 +762,14 @@ static int s_streamRetries = 0;                     // consecutive HTTP radio re
 static uint32_t s_streamGoodSince = 0;
 static String altStreamUrl(const String& path, int attempt) {
   // SomaFM runs ice1..ice3 mirrors of the same mount: rotate on retry.
-  int i = path.indexOf("ice"); 
-  if (path.indexOf("somafm.com") > 0 && i > 0 && path[i + 3] >= '1' && path[i + 3] <= '3') {
-    String u = path; u[i + 3] = char('1' + (attempt % 3)); return u;
-  }
-  return path;
+  // After two HTTPS tries, drop to plain http icecast (3.6.71): TLS heap/
+  // handshake failures must not silence radio when http works.
+  String u = path;
+  int i = u.indexOf("ice");
+  if (u.indexOf("somafm.com") > 0 && i > 0 && u[i + 3] >= '1' && u[i + 3] <= '3')
+    u[i + 3] = char('1' + (attempt % 3));
+  if (attempt >= 2 && u.startsWith("https://")) u = "http://" + u.substring(8);
+  return u;
 }
 static int s_kiwiRetries = 0;                       // consecutive Kiwi restarts without 10 s of good audio
 static uint32_t s_kiwiGoodSince = 0;
