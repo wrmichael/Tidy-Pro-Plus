@@ -1,6 +1,6 @@
 # Tidy Pro Plus — ESP32-P4 7″ Touch Board Manual
 
-**Version covered: TidyOS Pro 3.6.87 / The Shelf 1.22.60**
+**Version covered: TidyOS Pro 3.6.88 / The Shelf 1.22.62**
 
 > **By Charles KD8WKY** — original Tidy Pro Plus / TidyOS Pro / The Shelf.
 > **Additional enhancements by AC9HP** — the P4 Shelf expansion described here
@@ -356,6 +356,13 @@ Dice Yahtzee, Hangman, Flappy, Bomber, Doodle Hop, Pig Hop (flying pig:
 road, a safe REST break, then the river to the sty pens; 2 flights per
 level skip ahead 3 rows, but hawks swoop at a flying pig — steer clear).
 
+Every game opens on a **splash screen** (title, artwork, how to play,
+best score, Play / Scores / Close), ends on a **game-over screen**
+(score, NEW BEST when you beat it, Play Again / Scores / Menu), and
+keeps a **top-5 scoreboard on the SD card** in `/Games/scores/`
+(best score also kept on-device with no card). Deep Delve has its own
+richer splash/scores/end screens.
+
 Controls: tap pads, and **hold-and-drag / swipe steering** in games where it
 makes sense (Maze Muncher, Snake, Asteroids, Deep Delve, etc.). Games act on
 finger-down for responsiveness. Audio games show an **Unmute** button if the
@@ -490,7 +497,7 @@ screen edges at boot.
 
 ## 18. Known limits
 
-Honest status as of 3.6.87 / Shelf 1.22.60:
+Honest status as of 3.6.88 / Shelf 1.22.62:
 
 - **SMB shares** are host-tested against Samba; **real Windows shares are
   not yet confirmed** on hardware. Read-only only.
@@ -518,6 +525,6 @@ Honest status as of 3.6.87 / Shelf 1.22.60:
   (Open-Meteo, NOAA SWPC, Radio Browser, RainViewer, LibriVox, Project
   Gutenberg, eQSL.cc, SomaFM and the stations themselves).
 
-*Manual for TidyOS Pro 3.6.87 / The Shelf 1.22.60 on the Waveshare
+*Manual for TidyOS Pro 3.6.88 / The Shelf 1.22.62 on the Waveshare
 ESP32-P4-WIFI6-Touch-LCD-7B. If the device disagrees with this manual,
 believe the device and file an issue.*

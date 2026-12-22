@@ -57,6 +57,245 @@ static void saveBest() {
 }
 static int rnd(int n) { return n > 0 ? (int)(esp_random() % (uint32_t)n) : 0; }
 
+// ---- Shared game screens (3.6.88, Wayne: every game gets splash /
+// score / end screens, better graphics). Deep Delve already has its
+// own richer set; the other 30 share this framework. State is a few
+// statics + one small SD file per game (top 5) - no heap churn, no
+// PSRAM stacks, draw opens no NVS (best preloaded in gameOpen).
+enum { GS_SPLASH = 0, GS_PLAY, GS_END, GS_SCORES };
+static int gScreen = GS_SPLASH;
+static bool gEndRecorded = false, gNewBest = false;
+static uint32_t gOverAt = 0;
+static int gPrevBest = 0;
+struct GameMeta { const char* tag; const char* how; uint16_t accent; };
+static const GameMeta GAME_META[GAME_KINDS] = {
+  {"Eat, grow, don't bite yourself", "Drag or pad to steer. Walls and tail are fatal.", 0x07E8},
+  {"Smash the wall, mind the ball", "Hold a finger to move the paddle.", 0xFD20},
+  {"Slide, merge, reach 2048", "Pad or drag to slide every tile.", 0xFBE0},
+  {"18 mines hide in the field", "Tap to dig. Flag mode marks suspects.", 0xF800},
+  {"Find all 12 pairs", "Tap two cards. Fewer moves, more points.", 0xF81F},
+  {"Copy the callsign by ear", "Listen to the Morse, tap the match.", 0x07FF},
+  {"Pellets, ghosts, power dots", "Drag or pad. Eat a power dot, hunt ghosts.", 0xFFE0},
+  {"Blast the rocks, dodge the rest", "Pad turns and thrusts. Fire button shoots.", 0xC618},
+  {"A dungeon crawl by AC9HP", "Find the stairs. Mind the mice.", 0xFD20},
+  {"They're coming down", "Pad moves, Fire shoots. Don't let them land.", 0x07E0},
+  {"First to seven", "Pad moves your paddle. Beat the AI.", 0xFFFF},
+  {"Watch, listen, repeat", "Tap the pads back in order.", 0xA2FF},
+  {"Stack, clear, survive", "Pad moves/rotates. Drop slams it down.", 0x2D7F},
+  {"Five frogs to get home", "Pad hops. Roads and rivers both kill.", 0x07E0},
+  {"Save the cities", "Tap the sky to intercept incoming fire.", 0xFD20},
+  {"Beat the dealer to 21", "Hit or Stand. Chips are your score.", 0x07E8},
+  {"Land soft on the pad", "Pad fires thrusters. Fuel is limited.", 0xC618},
+  {"Turn every light out", "Tapping flips neighbours too.", 0xFFE0},
+  {"Four in a row wins", "Tap a column to drop your disc.", 0xF800},
+  {"Whack the pigs, fast", "Tap pigs as they pop up. 30 seconds.", 0xFBB6},
+  {"The centipede descends", "Pad moves, Fire shoots the segments.", 0x07E0},
+  {"Defend the stars", "Pad moves, Fire shoots. Dodge return fire.", 0x07FF},
+  {"Push every crate home", "Pad walks. Crates only push, never pull.", 0xFD20},
+  {"Flip the board your colour", "Tap a legal square to flip a line.", 0x07E8},
+  {"Three in a row", "Tap a square. The AI rarely blunders.", 0xFFFF},
+  {"13 rounds of dice", "Roll, hold dice, pick a category.", 0xF81F},
+  {"Guess the word, save the man", "Tap letters. Seven misses ends it.", 0xC618},
+  {"Thread the pipes", "Tap or Flap to climb. Gravity does the rest.", 0xFFE0},
+  {"Bomb the baddies, dodge blasts", "Pad moves, Bomb drops. Mind your own fuse.", 0xF800},
+  {"Bounce ever higher", "Hold a finger: ball steers toward it.", 0x07FF},
+  {"A flying pig crosses over", "Pad hops, Fly skips rows. Hawks hunt you.", 0xFBB6},
+};
+static bool gsSD() { return onSD && store; }
+static String gsScorePath() {
+  String n = GAME_NAMES[gKind]; n.replace(" ", "_");
+  return "/Games/scores/" + n + ".txt";
+}
+static int gsScores(int out[5]) {
+  if (!gsSD()) return 0;
+  String in; { FsGuard g; File f = store->open(gsScorePath());
+    if (!f) return 0; in = f.readString(); f.close(); }
+  int n = 0, pos = 0;
+  while (n < 5 && pos < (int)in.length()) {
+    int nl = in.indexOf('\n', pos); if (nl < 0) nl = in.length();
+    int v = in.substring(pos, nl).toInt(); if (v > 0) out[n++] = v;
+    pos = nl + 1;
+  }
+  return n;
+}
+static void gsRecordScore() {
+  if (gEndRecorded) return; gEndRecorded = true;
+  gNewBest = gScore > gPrevBest && gScore > 0;
+  if (!gsSD() || gScore <= 0) return;
+  int list[6]; int n = gsScores(list); list[n++] = gScore;
+  for (int i = 0; i < n; i++) for (int j = i + 1; j < n; j++)
+    if (list[j] > list[i]) { int t = list[i]; list[i] = list[j]; list[j] = t; }
+  if (n > 5) n = 5;
+  String out; for (int i = 0; i < n; i++) out += String(list[i]) + "\n";
+  FsGuard g; store->mkdir("/Games"); store->mkdir("/Games/scores");
+  File f = store->open(gsScorePath(), FILE_WRITE);
+  if (f) { f.print(out); f.close(); }
+}
+// Procedural motif art per game: cheap shapes, consistent style.
+static void gsMotif(int cx, int cy, uint16_t a) {
+  using namespace p4lcd;
+  switch (gKind) {
+    case GAME_SNAKE: for (int i = 0; i < 6; i++) roundRect(cx - 90 + i * 30, cy - 14 + (i % 2) * 22, 26, 26, 8, i == 5 ? 0xFFE0 : a);
+      discAA(cx + 120, cy + 8, 13, 0xF800); break;
+    case GAME_BREAKOUT: { const uint16_t c[3] = {0xF800, 0xFD20, 0xFFE0};
+      for (int r = 0; r < 3; r++) for (int i = 0; i < 5; i++) roundRect(cx - 110 + i * 46, cy - 46 + r * 26, 40, 20, 5, c[r]);
+      roundRect(cx - 55, cy + 44, 110, 14, 7, a); discAA(cx + 30, cy + 24, 10, 0xFFFF); } break;
+    case GAME_2048: { const char* t[4] = {"2", "4", "8", "16"};
+      for (int i = 0; i < 4; i++) { roundRect(cx - 118 + i * 62, cy - 30, 56, 56, 10, i == 3 ? a : FACE);
+        text(cx - 118 + i * 62 + (56 - textW(t[i], F_BTN)) / 2, cy - 16, t[i], F_BTN, INK, i == 3 ? a : FACE); } } break;
+    case GAME_MINES: discAA(cx, cy, 30, 0x2124); ringAA(cx, cy, 30, a, 3);
+      for (int i = 0; i < 8; i++) { float an = i * 0.785f; lineAA(cx + cosf(an) * 30, cy + sinf(an) * 30, cx + cosf(an) * 48, cy + sinf(an) * 48, a, 5); }
+      discAA(cx - 10, cy - 12, 7, 0xFFFF); break;
+    case GAME_MEMORY: for (int i = 0; i < 3; i++) { roundRect(cx - 100 + i * 72, cy - 42, 60, 84, 10, i == 1 ? a : FACE);
+      text(cx - 100 + i * 72 + 18, cy - 14, i == 1 ? "A" : "?", F_TITLE, i == 1 ? BLACK : DIM, i == 1 ? a : FACE); } break;
+    case GAME_CALLSIGN: { const int w[5] = {14, 44, 14, 44, 14}; int x = cx - 90;
+      for (int i = 0; i < 5; i++) { roundRect(x, cy - 16, w[i], 32, 8, a); x += w[i] + 16; } } break;
+    case GAME_MAZE: discWedge(cx - 40, cy, 42, 1, 0, 0.55f, 0xFFE0);
+      for (int i = 0; i < 3; i++) discAA(cx + 30 + i * 42, cy, 8, 0xFFFF);
+      roundRect(cx + 96, cy - 34, 44, 58, 20, 0xF800); discAA(cx + 108, cy - 12, 6, 0xFFFF); discAA(cx + 128, cy - 12, 6, 0xFFFF); break;
+    case GAME_ASTEROIDS: case GAME_GALAGA: case GAME_INVADERS: case GAME_CENTIPEDE:
+      triAA(cx, cy - 52, cx - 34, cy + 40, cx + 34, cy + 40, a);
+      triAA(cx, cy + 52, cx - 14, cy + 30, cx + 14, cy + 30, 0xFD20);
+      discAA(cx - 110, cy - 30, 16, DIM); discAA(cx + 115, cy + 6, 22, DIM); discAA(cx + 90, cy - 44, 9, DIM); break;
+    case GAME_PONG: roundRect(cx - 130, cy - 44, 16, 88, 8, a); roundRect(cx + 114, cy - 20, 16, 88, 8, INK);
+      discAA(cx + 20, cy - 10, 13, 0xFFFF);
+      for (int i = 0; i < 5; i++) fill(cx - 3, cy - 60 + i * 28, 6, 16, DIM, false); break;
+    case GAME_SIMON: { const uint16_t c[4] = {0x07E0, 0xF800, 0xFFE0, 0x2D7F};
+      for (int i = 0; i < 4; i++) roundRect(cx - 78 + (i % 2) * 82, cy - 78 + (i / 2) * 82, 74, 74, 16, c[i]); } break;
+    case GAME_TETRIS: { const uint16_t c[4] = {0x07FF, 0xFFE0, 0xA2FF, 0x07E0};
+      const int xy[4][2] = {{-66, 6}, {-22, 6}, {22, 6}, {-22, -38}};
+      for (int i = 0; i < 4; i++) roundRect(cx + xy[i][0], cy + xy[i][1], 40, 40, 6, c[i]); } break;
+    case GAME_FROGGER: case GAME_WHACK: case GAME_PIGHOP: {
+      uint16_t body = gKind == GAME_FROGGER ? 0x07E0 : 0xFBB6;
+      discAA(cx, cy + 6, 46, body); discAA(cx - 26, cy - 34, 17, body); discAA(cx + 26, cy - 34, 17, body);
+      discAA(cx - 26, cy - 36, 8, 0xFFFF); discAA(cx + 26, cy - 36, 8, 0xFFFF);
+      discAA(cx - 26, cy - 36, 4, BLACK); discAA(cx + 26, cy - 36, 4, BLACK);
+      if (gKind != GAME_FROGGER) { discAA(cx, cy + 14, 17, 0xF8D2);
+        discAA(cx - 7, cy + 14, 4, 0xC000); discAA(cx + 7, cy + 14, 4, 0xC000); }
+      if (gKind == GAME_PIGHOP) { triAA(cx - 44, cy - 6, cx - 118, cy - 52, cx - 96, cy + 12, 0xFFFF);
+        triAA(cx + 44, cy - 6, cx + 118, cy - 52, cx + 96, cy + 12, 0xFFFF); } } break;
+    case GAME_MISSILE: for (int i = 0; i < 4; i++) roundRect(cx - 120 + i * 66, cy + 18, 52, 34, 4, FACE);
+      lineAA(cx - 90, cy - 56, cx - 30, cy + 10, 0xF800, 4); discAA(cx - 30, cy + 10, 18, 0xFD20);
+      lineAA(cx + 40, cy + 16, cx + 86, cy - 40, a, 4); discAA(cx + 86, cy - 40, 12, 0xFFE0); break;
+    case GAME_BLACKJACK: roundRect(cx - 92, cy - 58, 84, 116, 10, 0xFFFF);
+      roundRect(cx + 8, cy - 58, 84, 116, 10, 0xFFFF);
+      text(cx - 74, cy - 40, "A", F_TITLE, BLACK, 0xFFFF);
+      text(cx + 26, cy - 40, "K", F_TITLE, 0xF800, 0xFFFF); break;
+    case GAME_LANDER: triAA(cx, cy - 56, cx - 36, cy + 22, cx + 36, cy + 22, a);
+      lineAA(cx - 24, cy + 22, cx - 44, cy + 52, INK, 5); lineAA(cx + 24, cy + 22, cx + 44, cy + 52, INK, 5);
+      fill(cx - 90, cy + 54, 180, 8, DIM, false); discAA(cx + 110, cy - 44, 16, 0xC618); break;
+    case GAME_LIGHTS: for (int i = 0; i < 9; i++)
+      discAA(cx - 52 + (i % 3) * 52, cy - 52 + (i / 3) * 52, 20, (i % 2) ? FACE : a); break;
+    case GAME_CONNECT4: roundRect(cx - 92, cy - 62, 184, 124, 12, 0x2D7F);
+      for (int r = 0; r < 3; r++) for (int i = 0; i < 4; i++)
+        discAA(cx - 63 + i * 42, cy - 36 + r * 38, 16, (r + i) % 3 == 0 ? 0xF800 : (r + i) % 3 == 1 ? 0xFFE0 : ::BG); break;
+    case GAME_SOKOBAN: roundRect(cx - 44, cy - 44, 88, 88, 8, 0xB5A0);
+      lineAA(cx - 44, cy - 44, cx + 44, cy + 44, 0x6B40, 6); lineAA(cx + 44, cy - 44, cx - 44, cy + 44, 0x6B40, 6);
+      ringAA(cx + 96, cy + 30, 24, a, 4); break;
+    case GAME_REVERSI: roundRect(cx - 70, cy - 70, 140, 140, 10, 0x04A0);
+      discAA(cx - 34, cy - 34, 26, BLACK); discAA(cx + 34, cy - 34, 26, 0xFFFF);
+      discAA(cx - 34, cy + 34, 26, 0xFFFF); discAA(cx + 34, cy + 34, 26, BLACK); break;
+    case GAME_TICTAC: lineAA(cx - 30, cy - 66, cx - 30, cy + 66, DIM, 6);
+      lineAA(cx + 30, cy - 66, cx + 30, cy + 66, DIM, 6);
+      lineAA(cx - 66, cy - 30, cx + 66, cy - 30, DIM, 6);
+      lineAA(cx - 66, cy + 30, cx + 66, cy + 30, DIM, 6);
+      lineAA(cx - 52, cy - 52, cx - 8, cy - 8, a, 8); lineAA(cx - 8, cy - 52, cx - 52, cy - 8, a, 8);
+      ringAA(cx + 30, cy + 30, 20, 0xF800, 7); break;
+    case GAME_YAHTZEE: for (int d = 0; d < 2; d++) { int x = cx - 86 + d * 92;
+        roundRect(x, cy - 42, 84, 84, 14, 0xFFFF);
+        const int px[5] = {20, 64, 42, 20, 64}, py[5] = {20, 20, 42, 64, 64};
+        for (int i = 0; i < (d ? 3 : 5); i++) discAA(x + px[i], cy - 42 + py[i], 9, d ? 0xF800 : BLACK); } break;
+    case GAME_HANGMAN: lineAA(cx - 70, cy + 62, cx - 70, cy - 62, INK, 7);
+      lineAA(cx - 70, cy - 62, cx + 40, cy - 62, INK, 7);
+      lineAA(cx + 40, cy - 62, cx + 40, cy - 30, a, 5);
+      ringAA(cx + 40, cy - 8, 21, a, 6);
+      lineAA(cx + 40, cy + 14, cx + 40, cy + 52, a, 7); break;
+    case GAME_FLAPPY: discAA(cx - 30, cy, 40, 0xFFE0); triAA(cx + 2, cy - 8, cx + 52, cy + 6, cx + 2, cy + 20, 0xFD20);
+      discAA(cx - 14, cy - 16, 10, 0xFFFF); discAA(cx - 12, cy - 16, 5, BLACK);
+      fill(cx + 96, cy - 80, 44, 96, 0x07E0, false); fill(cx + 96, cy + 34, 44, 70, 0x07E0, false); break;
+    case GAME_BOMBER: discAA(cx, cy + 12, 44, 0x2124); ringAA(cx, cy + 12, 44, a, 3);
+      lineAA(cx + 18, cy - 24, cx + 44, cy - 52, 0xFD20, 6); discAA(cx + 50, cy - 56, 11, 0xFFE0);
+      discAA(cx - 14, cy - 2, 8, 0xFFFF); break;
+    case GAME_DOODLE: discAA(cx, cy - 26, 34, a); discAA(cx - 12, cy - 36, 7, 0xFFFF);
+      discAA(cx + 12, cy - 36, 7, 0xFFFF); discAA(cx - 12, cy - 36, 3, BLACK); discAA(cx + 12, cy - 36, 3, BLACK);
+      roundRect(cx - 120, cy + 30, 96, 16, 8, 0x07E0); roundRect(cx + 30, cy + 58, 96, 16, 8, 0x07E0); break;
+    default: discAA(cx, cy, 44, a); break;
+  }
+}
+static void gsBackdrop(uint16_t a) {
+  using namespace p4lcd;
+  gradV(0, 0, W, H, 0x1082, 0x0008);
+  for (int i = 0; i < 40; i++) {   // deterministic starfield
+    int x = (i * 2654435761u >> 8) % W, y = (i * 40503u >> 4) % H;
+    discAA(x, y, (i % 3) + 1, i % 5 ? DIM : a);
+  }
+  roundRect(10, 10, W - 20, H - 20, 22, a);
+  roundRect(14, 14, W - 28, H - 28, 20, 0x0008);
+  gradV(14, 14, W - 28, H - 28, 0x1082, 0x0008);
+}
+static void gsCenter(int y, const char* t, const uint8_t* f, uint16_t c, int scale = 1) {
+  p4lcd::text((1024 - p4lcd::textW(t, f, scale)) / 2, y, t, f, c, 0x0008, scale);
+}
+static const p4lcd::Btn gsBtnPlay = {312, 428, 400, 72}, gsBtnScores = {212, 516, 280, 64},
+                        gsBtnQuit = {532, 516, 280, 64}, gsBtnBack = {362, 516, 300, 64};
+static void gsDrawSplash() {
+  using namespace p4lcd;
+  Batch batch; mirrorOn = false;
+  uint16_t a = GAME_META[gKind].accent;
+  gsBackdrop(a);
+  int scale = textW(GAME_NAMES[gKind], F_TITLE, 2) < 940 ? 2 : 1;
+  textGold((1024 - textW(GAME_NAMES[gKind], F_TITLE, scale)) / 2, 44, GAME_NAMES[gKind], F_TITLE, 0x0008, scale);
+  gsCenter(scale == 2 ? 150 : 110, GAME_META[gKind].tag, F_INFO, a);
+  gsMotif(512, 258, a);
+  gsCenter(356, GAME_META[gKind].how, F_INFO, INK);
+  char b[64]; snprintf(b, sizeof b, "Best %d", gBest[gKind]);
+  gsCenter(392, b, F_BTN, 0xFFE0);
+  button(gsBtnPlay, "PLAY", F_TITLE, a, BLACK, EDGE);
+  button(gsBtnScores, "Scores", F_BTN, FACE, INK, EDGE);
+  button(gsBtnQuit, "Close", F_BTN, FACE, INK, EDGE);
+  flush(0, 0, W, H);
+}
+static void gsDrawScores() {
+  using namespace p4lcd;
+  Batch batch; mirrorOn = false;
+  uint16_t a = GAME_META[gKind].accent;
+  gsBackdrop(a);
+  textGold((1024 - textW("HIGH SCORES", F_TITLE, 1)) / 2, 48, "HIGH SCORES", F_TITLE, 0x0008, 1);
+  gsCenter(112, GAME_NAMES[gKind], F_BTN, a);
+  roundRect(262, 160, 500, 320, 18, FACE);
+  int list[5]; int n = gsScores(list);
+  if (!gsSD()) gsCenter(230, "No SD card - best only", F_INFO, WARN);
+  else if (!n) gsCenter(230, "No scores yet. Be the first!", F_INFO, DIM);
+  for (int i = 0; i < n; i++) {
+    char b[48]; snprintf(b, sizeof b, "%d.   %d", i + 1, list[i]);
+    text(362, 192 + i * 54, b, F_TITLE, i == 0 ? 0xFFE0 : INK, FACE);
+  }
+  char b[64]; snprintf(b, sizeof b, "Best %d", gBest[gKind]);
+  gsCenter(492 - 54, b, F_INFO, DIM);
+  button(gsBtnBack, "Back", F_BTN, FACE, INK, EDGE);
+  flush(0, 0, W, H);
+}
+static void gsDrawEnd() {
+  using namespace p4lcd;
+  Batch batch; mirrorOn = false;
+  uint16_t a = GAME_META[gKind].accent;
+  gsBackdrop(a);
+  const char* head = gWon ? "YOU WIN!" : "GAME OVER";
+  textGold((1024 - textW(head, F_TITLE, 2)) / 2, 40, head, F_TITLE, 0x0008, 2);
+  gsMotif(512, 208, a);
+  if (gMsg.length()) gsCenter(292, gMsg.c_str(), F_INFO, gWon ? ACCENT : WARN);
+  char b[96];
+  snprintf(b, sizeof b, "Score %d", gScore);
+  gsCenter(330, b, F_TITLE, INK);
+  if (gNewBest) gsCenter(386, "NEW BEST!", F_BTN, 0xFFE0);
+  else { snprintf(b, sizeof b, "Best %d", gBest[gKind]); gsCenter(386, b, F_BTN, DIM); }
+  button(gsBtnPlay, "PLAY AGAIN", F_TITLE, a, BLACK, EDGE);
+  button(gsBtnScores, "Scores", F_BTN, FACE, INK, EDGE);
+  button(gsBtnQuit, "Menu", F_BTN, FACE, INK, EDGE);
+  flush(0, 0, W, H);
+}
+
+
 // ---------- Snake: 32x18 grid, cell 24 ----------
 static const int SN_W = 32, SN_H = 18, SN_CELL = 24, SN_X = 24, SN_Y = 64;
 static uint16_t snSeg[SN_W * SN_H];
@@ -1955,6 +2194,7 @@ static void drawNewGame() {
 // ---------- common ----------
 static void resetGame() {
   gOver = gWon = gPaused = false; gScore = 0; gMsg = "";
+  gPrevBest = gBest[gKind]; gEndRecorded = false; gNewBest = false; gOverAt = 0;
   switch (gKind) {
     case GAME_SNAKE: snReset(); break;
     case GAME_BREAKOUT: brReset(); break;
@@ -1999,7 +2239,8 @@ void gameOpen(int kind) {
   if (kind == GAME_DELVE) {   // splash first: New Game / Continue / Scores / Quit
     gOver = gWon = gPaused = false; gScore = 0; gMsg = "";
     dvLoadDiff(); dvScreen = DV_SPLASH; dvLevel = 1; dvHP = dvMaxHP(); dvDepth = 1; dvGold = 0;
-  } else resetGame();
+  } else { gOver = gWon = gPaused = false; gScore = 0; gMsg = "";
+    gScreen = GS_SPLASH; gEndRecorded = false; gNewBest = false; gOverAt = 0; }
   Serial.printf("[games] open %s\n", GAME_NAMES[gKind]);
   gameDraw();
 }
@@ -2079,6 +2320,12 @@ void gameDraw() {
       lastScore = gScore; lastOver = gOver;
     } }
   if (gKind == GAME_DELVE && dvScreen != DV_PLAY) { dvDrawScreen(); return; }
+  if (gKind != GAME_DELVE) {
+    if (gScreen == GS_SPLASH) { gsDrawSplash(); return; }
+    if (gScreen == GS_SCORES) { gsDrawScores(); return; }
+    if (gScreen == GS_END) { gsDrawEnd(); return; }
+    if (gOver && !gOverAt) gOverAt = millis();   // brief look at final board
+  }
   p4lcd::skipVsyncUntil = millis() + 60;   // input latency over tearing (3.6.69)
   p4lcd::Batch batch;
   p4lcd::mirrorOn = false;
@@ -2087,6 +2334,9 @@ void gameDraw() {
   // only the union (was: full 1.2MB copy+msync every tap/frame).
   static int lastDrawnKind = -2;
   p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BG, false);
+  { uint16_t a = GAME_META[gKind].accent;   // consistent accent frame (3.6.88)
+    p4lcd::fill(0, 54, p4lcd::W, 3, a, false);
+    p4lcd::fill(0, 508, p4lcd::W, 3, a, false); }
   if (gKind != lastDrawnKind) { lastDrawnKind = gKind; p4lcd::flush(0, 0, p4lcd::W, p4lcd::H); }
   else p4lcd::flush(0, 52, p4lcd::W, 456);   // play area only; header/footer static
   switch (gKind) {
@@ -2217,6 +2467,10 @@ static int pollSwipe() {
 }
 void gameTick() {
   if (gKind < 0 || gPaused) return;
+  if (gKind != GAME_DELVE && gScreen != GS_PLAY) return;
+  if (gKind != GAME_DELVE && gOver && gOverAt && millis() - gOverAt > 1100) {
+    gsRecordScore(); gScreen = GS_END; gameDraw(); return;
+  }
   uint32_t now = millis();
   if (!gOver) {
     switch (gKind) {   // swipe = same action as the direction pad
@@ -2311,6 +2565,13 @@ void gameTick() {
 
 int gameHit(int x, int y) {
   if (gKind < 0) return -1;
+  if (gKind != GAME_DELVE && gScreen != GS_PLAY) {
+    if (gScreen == GS_SCORES) return p4lcd::inBtn(gsBtnBack, x, y) ? 244 : -1;
+    if (p4lcd::inBtn(gsBtnPlay, x, y)) return 240;        // play / play again
+    if (p4lcd::inBtn(gsBtnScores, x, y)) return 241;      // scores
+    if (p4lcd::inBtn(gsBtnQuit, x, y)) return gScreen == GS_END ? 242 : 1;  // menu / close
+    return -1;
+  }
   if (gKind == GAME_DELVE && dvScreen != DV_PLAY) {
     using namespace p4lcd;
     if (dvScreen == DV_SPLASH) {
@@ -2391,6 +2652,15 @@ int gameHit(int x, int y) {
 
 void gameAct(int code) {
   if (gKind < 0) return;
+  if (gKind != GAME_DELVE && code >= 240 && code <= 244) {
+    if (code == 240) { spkToneStop(); gPrevBest = gBest[gKind];
+      gEndRecorded = false; gNewBest = false; gOverAt = 0;
+      resetGame(); gScreen = GS_PLAY; }
+    else if (code == 241) gScreen = GS_SCORES;
+    else if (code == 242) gScreen = GS_SPLASH;
+    else if (code == 244) gScreen = gOver ? GS_END : GS_SPLASH;
+    gameDraw(); return;
+  }
   if (gKind == GAME_DELVE && code >= 200) {
     switch (code) {
       case 200: dvCycleDiff(); break;
