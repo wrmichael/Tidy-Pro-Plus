@@ -33,22 +33,62 @@ static String stamp() {
   char b[32]; snprintf(b, sizeof b, "updated %02d:%02d UTC", t.tm_hour, t.tm_min);
   return b;
 }
-static bool getJson(const String& url, JsonDocument& doc, JsonDocument* filter = nullptr) {
-  HTTPClient http; http.setTimeout(12000);
+// Big bodies (157KB channels.json, ~300-station Radio Browser replies) must
+// NOT go through http.getString(): an Arduino String lives on internal heap
+// and realloc-doubling a 157KB body fails/fragment -> empty/short body ->
+// "Channels update failed" + Indiana 0 stations (Wayne photo 2026-12-22).
+// Stream chunked-decoded (writeToStream) into a PSRAM buffer instead.
+struct BigBodySink : public Stream {
+  char* buf = nullptr; size_t len = 0, cap = 0; bool oom = false;
+  ~BigBodySink() { if (buf) heap_caps_free(buf); }
+  int available() override { return 0; }
+  int read() override { return -1; }
+  int peek() override { return -1; }
+  size_t write(uint8_t c) override { return write(&c, 1); }
+  size_t write(const uint8_t* d, size_t n) override {
+    if (oom || len + n > 1048576) { oom = true; return 0; }
+    if (len + n + 1 > cap) {
+      size_t nc = cap ? cap : 16384;
+      while (nc < len + n + 1) nc *= 2;
+      char* nb = (char*)heap_caps_realloc(buf, nc, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+      if (!nb) { oom = true; return 0; }
+      buf = nb; cap = nc;
+    }
+    memcpy(buf + len, d, n); len += n; buf[len] = 0;
+    return n;
+  }
+};
+// Fetch URL body into sink (PSRAM). Returns HTTP code (negative = transport).
+static int fetchToPsram(const String& url, BigBodySink& sink, int timeoutMs = 20000) {
+  HTTPClient http; http.setTimeout(timeoutMs);
   http.setUserAgent("TheShelf/1.22 (personal board; AC9HP)");
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   WiFiClientSecure tls; tls.setInsecure(); tls.setHandshakeTimeout(10);
-  if (!http.begin(tls, url)) return false;
+  if (!http.begin(tls, url)) return -1000;
   int code = http.GET();
-  if (code != 200) { char eb[64]; tls.lastError(eb, sizeof eb);
-    Serial.printf("[ham] %s -> %d tls:%s heap %u internal %u\n", url.c_str(), code, eb,
+  if (code == 200) {
+    int wrote = http.writeToStream(&sink);   // decodes chunked encoding
+    Serial.printf("[fetch] %s -> 200, %d written, %u bytes%s\n", url.c_str(), wrote,
+                  (unsigned)sink.len, sink.oom ? " OOM/cap" : "");
+    if (sink.oom) code = -1001;
+  } else {
+    char eb[64]; tls.lastError(eb, sizeof eb);
+    Serial.printf("[fetch] %s -> %d tls:%s heap %u internal %u\n", url.c_str(), code, eb,
                   (unsigned)ESP.getFreeHeap(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
-    http.end(); return false; }
-  String body = http.getString(); http.end();   // chunked-safe (3.6.72)
-  if (!body.length()) { Serial.printf("[ham] empty body %s\n", url.c_str()); return false; }
-  DeserializationError e = filter ? deserializeJson(doc, body, DeserializationOption::Filter(*filter))
-                                  : deserializeJson(doc, body);
-  if (e) Serial.printf("[ham] bad JSON %s (%s, %u bytes)\n", url.c_str(), e.c_str(), (unsigned)body.length());
+  }
+  http.end();
+  return code;
+}
+static bool getJson(const String& url, JsonDocument& doc, JsonDocument* filter = nullptr,
+                    int* codeOut = nullptr, size_t* bytesOut = nullptr) {
+  BigBodySink sink;
+  int code = fetchToPsram(url, sink, 20000);
+  if (codeOut) *codeOut = code;
+  if (bytesOut) *bytesOut = sink.len;
+  if (code != 200 || !sink.len) return false;
+  DeserializationError e = filter ? deserializeJson(doc, sink.buf, sink.len, DeserializationOption::Filter(*filter))
+                                  : deserializeJson(doc, sink.buf, sink.len);
+  if (e) Serial.printf("[ham] bad JSON %s (%s, %u bytes)\n", url.c_str(), e.c_str(), (unsigned)sink.len);
   return !e;
 }
 static String field(JsonVariantConst o, std::initializer_list<const char*> keys) {
@@ -703,6 +743,7 @@ static String urlEncode(const String& v) {
   }
   return out;
 }
+static std::vector<RadioStation> s_channels;   // defined with channels file below
 static void radioTask(void*) {
   String q = s_radioQuery;
   String path = "/json/stations/search?limit=300&order=clickcount&reverse=true&hidebroken=true&codec=MP3&bitrateMin=24";
@@ -711,12 +752,13 @@ static void radioTask(void*) {
   else if (q.startsWith("state:")) path += "&state=" + urlEncode(q.substring(6)) + "&state_exact=true&countrycode=US";
   const char* mirrors[] = {"de1.api.radio-browser.info", "de2.api.radio-browser.info", "nl1.api.radio-browser.info"};
   std::vector<RadioStation> out;
+  int lastCode = 0; size_t lastBytes = 0;
   for (auto host : mirrors) {
     JsonDocument f;
     f[0]["name"] = true; f[0]["url_resolved"] = true; f[0]["url"] = true;
     f[0]["bitrate"] = true; f[0]["country"] = true; f[0]["codec"] = true;
     JsonDocument j(&psAlloc);
-    if (!getJson(String("https://") + host + path, j, &f) || !j.is<JsonArray>()) continue;
+    if (!getJson(String("https://") + host + path, j, &f, &lastCode, &lastBytes) || !j.is<JsonArray>()) continue;
     for (JsonVariantConst st : j.as<JsonArrayConst>()) {
       RadioStation r;
       r.name = field(st, {"name"});
@@ -734,11 +776,25 @@ static void radioTask(void*) {
     }
     if (!out.empty()) break;
   }
+  bool localFallback = false;
+  if (out.empty()) {
+    // Offline/failed directory: serve the matching slice of the SD channels
+    // file (info = category, e.g. "Indiana") instead of an empty screen.
+    String want = q.startsWith("state:") ? q.substring(6)
+                : q.startsWith("tag:") ? q.substring(4) : String();
+    if (want.length()) {
+      std::lock_guard<std::mutex> lk(s_mx);
+      for (auto& r : s_channels)
+        if (r.info.equalsIgnoreCase(want)) out.push_back(r);
+      localFallback = !out.empty();
+    }
+  }
   {
     std::lock_guard<std::mutex> lk(s_mx);
     if (!out.empty()) s_radio = out;
-    s_radioStatus = out.empty() ? "Radio Browser fetch failed - showing built-in list"
-                                : String((int)out.size()) + " stations (Radio Browser)";
+    s_radioStatus = out.empty()
+        ? "Radio Browser failed (HTTP " + String(lastCode) + ", " + String((unsigned)lastBytes) + "B)"
+        : String((int)out.size()) + (localFallback ? " stations (SD channels)" : " stations (Radio Browser)");
     s_radioVer++;
   }
   Serial.printf("[radio] %s -> %u stations\n", q.c_str(), (unsigned)out.size());
@@ -762,12 +818,11 @@ String radioStatus() { std::lock_guard<std::mutex> lk(s_mx); return s_radioStatu
 // ---- Common channels file: radio/channels.json in the GitHub repo,
 // downloaded to SD /Radio/channels.json. Edit it on the card or in the repo
 // (Update list button re-downloads). Format: [{"name","url","info"},...]
-static std::vector<RadioStation> s_channels;
-static bool parseChannelsText(const String& text, std::vector<RadioStation>& out) {
+static bool parseChannelsText(const char* text, size_t len, std::vector<RadioStation>& out) {
   JsonDocument f;
   f[0]["name"] = true; f[0]["url"] = true; f[0]["info"] = true;
   JsonDocument j(&psAlloc);
-  if (deserializeJson(j, text, DeserializationOption::Filter(f)) || !j.is<JsonArray>()) return false;
+  if (deserializeJson(j, text, len, DeserializationOption::Filter(f)) || !j.is<JsonArray>()) return false;
   out.clear();
   for (JsonVariantConst st : j.as<JsonArrayConst>()) {
     RadioStation r;
@@ -781,9 +836,9 @@ static bool parseChannelsText(const String& text, std::vector<RadioStation>& out
   }
   return !out.empty();
 }
-static bool parseChannels(const String& text) {
+static bool parseChannels(const char* text, size_t len) {
   std::vector<RadioStation> out;
-  if (!parseChannelsText(text, out)) return false;
+  if (!parseChannelsText(text, len, out)) return false;
   std::lock_guard<std::mutex> lk(s_mx);
   s_channels = out;
   s_radioStatus = String((int)out.size()) + " channels from SD /Radio/channels.json";
@@ -791,13 +846,16 @@ static bool parseChannels(const String& text) {
   return true;
 }
 void radioLoadChannels() {
-  if (!store || !store->exists("/Radio/channels.json")) return;
+  if (!store) return;
+  FsGuard g;
+  if (!store->exists("/Radio/channels.json")) return;
   File cf = store->open("/Radio/channels.json", FILE_READ);
   if (!cf) return;
-  String text;
-  while (cf.available() && text.length() < 524288) text += (char)cf.read();
+  BigBodySink sink; uint8_t chunk[4096];
+  while (cf.available()) { int n = cf.read(chunk, sizeof chunk); if (n <= 0) break; sink.write(chunk, n); }
   cf.close();
-  if (parseChannels(text)) Serial.printf("[radio] channels loaded from SD (%u bytes)\n", (unsigned)text.length());
+  if (parseChannels(sink.buf ? sink.buf : "", sink.len))
+    Serial.printf("[radio] channels loaded from SD (%u bytes)\n", (unsigned)sink.len);
 }
 // Is this stream alive? Raw GET (Range) and check the status line only;
 // never downloads the stream itself. 200/206 = active.
@@ -855,14 +913,10 @@ static void channelsTask(void*) {
   // (bad entries, duplicates, streams that don't answer), save the pruned
   // list to SD, and show it.
   const char* url = "https://raw.githubusercontent.com/wrmichael/Tidy-Pro-Plus/main/radio/channels.json";
-  HTTPClient http; http.setTimeout(15000);
-  http.setUserAgent("TheShelf/1.22 (personal board; AC9HP)");
-  WiFiClientSecure tls; tls.setInsecure(); tls.setHandshakeTimeout(10);
-  String text;
-  if (http.begin(tls, url) && http.GET() == 200) text = http.getString();
-  http.end();
+  BigBodySink sink;
+  int httpCode = fetchToPsram(url, sink, 30000);
   std::vector<RadioStation> fetched;
-  bool ok = text.length() > 2 && parseChannelsText(text, fetched);
+  bool ok = httpCode == 200 && sink.len > 2 && parseChannelsText(sink.buf, sink.len, fetched);
   int removed = 0;
   if (ok) {
     std::vector<RadioStation> alive;
@@ -877,7 +931,7 @@ static void channelsTask(void*) {
     if (!alive.empty()) {
       fetched = alive;
       if (store) {
-        mkdirs("/Radio");
+        FsGuard g; mkdirs("/Radio");
         File cf = store->open("/Radio/channels.json", FILE_WRITE);
         if (cf) { cf.print(channelsJson(fetched)); cf.close(); }
       }
@@ -890,10 +944,12 @@ static void channelsTask(void*) {
   }
   if (!ok) {
     std::lock_guard<std::mutex> lk(s_mx);
-    s_radioStatus = "Channels update failed - keeping SD/built-in list";
+    s_radioStatus = "Channels update failed (HTTP " + String(httpCode) + ", " +
+                    String((unsigned)sink.len) + "B) - keeping SD list";
     s_radioVer++;
   }
-  Serial.printf("[radio] channels update %s, %d removed\n", ok ? "ok" : "FAILED", removed);
+  Serial.printf("[radio] channels update %s (HTTP %d, %u bytes), %d removed\n",
+                ok ? "ok" : "FAILED", httpCode, (unsigned)sink.len, removed);
   s_radioBusy = false;
   vTaskDelete(nullptr);
 }
@@ -911,9 +967,9 @@ std::vector<RadioStation> radioChannels() { std::lock_guard<std::mutex> lk(s_mx)
 // page only; an FM tuner board could tune these later.
 static std::vector<LocalFm> s_localFm;
 static String s_localArea;
-static bool parseLocalFmText(const String& text, std::vector<LocalFm>& out, String& area) {
+static bool parseLocalFmText(const char* text, size_t len, std::vector<LocalFm>& out, String& area) {
   JsonDocument j(&psAlloc);
-  if (deserializeJson(j, text) || !j["stations"].is<JsonArray>()) return false;
+  if (deserializeJson(j, text, len) || !j["stations"].is<JsonArray>()) return false;
   area = field(j, {"area"});
   out.clear();
   for (JsonVariantConst st : j["stations"].as<JsonArrayConst>()) {
@@ -924,9 +980,9 @@ static bool parseLocalFmText(const String& text, std::vector<LocalFm>& out, Stri
   }
   return !out.empty();
 }
-static bool parseLocalFm(const String& text) {
+static bool parseLocalFm(const char* text, size_t len) {
   std::vector<LocalFm> out; String area;
-  if (!parseLocalFmText(text, out, area)) return false;
+  if (!parseLocalFmText(text, len, out, area)) return false;
   std::lock_guard<std::mutex> lk(s_mx);
   s_localFm = out; s_localArea = area; s_radioVer++;
   return true;
@@ -936,25 +992,27 @@ void localFmLoad() {
   FsGuard g;
   File cf = store->open("/Radio/local-fm.json", FILE_READ);
   if (!cf) return;
-  String text;
-  while (cf.available() && text.length() < 65536) text += (char)cf.read();
+  BigBodySink sink; uint8_t chunk[4096];
+  while (cf.available()) { int n = cf.read(chunk, sizeof chunk); if (n <= 0) break; sink.write(chunk, n); }
   cf.close();
-  if (parseLocalFm(text)) Serial.printf("[radio] local FM loaded from SD (%u bytes)\n", (unsigned)text.length());
+  if (parseLocalFm(sink.buf ? sink.buf : "", sink.len))
+    Serial.printf("[radio] local FM loaded from SD (%u bytes)\n", (unsigned)sink.len);
 }
 static void localFmTask(void*) {
   const char* url = "https://raw.githubusercontent.com/wrmichael/Tidy-Pro-Plus/main/radio/local-fm.json";
-  HTTPClient http; http.setTimeout(15000);
-  http.setUserAgent("TheShelf/1.22 (personal board; AC9HP)");
-  WiFiClientSecure tls; tls.setInsecure(); tls.setHandshakeTimeout(10);
-  String text;
-  if (http.begin(tls, url) && http.GET() == 200) text = http.getString();
-  http.end();
+  BigBodySink sink;
+  int httpCode = fetchToPsram(url, sink, 20000);
   std::vector<LocalFm> out; String area;
-  if (text.length() > 2 && parseLocalFmText(text, out, area)) {
+  if (httpCode == 200 && sink.len > 2 && parseLocalFmText(sink.buf, sink.len, out, area)) {
     if (store) { FsGuard g; mkdirs("/Radio");
       File cf = store->open("/Radio/local-fm.json", FILE_WRITE);
-      if (cf) { cf.print(text); cf.close(); } }
-    parseLocalFm(text);
+      if (cf) { cf.write((const uint8_t*)sink.buf, sink.len); cf.close(); } }
+    parseLocalFm(sink.buf, sink.len);
+  } else {
+    std::lock_guard<std::mutex> lk(s_mx);
+    s_radioStatus = "Local list update failed (HTTP " + String(httpCode) + ", " +
+                    String((unsigned)sink.len) + "B)";
+    s_radioVer++;
   }
   s_radioBusy = false;
   vTaskDelete(nullptr);
