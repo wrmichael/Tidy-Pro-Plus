@@ -11,6 +11,9 @@ This manual covers only the **Waveshare ESP32-P4-WIFI6-Touch-LCD-7B** build.
 Other boards (Heltec V3/V4, Seeed XIAO) are covered in the main
 [README](README.md).
 
+*Screenshots in this manual are clean renders matching the Shelf UI
+layout, colours and text.*
+
 ---
 
 ## Contents
@@ -194,6 +197,10 @@ firmware small and lets content update without reflashing.
 
 ## 7. The Shelf — home screen
 
+![The Shelf home screen — clock/calendar card, Apps rail and music bar](docs/images/home-clock.png)
+
+*Home screen: rotating card, Apps rail on the right, music bar along the bottom.*
+
 - A **card carousel** rotates through pages: clock/calendar, weather,
   temperature (outside temp big, CPU die temp small and labelled
   approximate), **Ham Clock** (UTC + band-condition tiles; tap for full
@@ -210,6 +217,10 @@ firmware small and lets content update without reflashing.
   play/pause. No speech recognition.
 
 ## 8. Music, radio and audio
+
+![Internet Radio with analog signal meter](docs/images/radio.png)
+
+*Internet Radio channel list with the analog signal meter.*
 
 ### Songs
 Lists Music + MIDI + Opus recursively; browse All / Artists / Albums /
@@ -261,6 +272,10 @@ Premium account and is being considered; nothing to configure today.)
 
 ## 11. Weather, news and daily cards
 
+![Temperature card](docs/images/temperature.png)
+
+*Temperature card: outside temperature from the weather service, CPU die temperature small and labelled approximate.*
+
 - **Weather:** outside temperature and forecast from Open-Meteo (set your
   **Weather ZIP** in Settings), animated radar (tiles cached in `/Radar/`),
   NOAA weather-radio stream, and NWS severe-weather alerts with an alarm
@@ -276,6 +291,10 @@ Premium account and is being considered; nothing to configure today.)
 ## 12. Ham Tools
 
 Apps → **Ham Tools**:
+
+![Ham Clock home-screen card](docs/images/ham-clock-card.png)
+
+*Ham Clock also appears as a home-screen card — tap it for the full propagation screen.*
 
 - **Ham Clock / Propagation:** UTC clock, solar indices and a graphical
   green/yellow/red band-conditions table (NOAA SWPC). Also a home-screen
@@ -294,6 +313,10 @@ Apps → **Ham Tools**:
 
 ## 13. Games
 
+![Games menu](docs/images/games.png)
+
+*Games menu — 30 games over two pages; most support hold-and-drag steering.*
+
 Apps → **Games**: 30 games over two pages, each with drawn icons, score and
 best-score saved. Snake, Breakout, 2048, Minesweeper, Memory Pairs,
 Callsign Copy (Morse), Maze Muncher, Asteroids, Deep Delve (dungeon crawler
@@ -309,6 +332,10 @@ finger-down for responsiveness. Audio games show an **Unmute** button if the
 speaker is off.
 
 ## 14. Visualizers
+
+![Roller Coaster visualizer](docs/images/roller-coaster.png)
+
+*Roller Coaster visualizer with SomaFM playing; the fps counter is top-left.*
 
 Music-synced and voice visualizers, including Aurora Ribbons, Spectrum Wave,
 Particle Flow, Radial Spectrum, Time Vortex, Roller Coaster, AC9HP Cube,
@@ -326,6 +353,10 @@ Particles / Wave) driven by the microphone.
   digi decoder).
 
 ## 15. Settings, themes and resets
+
+![Settings — System](docs/images/settings-system.png)
+
+*Settings → System: Reboot, Reset settings, Master Reset, and update check/install.*
 
 Settings is categorized (Wi-Fi, Display, Audio, Ham, System, …):
 
