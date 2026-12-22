@@ -568,6 +568,39 @@ inline void lineAA(float x0,float y0,float x1,float y1,uint16_t c,float width=2.
   discAA(x0,y0,r,c); discAA(x1,y1,r,c);          // round caps
   flush((int)min(x0,x1)-4,(int)min(y0,y1)-4,(int)fabsf(dx)+9,(int)fabsf(dy)+9);
 }
+inline void triAA(float x0,float y0,float x1,float y1,float x2,float y2,uint16_t c){
+  // Scanline filled triangle (3.6.74): span-fill the interior, blend only
+  // the 1px edges, full clipping via spanFill/pxBlend. Added for Maze
+  // Muncher's mouth: the old mouth was two thick lineAA strokes bounding
+  // the wedge, whose dark bands + round caps read as blue "lips" in both
+  // the Games icon and the in-game sprite (Wayne 2026-12-22). Filling the
+  // wedge itself with the background colour cuts a plain wedge mouth.
+  std::lock_guard<std::recursive_mutex> lk(drawLock());
+  if(!fb||!isfinite(x0)||!isfinite(y0)||!isfinite(x1)||!isfinite(y1)||!isfinite(x2)||!isfinite(y2))return;
+  float qx[3]={x0,x1,x2}, qy[3]={y0,y1,y2};
+  float yMin=qy[0],yMax=qy[0],xMin=qx[0],xMax=qx[0];
+  for(int i=1;i<3;i++){ if(qy[i]<yMin)yMin=qy[i]; if(qy[i]>yMax)yMax=qy[i];
+                        if(qx[i]<xMin)xMin=qx[i]; if(qx[i]>xMax)xMax=qx[i]; }
+  int ya=(int)ceilf(yMin), yb=(int)floorf(yMax);
+  for(int y=ya;y<=yb;y++){
+    if(y<0||y>=H)continue;
+    float fx0=1e9f,fx1=-1e9f;
+    for(int e=0;e<3;e++){
+      int f=(e+1)%3;
+      float ey0=qy[e],ey1=qy[f];
+      if((y<ey0&&y<ey1)||(y>ey0&&y>ey1))continue;
+      float den=ey1-ey0;
+      float x=den!=0?qx[e]+(y-ey0)/den*(qx[f]-qx[e]):qx[e];
+      if(x<fx0)fx0=x; if(x>fx1)fx1=x;
+    }
+    if(fx1<fx0)continue;
+    int xa=(int)ceilf(fx0), xb=(int)floorf(fx1);
+    spanFill(fb+(size_t)y*W,xa+1,xb-1,c);
+    pxBlend(xa-1,y,c,(int)((fx0-(xa-1))*255)); pxBlend(xa,y,c,200);
+    pxBlend(xb+1,y,c,(int)(((xb+1)-fx1)*255)); pxBlend(xb,y,c,200);
+  }
+  flush((int)xMin-2,(int)yMin-2,(int)(xMax-xMin)+5,(int)(yMax-yMin)+5);
+}
 inline void roundRect(int x,int y,int w,int h,int rad,uint16_t c){
   // Scanline rounded rect (3.6.65): the old version stamped full discs at the
   // corners, so an inset face left visible EDGE crescents/circles inside

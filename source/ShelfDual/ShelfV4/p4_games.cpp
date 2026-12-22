@@ -906,8 +906,13 @@ static void drawNewGame() {
         discAA(fx,fy,12,0xFFE0);
         static const int MDX[4]={0,-1,1,0},MDY[4]={-1,0,0,1};
         float mouth=4+5*fabsf(sinf(millis()*0.012f));
-        lineAA(fx,fy,fx+MDX[mzDir]*13-MDY[mzDir]*mouth,fy+MDY[mzDir]*13-MDX[mzDir]*mouth,0x0841,7);
-        lineAA(fx,fy,fx+MDX[mzDir]*13+MDY[mzDir]*mouth,fy+MDY[mzDir]*13+MDX[mzDir]*mouth,0x0841,7);
+        // Plain wedge mouth (3.6.74): fill the wedge with the maze
+        // background. The old pair of thick dark lineAA strokes left dark
+        // bands + round-cap circles at the mouth corners ("lips", Wayne
+        // 2026-12-22). Tip just past the rim (14 > r12) so the cut reaches
+        // the edge; still short of the next cell's wall face (15 away).
+        triAA(fx,fy,fx+MDX[mzDir]*14-MDY[mzDir]*mouth*1.08f,fy+MDY[mzDir]*14-MDX[mzDir]*mouth*1.08f,
+                    fx+MDX[mzDir]*14+MDY[mzDir]*mouth*1.08f,fy+MDY[mzDir]*14+MDX[mzDir]*mouth*1.08f,::BG);  // ::BG = games bg (p4lcd::BG differs)
         const uint16_t GC[4]={0xF800,0xF81F,0x07FF,0xFD20};
         for(int i=0;i<4;i++){float px=MZ_X+lerpCell(mzPGX[i],mzGX[i])*MZ_C,py=MZ_Y+lerpCell(mzPGY[i],mzGY[i])*MZ_C;
           roundRect(px+3,py+3,22,22,9,mzFright?0x001F:GC[i]);
