@@ -1,6 +1,6 @@
 # Tidy Pro Plus — ESP32-P4 7″ Touch Board Manual
 
-**Version covered: TidyOS Pro 3.6.72 / The Shelf 1.22.46**
+**Version covered: TidyOS Pro 3.6.77 / The Shelf 1.22.51**
 
 > **By Charles KD8WKY** — original Tidy Pro Plus / TidyOS Pro / The Shelf.
 > **Additional enhancements by AC9HP** — the P4 Shelf expansion described here
@@ -315,21 +315,36 @@ Apps → **Ham Tools**:
 
 ![Games menu](docs/images/games.png)
 
-*Games menu — 30 games over two pages; most support hold-and-drag steering.*
+*Games menu — 31 games over two pages; most support hold-and-drag steering.*
 
-Apps → **Games**: 30 games over two pages, each with drawn icons, score and
+Apps → **Games**: 31 games over two pages, each with drawn icons, score and
 best-score saved. Snake, Breakout, 2048, Minesweeper, Memory Pairs,
 Callsign Copy (Morse), Maze Muncher, Asteroids, Deep Delve (dungeon crawler
 with Hobbit/Ranger/Balrog difficulty, fog of war, torches/lanterns),
 Invaders, Pong, Simon Says, Falling Blocks, Frog Hop (with an "AI plays"
 mode), Missile Cmd, Blackjack, Lunar Lander, Lights Out, Connect Four,
 Whack-a-Pig, Centipede, Star Defender, Sokoban, Reversi, Tic-Tac-Toe,
-Dice Yahtzee, Hangman, Flappy, Bomber, Doodle Hop.
+Dice Yahtzee, Hangman, Flappy, Bomber, Doodle Hop, Pig Hop (flying pig:
+road, a safe REST break, then the river to the sty pens; 2 flights per
+level skip ahead 3 rows, but hawks swoop at a flying pig — steer clear).
 
 Controls: tap pads, and **hold-and-drag / swipe steering** in games where it
 makes sense (Maze Muncher, Snake, Asteroids, Deep Delve, etc.). Games act on
 finger-down for responsiveness. Audio games show an **Unmute** button if the
 speaker is off.
+
+**Game music & sound effects:** opening a game starts classical MIDI tunes
+(Ode to Joy, Für Elise, Canon in D, Moonlight Sonata, Gymnopédie, Turkish
+March, Greensleeves, Minuet in G, Eine kleine Nachtmusik, Vivaldi's Spring)
+looping through the speaker at the speaker volume, with arcade sound
+effects (coin on scoring, zap when firing, win/lose jingles) mixed over
+the top. The tunes live on the SD card in `/Games/music/` — they download
+from GitHub automatically the first time (like visualizer presets), so
+they cost no firmware space; you can also drop your own `.mid` files in
+that folder. No card / no download: sound effects fall back to built-in
+beeps. The **Music: ON/OFF** button in each game toggles it (saved);
+Callsign Copy and Simon Says stay music-free so their tones are clear.
+Music stops when you close the game.
 
 ## 14. Visualizers
 
@@ -447,7 +462,7 @@ screen edges at boot.
 
 ## 18. Known limits
 
-Honest status as of 3.6.72 / Shelf 1.22.46:
+Honest status as of 3.6.77 / Shelf 1.22.51:
 
 - **SMB shares** are host-tested against Samba; **real Windows shares are
   not yet confirmed** on hardware. Read-only only.
@@ -469,12 +484,12 @@ Honest status as of 3.6.72 / Shelf 1.22.46:
   This fork exists with his permission; please credit him first.
 - **AC9HP (Wayne)** — P4 Shelf enhancements in this fork: radio/SWL/KiwiSDR,
   SMB, media shelves and upload pipeline, eQSL, books/TTS, weather and daily
-  cards, Ham Tools, Morse Trainer, digi decoder, 30 games, visualizers and
+  cards, Ham Tools, Morse Trainer, digi decoder, 31 games, visualizers and
   controls, Color of the Day, Ham Clock card, safe mode and recovery work.
 - Upstream libraries and data sources are credited in the source tree
   (Open-Meteo, NOAA SWPC, Radio Browser, RainViewer, LibriVox, Project
   Gutenberg, eQSL.cc, SomaFM and the stations themselves).
 
-*Manual for TidyOS Pro 3.6.72 / The Shelf 1.22.46 on the Waveshare
+*Manual for TidyOS Pro 3.6.77 / The Shelf 1.22.51 on the Waveshare
 ESP32-P4-WIFI6-Touch-LCD-7B. If the device disagrees with this manual,
 believe the device and file an issue.*

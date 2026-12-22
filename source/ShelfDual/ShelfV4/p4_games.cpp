@@ -22,7 +22,7 @@ static const uint16_t BLACK = 0x0000;
 static const uint16_t BG = 0x0841, PLATE = 0x10A2, FACE = 0x2124, INK = 0xE7DF,
                       EDGE = 0x3A6B, ACCENT = 0x07E8, DIM = 0x8C71, WARN = 0xFD20;
 static const p4lcd::Btn bRestart = {24, 516, 180, 64}, bAux = {220, 516, 200, 64}, bAux2 = {436, 516, 180, 64},
-                       bCloseG = {860, 516, 140, 64};
+                       bCloseG = {860, 516, 140, 64}, bMusic = {632, 516, 212, 64};
 // direction pad (Snake / 2048)
 static const p4lcd::Btn padBtn[4] = {{856, 116, 96, 84}, {748, 208, 96, 84},
                                      {964 - 96, 208, 96, 84}, {856, 300, 96, 84}};  // up left right down
@@ -31,7 +31,7 @@ static const char* GAME_NAMES[GAME_KINDS] = {"Snake", "Breakout", "2048",
   "Deep Delve", "Invaders", "Pong", "Simon Says", "Falling Blocks", "Frog Hop",
   "Missile Cmd", "Blackjack", "Lunar Lander", "Lights Out", "Connect Four",
   "Whack-a-Pig", "Centipede", "Star Defender", "Sokoban", "Reversi",
-  "Tic-Tac-Toe", "Dice Yahtzee", "Hangman", "Flappy", "Bomber", "Doodle Hop"};
+  "Tic-Tac-Toe", "Dice Yahtzee", "Hangman", "Flappy", "Bomber", "Doodle Hop", "Pig Hop"};
 
 static int gKind = -1;
 static bool gOver = false, gWon = false, gPaused = false;
@@ -350,13 +350,13 @@ static void mzStep(){ mzPPX=mzPX;mzPPY=mzPY;for(int i=0;i<4;i++){mzPGX[i]=mzGX[i
     } }
 }
 // ---------- Asteroids ----------
-struct Rock{float x,y,vx,vy;int r;bool on;}; static Rock asRock[24];
+struct Rock{float x,y,vx,vy;int r;bool on;int seed;float rot,spin;}; static Rock asRock[24];
 struct Shot{float x,y,vx,vy;int life;bool on;}; static Shot asShot[8];
 static float asX,asY,asVX,asVY,asAng; static int asLives,asWave; static uint32_t asFrameAt=0,asInvuln=0;
 static void asSpawn(int n){if(n>10)n=10;int made=0;   // cap wave size (3.6.69 freeze audit)
   for(auto&r:asRock){if(made>=n)break;if(r.on)continue;
   r.x=rnd(900)+60;r.y=rnd(360)+90;if(fabsf(r.x-asX)<160)r.x+=300;
-  float a=rnd(628)/100.0f,sp=0.7f+rnd(12)/10.0f;r.vx=cosf(a)*sp;r.vy=sinf(a)*sp;r.r=42;r.on=true;made++;}}
+  float a=rnd(628)/100.0f,sp=0.7f+rnd(12)/10.0f;r.vx=cosf(a)*sp;r.vy=sinf(a)*sp;r.r=42;r.on=true;r.seed=rnd(100000);r.rot=rnd(628)/100.0f;r.spin=(rnd(21)-10)/400.0f;made++;}}
 static void asReset(){asX=380;asY=280;asVX=asVY=0;asAng=-1.57f;asLives=3;asWave=1;
   for(auto&r:asRock)r.on=false;for(auto&s:asShot)s.on=false;asSpawn(4);asInvuln=millis()+2000;asFrameAt=millis();}
 static void asFire(){for(auto&s:asShot)if(!s.on){s.x=asX+cosf(asAng)*20;s.y=asY+sinf(asAng)*20;
@@ -364,7 +364,7 @@ static void asFire(){for(auto&s:asShot)if(!s.on){s.x=asX+cosf(asAng)*20;s.y=asY+
 static void asStep(){asX+=asVX;asY+=asVY;asVX*=0.995f;asVY*=0.995f;
   if(asX<24)asX=740;if(asX>740)asX=24;if(asY<64)asY=500;if(asY>500)asY=64;
   int alive=0;
-  for(auto&r:asRock){if(!r.on)continue;alive++;r.x+=r.vx;r.y+=r.vy;
+  for(auto&r:asRock){if(!r.on)continue;alive++;r.x+=r.vx;r.y+=r.vy;r.rot+=r.spin;
     if(r.x<0)r.x=760;if(r.x>760)r.x=0;if(r.y<50)r.y=510;if(r.y>510)r.y=50;
     if(millis()>asInvuln&&fabsf(r.x-asX)<r.r&&fabsf(r.y-asY)<r.r){
       if(--asLives<=0){gOver=true;gMsg="Ship lost - tap Restart";saveBest();return;}
@@ -372,7 +372,7 @@ static void asStep(){asX+=asVX;asY+=asVY;asVX*=0.995f;asVY*=0.995f;
   for(auto&s:asShot){if(!s.on)continue;s.x+=s.vx;s.y+=s.vy;if(--s.life<=0){s.on=false;continue;}
     for(auto&r:asRock){if(r.on&&fabsf(r.x-s.x)<r.r&&fabsf(r.y-s.y)<r.r){s.on=false;gScore+=r.r>30?20:r.r>18?50:100;
       if(r.r>16){int nr=r.r/2;float vx=r.vx,vy=r.vy,x=r.x,y=r.y;r.r=nr;r.vx=-vy*1.4f;r.vy=vx*1.4f;
-        for(auto&q:asRock)if(!q.on){q={x,y,vy*1.4f,-vx*1.4f,nr,true};break;}}
+        for(auto&q:asRock)if(!q.on){q={x,y,vy*1.4f,-vx*1.4f,nr,true,rnd(100000),rnd(628)/100.0f,(rnd(21)-10)/300.0f};break;}}
       else r.on=false;break;}}}
   if(!alive){asWave++;gMsg="Wave "+String(asWave);asSpawn(3+asWave>10?10:3+asWave);}
 }
@@ -624,6 +624,135 @@ static void fgMove(int dx,int dy){fgX+=dx;fgY+=dy;if(fgX<0)fgX=0;if(fgX>12)fgX=1
   if(fgY<=0){fgHome++;gScore+=200;fgX=6;fgY=11;gMsg="Home! "+String(fgHome);
     if(fgHome>=5){gOver=true;gWon=true;gMsg="All frogs home!";saveBest();}return;}
   gScore+=dy<0?10:0;fgStep();}
+// ---------- Pig Hop (Wayne 2026-12-22) ----------
+// Frogger-style flying pig: road, then a safe REST break, then the river,
+// then the sty pens. Detailed drawn tiles (grass/asphalt/water/mud with
+// speckle, dashes, waves, fences). The pig has wings: 2 flights per level,
+// a flight skips ahead 3 rows in the air (steer left/right while airborne)
+// but hawks swoop at a flying pig - get caught and lose a life.
+static const int PH_X=24,PH_Y=64,PH_COLS=13,PH_CW=54,PH_ROWS=11,PH_RH=39;
+static float phPX; static int phRow,phLives,phLevel,phHomeMask,phFlights,phFace;
+static bool phFlying; static float phFlyT,phFlyFromY,phFlyToY; static int phFlyToRow;
+static uint32_t phFrameAt=0;
+struct Hawk{float x,y,vx,baseY;bool on;}; static Hawk phHawk[2];
+static float phRowCY(int r){return PH_Y+r*PH_RH+PH_RH/2.0f;}
+static int phPenCX(int i){return PH_X+70+i*140;}   // 5 sty pens
+// lanes: row -> dir, speed px/33ms tick, spacing, length, kind
+// road rows 6..9 kinds 0 car 1 truck 2 tractor 3 bus; river 1..4: 0 log 1 turtles
+struct PhLane{int dir;float speed;int spacing,len,kind;};
+static PhLane phLane(int row){
+  float lv=1.0f+(phLevel-1)*0.16f;
+  switch(row){
+    case 1: return { 1,1.5f*lv,320,190,0};
+    case 2: return {-1,1.9f*lv,300,118,1};
+    case 3: return { 1,2.3f*lv,340,210,0};
+    case 4: return {-1,1.6f*lv,310,170,0};
+    case 6: return {-1,3.4f*lv,330,150,3};
+    case 7: return { 1,2.6f*lv,300,92,0};
+    case 8: return {-1,3.0f*lv,350,150,1};
+    case 9: return { 1,2.2f*lv,290,86,2};
+    default: return {1,0,300,0,0};
+  }
+}
+static float phLaneOff(int row){   // px travelled, wrapped to spacing
+  PhLane L=phLane(row); if(!L.speed)return 0;
+  double px=(double)millis()/33.0*L.speed*L.dir;
+  double m=fmod(px,(double)L.spacing); if(m<0)m+=L.spacing; return (float)m;
+}
+// object left edges in a lane (draw + collision share this)
+static int phLaneObjs(int row,float* xs,int maxN){
+  PhLane L=phLane(row); float off=phLaneOff(row); int n=0;
+  for(float x=PH_X-L.len+off-L.spacing;x<PH_X+PH_COLS*PH_CW&&n<maxN;x+=L.spacing)xs[n++]=x;
+  return n;
+}
+static bool phOnPlatform(){   // river: log/turtles under pig centre?
+  if(phRow<1||phRow>4)return true;
+  PhLane L=phLane(phRow); float xs[6]; int n=phLaneObjs(phRow,xs,6);
+  for(int i=0;i<n;i++)if(phPX>xs[i]+6&&phPX<xs[i]+L.len-6)return true;
+  return false;
+}
+static bool phHitVehicle(){
+  if(phRow<6||phRow>9)return false;
+  PhLane L=phLane(phRow); float xs[6]; int n=phLaneObjs(phRow,xs,6);
+  for(int i=0;i<n;i++)if(phPX+18>xs[i]&&phPX-18<xs[i]+L.len)return true;
+  return false;
+}
+static void phRespawn(){phPX=PH_X+6*PH_CW+PH_CW/2;phRow=10;phFlying=false;
+  for(auto&h:phHawk)h.on=false;}
+static void phReset(){phLives=3;phLevel=1;phHomeMask=0;phFlights=2;phFace=1;
+  phRespawn();phFrameAt=millis();gMsg="Cross the road, rest, ride the river!";}
+static void phDie(const char* why){
+  if(--phLives<=0){gOver=true;gMsg=String(why)+" Game over - Restart";saveBest();}
+  else{gMsg=String(why)+" "+String(phLives)+" pigs left";phRespawn();}
+}
+static void phHomeCheck(){
+  int best=-1,bd=10000;
+  for(int i=0;i<5;i++){int d=abs((int)phPX-phPenCX(i));if(d<bd){bd=d;best=i;}}
+  if(bd>46||(phHomeMask&(1<<best))){phDie("Missed the sty pen!");return;}
+  phHomeMask|=1<<best;gScore+=200;
+  if(phHomeMask==31){phLevel++;phHomeMask=0;phFlights=2;gScore+=500;
+    if(phLives<5)phLives++;
+    gMsg="Level "+String(phLevel)+" - flights refilled!";}
+  else gMsg="Home! "+String(__builtin_popcount(phHomeMask))+"/5 in the sty";
+  phRespawn();
+}
+static void phLand(){   // after a hop or a flight
+  if(phRow<=0){phHomeCheck();return;}
+  if(phHitVehicle()){phDie("Squished!");return;}
+  if(phRow>=1&&phRow<=4&&!phOnPlatform()){phDie("Splash!");return;}
+}
+static void phMove(int dx,int dy){
+  if(phFlying){   // steer in the air
+    if(dx){phPX+=dx*27;phFace=dx;
+      if(phPX<PH_X+24)phPX=PH_X+24;if(phPX>PH_X+PH_COLS*PH_CW-24)phPX=PH_X+PH_COLS*PH_CW-24;}
+    return;
+  }
+  if(dx){phPX+=dx*PH_CW;phFace=dx;
+    if(phPX<PH_X+24)phPX=PH_X+24;if(phPX>PH_X+PH_COLS*PH_CW-24)phPX=PH_X+PH_COLS*PH_CW-24;}
+  if(dy){int nr=phRow+dy;if(nr<0)nr=0;if(nr>10)nr=10;
+    if(dy<0&&nr<phRow)gScore+=10;phRow=nr;}
+  phLand();
+}
+static void phFly(){
+  if(gOver||phFlying)return;
+  if(phFlights<=0){gMsg="No flights left this level!";return;}
+  if(phRow<=0)return;
+  phFlights--;phFlying=true;phFlyT=0;
+  phFlyFromY=phRowCY(phRow);phFlyToRow=phRow-3;if(phFlyToRow<0)phFlyToRow=0;
+  phFlyToY=phRowCY(phFlyToRow);
+  // a hawk (two from level 3) swoops at the flying pig
+  int nh=phLevel>=3?2:1;
+  for(int i=0;i<2;i++){phHawk[i].on=i<nh;
+    if(phHawk[i].on){int side=(phPX<PH_X+351)?1:-1;   // come from far side
+      phHawk[i].x=side>0?PH_X+PH_COLS*PH_CW+40:PH_X-40;
+      phHawk[i].vx=(side>0?-1:1)*(6.5f+phLevel*0.5f+i*1.3f);
+      phHawk[i].baseY=(phFlyFromY+phFlyToY)/2-46+(i?34:-10);
+      phHawk[i].y=phHawk[i].baseY;}}
+  gMsg="Flying! Steer clear of the hawk!";
+}
+static float phPigY(){   // current centre y incl. flight arc
+  if(!phFlying)return phRowCY(phRow);
+  float t=phFlyT;return phFlyFromY+(phFlyToY-phFlyFromY)*t-sinf(t*3.14159f)*44;
+}
+static void phStep(){
+  if(phFlying){
+    phFlyT+=0.033f;   // ~1s flight
+    for(auto&h:phHawk)if(h.on){h.x+=h.vx;
+      h.y=h.baseY+sinf(millis()*0.006f+h.x*0.01f)*16;
+      float dx=h.x-phPX,dy=h.y-phPigY();
+      if(dx*dx+dy*dy<38*38){phFlying=false;phDie("The hawk got you!");return;}
+      if(h.x<PH_X-90||h.x>PH_X+PH_COLS*PH_CW+90)h.on=false;}
+    if(phFlyT>=1){phFlying=false;phRow=phFlyToRow;gScore+=30;
+      for(auto&h:phHawk)h.on=false;phLand();}
+    return;
+  }
+  if(phRow>=1&&phRow<=4){   // ride the log/turtles
+    if(!phOnPlatform()){phDie("Splash!");return;}
+    PhLane L=phLane(phRow);phPX+=L.dir*L.speed;
+    if(phPX<PH_X+10||phPX>PH_X+PH_COLS*PH_CW-10){phDie("Swept away!");return;}
+  }
+  if(phHitVehicle())phDie("Squished!");
+}
 // ---------- Missile Command ----------
 struct Boom{float x,y,r;bool on;}; static Boom mcBoom[10];
 struct Msl{float x,y,tx,ty;bool on,foe;}; static Msl mcMsl[16];
@@ -925,7 +1054,13 @@ static void drawNewGame() {
       drawPad(); text(748,420,"Hold+drag to steer.",F_INFO,DIM,0x0841);
       text(748,452,"Power pellet = hunt!",F_INFO,DIM,0x0841); break; }
     case GAME_ASTEROIDS: {
-      for(auto&r:asRock)if(r.on){ringAA(r.x,r.y,r.r,INK,3);ringAA(r.x+6,r.y-4,r.r/2,DIM,2);}
+      for(auto&r:asRock)if(r.on){   // jagged rock polygon (3.6.76, was double circles - Wayne)
+        float px[11],py[11];
+        for(int k=0;k<11;k++){uint32_t hh=(uint32_t)(r.seed*2654435761u^(k*40503u));
+          float rr=r.r*(0.62f+(hh%45)/100.0f);float a=r.rot+k*0.5712f;
+          px[k]=r.x+cosf(a)*rr;py[k]=r.y+sinf(a)*rr;}
+        for(int k=0;k<11;k++)lineAA(px[k],py[k],px[(k+1)%11],py[(k+1)%11],INK,3);
+        discAA(r.x-r.r/4,r.y-r.r/5,3,DIM);discAA(r.x+r.r/3,r.y+r.r/4,2.5f,DIM);}
       for(auto&s:asShot)if(s.on)discAA(s.x,s.y,3,0xFFE0);
       if(millis()%400<300||millis()>asInvuln){
         float c=cosf(asAng),sn=sinf(asAng);
@@ -1005,6 +1140,179 @@ static void drawNewGame() {
       discAA(60+fgX*40+20,64+fgY*36+17,15,0x07E0);
       discAA(60+fgX*40+13,64+fgY*36+11,4,BLACK);discAA(60+fgX*40+27,64+fgY*36+11,4,BLACK);
       drawPad(); break; }
+    case GAME_PIGHOP: {
+      using namespace p4lcd;
+      auto hash=[&](int x,int y){return (uint32_t)(x*2654435761u^y*40503u^(x<<7));};
+      // detailed tiles, row by row
+      for(int r=0;r<PH_ROWS;r++){
+        int y=PH_Y+r*PH_RH;
+        for(int c=0;c<PH_COLS;c++){
+          int x=PH_X+c*PH_CW;uint32_t h=hash(c,r);
+          if(r>=6&&r<=9){   // asphalt: speckle, cracks, lane dashes
+            fill(x,y,PH_CW,PH_RH,(c+r)%2?0x2104:0x18C3,false);
+            fill(x+6+(h%40),y+6+((h>>4)%26),3,2,0x39E7,false);
+            fill(x+10+((h>>8)%36),y+24+((h>>12)%10),4,2,0x1082,false);
+            if(h%5==0)lineAA(x+8,y+30,x+22,y+20,0x1082,2);
+          }else if(r>=1&&r<=4){   // river: blue bands, waves, sparkle
+            fill(x,y,PH_CW,PH_RH,(c+r)%2?0x033F:0x025F,false);
+            int wob=(int)(millis()/90+c*7+r*13)%18;
+            lineAA(x+6,y+10+((h>>3)%8),x+20,y+7+((h>>3)%8),0x4D9F,2.5f);
+            lineAA(x+28,y+26+((h>>6)%8),x+44,y+23+((h>>6)%8),0x2C7F,2.5f);
+            if((h+wob)%7==0)fill(x+12+(h%30),y+16,5,2,0xBFFF,false);
+            if(h%11==0){discAA(x+40,y+30,7,0x2FE8);discAA(x+43,y+28,2,0xF81F);} // lily
+          }else if(r==0){   // sty: mud + straw
+            fill(x,y,PH_CW,PH_RH,(c%2)?0x5A20:0x4A00,false);
+            lineAA(x+6,y+28,x+24,y+24,0xFFE0,2);lineAA(x+26,y+32,x+46,y+28,0xFD20,2);
+            if(h%3==0)discAA(x+14+(h%26),y+14,5,0x39A0);
+          }else{   // grass (start + REST break): blades, flowers, clover
+            uint16_t g=r==5?((c%2)?0x3FE8:0x2FE8):((c+r)%2?0x2D65:0x2544);
+            fill(x,y,PH_CW,PH_RH,g,false);
+            for(int b=0;b<4;b++){int bx=x+6+((h>>(b*4))%42);
+              lineAA(bx,y+34,bx-3,y+24,0x07E0,2);}
+            if(h%6==0){discAA(x+14+(h%26),y+12,3,0xFFFF);discAA(x+14+(h%26),y+12,1.6f,0xFFE0);}
+            if(h%8==0)discAA(x+36,y+18,3,0xF81F);
+          }
+        }
+        // row furniture over the tiles
+        if(r>=6&&r<=9){   // edge lines + scrolling centre dashes
+          fill(PH_X,y,PH_COLS*PH_CW,2,0xC618,false);
+          int off=(int)(millis()/40)%72;
+          for(int x=PH_X-72+off;x<PH_X+PH_COLS*PH_CW;x+=72)
+            fill(x,y+PH_RH-3,38,3,r==7||r==8?0xFFE0:0xFFFF,false);
+        }
+        if(r==5){   // REST break: fence, hay bales, picnic blanket, sign, trees
+          for(int x=PH_X+8;x<PH_X+PH_COLS*PH_CW;x+=54){
+            fill(x,y+2,5,13,0x8B45,false);fill(x,y+34-11,5,13,0x8B45,false);}
+          fill(PH_X,y+6,PH_COLS*PH_CW,3,0xA568,false);
+          fill(PH_X,y+PH_RH-9,PH_COLS*PH_CW,3,0xA568,false);
+          discAA(PH_X+92,y+20,13,0xFFE0);ringAA(PH_X+92,y+20,8,0xFD20,2.5f);ringAA(PH_X+92,y+20,4,0xFD20,2);
+          discAA(PH_X+612,y+20,13,0xFFE0);ringAA(PH_X+612,y+20,8,0xFD20,2.5f);
+          for(int j=0;j<3;j++)for(int i=0;i<5;i++)
+            fill(PH_X+300+i*11,y+8+j*9,11,9,(i+j)%2?0xF800:0xFFFF,false); // blanket
+          roundRect(PH_X+448,y+7,74,25,5,0x8B45);
+          text(PH_X+458,y+11,"REST",F_BTN,0xFFFF,0x8B45);
+          discAA(PH_X+24,y+18,17,0x05A0);discAA(PH_X+678,y+18,17,0x05A0);
+          discAA(PH_X+18,y+12,10,0x07E0);discAA(PH_X+684,y+12,10,0x07E0);
+        }
+        if(r==0){   // barn roof + pen fences + troughs + pigs home
+          fill(PH_X,y,PH_COLS*PH_CW,9,0xF800,false);
+          for(int x=PH_X;x<PH_X+PH_COLS*PH_CW;x+=26)fill(x,y,3,9,0xA000,false);
+          for(int i=0;i<5;i++){int cx=phPenCX(i);
+            fill(cx-66,y+10,5,29,0x8B45,false);fill(cx+61,y+10,5,29,0x8B45,false);
+            fill(cx-66,y+16,132,4,0xA568,false);fill(cx-66,y+28,132,4,0xA568,false);
+            roundRect(cx-24,y+29,48,8,3,0x39E7);fill(cx-20,y+31,40,3,0x4D9F,false);
+            if(phHomeMask&(1<<i)){   // pig settled in the pen
+              discAA(cx,y+22,13,0xFDB8);discAA(cx-10,y+12,5,0xF81F);discAA(cx+10,y+12,5,0xF81F);
+              roundRect(cx-7,y+20,14,9,4,0xF81F);
+              discAA(cx-3,y+24,1.8f,BLACK);discAA(cx+3,y+24,1.8f,BLACK);
+              discAA(cx-6,y+18,2,BLACK);discAA(cx+6,y+18,2,BLACK);}
+          }
+        }
+        if(r==10){   // start pasture fence + mud puddle
+          for(int x=PH_X+8;x<PH_X+PH_COLS*PH_CW;x+=54)fill(x,y+2,5,12,0x8B45,false);
+          fill(PH_X,y+6,PH_COLS*PH_CW,3,0xA568,false);
+          discAA(PH_X+140,y+26,16,0x5A20);discAA(PH_X+560,y+24,13,0x5A20);
+        }
+      }
+      // river platforms: logs with bark + end rings, turtle rafts
+      for(int r=1;r<=4;r++){PhLane L=phLane(r);float xs[6];int n=phLaneObjs(r,xs,6);
+        int y=PH_Y+r*PH_RH;
+        for(int i=0;i<n;i++){float x=xs[i];
+          if(L.kind==0){roundRect(x,y+7,L.len,25,12,0x8B45);
+            lineAA(x+14,y+14,x+L.len-14,y+14,0x5A20,3);
+            lineAA(x+20,y+25,x+L.len-20,y+25,0xA568,3);
+            discAA(x+13,y+19,9,0xC69A);ringAA(x+13,y+19,5,0x8B45,2);
+            discAA(x+L.len-13,y+19,9,0xC69A);ringAA(x+L.len-13,y+19,5,0x8B45,2);
+            if(i%2)discAA(x+L.len/2,y+10,5,0x2FE8);}   // moss
+          else for(int t=0;t<3;t++){float tx=x+20+t*40;   // turtles
+            discAA(tx,y+20,17,0x1C64);discAA(tx,y+20,12,0x2FE8);
+            lineAA(tx-12,y+20,tx+12,y+20,0x1C64,2.5f);lineAA(tx,y+9,tx,y+31,0x1C64,2.5f);
+            discAA(tx+(L.dir>0?19:-19),y+18,6,0x7FE8);
+            discAA(tx+(L.dir>0?21:-21),y+16,1.8f,BLACK);
+            discAA(tx-13,y+33,4,0x7FE8);discAA(tx+13,y+33,4,0x7FE8);}
+        }}
+      // road vehicles: car / truck / tractor / bus, facing travel
+      static const uint16_t VC[4]={0xF800,0x07FF,0xFD20,0xFFE0};
+      for(int r=6;r<=9;r++){PhLane L=phLane(r);float xs[6];int n=phLaneObjs(r,xs,6);
+        int y=PH_Y+r*PH_RH;uint16_t col=VC[(r-6)%4];
+        for(int i=0;i<n;i++){float x=xs[i];int f=L.dir;float fx=f>0?x+L.len:x;
+          if(L.kind==0){   // car
+            roundRect(x,y+12,L.len,17,7,col);
+            roundRect(x+20,y+4,L.len-42,13,6,col);
+            fill(x+26,y+7,18,8,0xBFFF,false);fill(x+50,y+7,18,8,0xBFFF,false);
+            discAA(x+20,y+29,8,BLACK);discAA(x+L.len-20,y+29,8,BLACK);
+            discAA(x+20,y+29,3.5f,0xC618);discAA(x+L.len-20,y+29,3.5f,0xC618);
+            discAA(fx-(f>0?3:-3),y+18,3.5f,0xFFE0);
+          }else if(L.kind==1){   // truck: cargo box + cab
+            float bx=f>0?x:x+44;
+            roundRect(bx,y+4,104,26,4,0xE7DF);
+            for(int s=0;s<4;s++)fill(bx+10+s*26,y+4,3,26,0xC618,false);
+            float cx2=f>0?x+106:x;
+            roundRect(cx2,y+10,44,20,6,col);fill(cx2+(f>0?24:6),y+13,14,9,0xBFFF,false);
+            discAA(x+24,y+31,8,BLACK);discAA(x+L.len-24,y+31,8,BLACK);
+            discAA(x+24,y+31,3.5f,0xC618);discAA(x+L.len-24,y+31,3.5f,0xC618);
+            discAA(fx-(f>0?3:-3),y+22,3.5f,0xFFE0);
+          }else if(L.kind==2){   // tractor: big rear wheel, cab, exhaust
+            float bx=f>0?x+8:x+L.len-52;
+            roundRect(bx,y+14,44,14,5,0x07E0);
+            roundRect(bx+(f>0?4:16),y+2,24,15,4,0x07E0);
+            fill(bx+(f>0?8:20),y+5,14,9,0xBFFF,false);
+            discAA(x+(f>0?18:L.len-18),y+27,12,BLACK);discAA(x+(f>0?18:L.len-18),y+27,5,0xFFE0);
+            discAA(x+(f>0?L.len-14:14),y+31,7,BLACK);discAA(x+(f>0?L.len-14:14),y+31,3,0xFFE0);
+            lineAA(bx+(f>0?40:4),y+14,bx+(f>0?40:4),y+2,0x2945,4);
+          }else{   // bus: window row, stripe, wheels
+            roundRect(x,y+5,L.len,25,8,col);
+            for(int w=0;w<6;w++)fill(x+10+w*23,y+10,17,10,0xBFFF,false);
+            fill(x+4,y+23,L.len-8,4,0xFFFF,false);
+            discAA(x+26,y+31,8,BLACK);discAA(x+L.len-26,y+31,8,BLACK);
+            discAA(x+26,y+31,3.5f,0xC618);discAA(x+L.len-26,y+31,3.5f,0xC618);
+            discAA(fx-(f>0?3:-3),y+20,3.5f,0xFFE0);
+          }
+        }}
+      // hawks (air predators)
+      for(auto&h:phHawk)if(h.on){
+        int f=h.vx>0?1:-1;float flap=sinf(millis()*0.03f)*14;
+        triAA(h.x,h.y,h.x-34*f,h.y-20-flap,h.x-8*f,h.y+2,0x8B45);
+        triAA(h.x,h.y,h.x-30*f,h.y+18+flap*0.6f,h.x-6*f,h.y+4,0x6B2A);
+        discAA(h.x,h.y,13,0xA568);discAA(h.x+12*f,h.y-3,8,0xE7DF);
+        triAA(h.x+18*f,h.y-5,h.x+30*f,h.y-1,h.x+18*f,h.y+3,0xFD20);   // beak
+        discAA(h.x+14*f,h.y-5,2.4f,BLACK);
+        lineAA(h.x-12*f,h.y+2,h.x-30*f,h.y+8,0x8B45,6);   // tail
+        lineAA(h.x+2,h.y+11,h.x+2,h.y+19,0xFD20,3);       // talons
+        lineAA(h.x+8*f,h.y+11,h.x+10*f,h.y+19,0xFD20,3);
+      }
+      // the flying pig: shadow, flapping wings, body, ears, snout, curly tail
+      {float cy=phPigY();int f=phFace;
+       float shY=phFlying?phFlyFromY+(phFlyToY-phFlyFromY)*phFlyT:cy;
+       discAA(phPX,shY+15,phFlying?13:17,0x2945);
+       float flap=phFlying?sinf(millis()*0.045f)*13:0;
+       if(phFlying){   // white feather wings
+         triAA(phPX-4,cy-8,phPX-46,cy-26-flap,phPX-10,cy+4,0xFFFF);
+         triAA(phPX-6,cy-4,phPX-40,cy-12-flap,phPX-12,cy+6,0xE7DF);
+         triAA(phPX+2,cy-10,phPX+38,cy-32-flap,phPX+14,cy+2,0xFFFF);
+         triAA(phPX+4,cy-6,phPX+34,cy-16-flap,phPX+12,cy+4,0xE7DF);
+         lineAA(phPX-10,cy-12,phPX-34,cy-24-flap,0xC618,2.5f);
+         lineAA(phPX+8,cy-14,phPX+28,cy-27-flap,0xC618,2.5f);
+       }else{   // folded wings
+         triAA(phPX-6,cy-10,phPX-24,cy-20,phPX-14,cy+2,0xE7DF);
+       }
+       ringAA(phPX-24*f,cy-4,5,0xF81F,2.5f);   // curly tail
+       roundRect(phPX-23,cy-13,42,26,13,0xFDB8);   // body
+       discAA(phPX-12,cy+4,10,0xF8A8);
+       fill(phPX-16,cy+11,7,9,0xF81F,false);fill(phPX+8,cy+11,7,9,0xF81F,false); // legs
+       discAA(phPX+17*f,cy-6,14,0xFDB8);   // head
+       triAA(phPX+8*f,cy-17,phPX+14*f,cy-27,phPX+19*f,cy-15,0xF81F);   // ear
+       triAA(phPX+20*f,cy-16,phPX+27*f,cy-25,phPX+29*f,cy-13,0xF8A8);
+       roundRect(phPX+(f>0?24:-38),cy-8,14,11,5,0xF81F);   // snout
+       discAA(phPX+29*f,cy-3,2,BLACK);discAA(phPX+34*f,cy-3,2,BLACK);   // nostrils
+       discAA(phPX+18*f,cy-10,2.8f,BLACK);discAA(phPX+19*f,cy-11,1.1f,0xFFFF); // eye
+       discAA(phPX+12*f,cy-1,4,0xF8A8);   // cheek
+      }
+      drawPad();
+      text(748,404,phFlying?"Steer! Hawk!":"Fly skips 3 rows",F_INFO,phFlying?WARN:DIM,0x0841);
+      text(748,434,"Rest row is safe",F_INFO,DIM,0x0841);
+      text(748,464,"2 flights / level",F_INFO,DIM,0x0841);
+      break; }
     case GAME_MISSILE: {
       for(int i=0;i<6;i++)if(mcCity[i]){int x=70+i*110;
         roundRect(x,462,54,26,4,0x07FF);fill(x+8,448,12,16,0x07FF,false);fill(x+30,442,12,22,0x07FF,false);}
@@ -1055,9 +1363,17 @@ static void drawNewGame() {
     case GAME_WHACK: {
       for(int i=0;i<12;i++){int x=90+(i%4)*160,y=84+(i/4)*138;
         roundRect(x,y,140,118,18,FACE);discAA(x+70,y+82,34,BLACK);
-        if(i==whAt&&!gOver){discAA(x+70,y+58,34,0xF81F);
-          discAA(x+58,y+50,5,BLACK);discAA(x+82,y+50,5,BLACK);
-          discAA(x+70,y+66,9,0xFD20);}}
+        if(i==whAt&&!gOver){   // proper pig: ears, snout+nostrils, cheeks (3.6.76)
+          triAA(x+38,y+34,x+46,y+14,x+58,y+30,0xF81F);
+          triAA(x+102,y+34,x+94,y+14,x+82,y+30,0xF81F);
+          triAA(x+43,y+30,x+47,y+20,x+54,y+29,0xF8A8);
+          triAA(x+97,y+30,x+93,y+20,x+86,y+29,0xF8A8);
+          discAA(x+70,y+58,34,0xFDB8);
+          discAA(x+44,y+64,8,0xF8A8);discAA(x+96,y+64,8,0xF8A8);   // cheeks
+          discAA(x+56,y+48,5,BLACK);discAA(x+84,y+48,5,BLACK);
+          discAA(x+58,y+46,1.8f,0xFFFF);discAA(x+86,y+46,1.8f,0xFFFF);
+          roundRect(x+52,y+58,36,22,11,0xF81F);   // snout
+          discAA(x+62,y+69,3.5f,BLACK);discAA(x+78,y+69,3.5f,BLACK);}}
       char b[64];int left=max(0,(int)(whEndAt-millis())/1000);
       snprintf(b,sizeof b,"Hits %d  Miss %d  %ds",whHits,whMiss,left);
       text(760,140,b,F_INFO,INK,0x0841); break; }
@@ -1187,11 +1503,14 @@ static void resetGame() {
     case GAME_FLAPPY: flReset(); break;
     case GAME_BOMBER: bmReset(); break;
     case GAME_DOODLE: dhReset(); break;
+    case GAME_PIGHOP: phReset(); break;
   }
 }
 void gameOpen(int kind) {
   if (kind < 0 || kind >= GAME_KINDS) return;
   gKind = kind;
+  if (kind == GAME_CALLSIGN || kind == GAME_SIMON) spkGameMusicStop();
+  else spkGameMusicStart();
   loadBest();
   resetGame();
   Serial.printf("[games] open %s\n", GAME_NAMES[gKind]);
@@ -1199,6 +1518,7 @@ void gameOpen(int kind) {
 }
 void gameClose() {
   if (gKind == GAME_CALLSIGN || gKind == GAME_SIMON) spkToneStop();   // unconditional: no Morse left playing
+  spkGameMusicStop();
   gKind = -1;
 }
 bool gameIsOpen() { return gKind >= 0; }
@@ -1228,13 +1548,17 @@ static void drawHeader() {
              gKind == GAME_ASTEROIDS ? asLives : gKind == GAME_INVADERS ? ivLives : gdLives, gBest[gKind]);
   else if (gKind == GAME_FROGGER)
     snprintf(b, sizeof b, "Score %d   Frogs %d   Home %d/5", gScore, fgLives, fgHome);
+  else if (gKind == GAME_PIGHOP)
+    snprintf(b, sizeof b, "Score %d   Pigs %d   Level %d   Flights %d   Sty %d/5", gScore, phLives, phLevel, phFlights, __builtin_popcount(phHomeMask));
   else
     snprintf(b, sizeof b, "Score %d   Best %d", gScore, gBest[gKind]);
   p4lcd::text(1000 - p4lcd::textW(b, F_INFO), 16, b, F_INFO, ACCENT, BLACK);
   if (gMsg.length())
     p4lcd::text(24, 478, gMsg.c_str(), F_INFO, gWon ? ACCENT : WARN, BLACK, 1, 700);
   p4lcd::button(bRestart, "Restart", F_BTN, FACE, INK, EDGE);
-  const char* aux = gKind == GAME_MINES ? (msFlagMode ? "Flag: ON" : "Flag: OFF")
+  static char flyLbl[24]; snprintf(flyLbl, sizeof flyLbl, "Fly (%d)", phFlights);
+  const char* aux = gKind == GAME_PIGHOP ? flyLbl
+                  : gKind == GAME_MINES ? (msFlagMode ? "Flag: ON" : "Flag: OFF")
                   : gKind == GAME_CALLSIGN ? "Play again"
                   : gKind == GAME_ASTEROIDS || gKind == GAME_INVADERS || gKind == GAME_CENTIPEDE || gKind == GAME_GALAGA ? "Fire"
                   : gKind == GAME_TETRIS ? "Drop"
@@ -1252,11 +1576,20 @@ static void drawHeader() {
   if (gKind == GAME_YAHTZEE) p4lcd::button(bAux2, "Score", F_BTN, FACE, INK, EDGE);
   if ((gKind == GAME_CALLSIGN || gKind == GAME_SIMON) && spkMuted())
     p4lcd::button(bAux2, "Unmute", F_BTN, WARN, BLACK, EDGE);
+  p4lcd::button(bMusic, spkGameMusicOn() ? "Music: ON" : "Music: OFF", F_BTN,
+                spkGameMusicOn() ? ACCENT : FACE, spkGameMusicOn() ? BLACK : INK, EDGE);
   p4lcd::button(bCloseG, "Close", F_BTN, FACE, INK, EDGE);
 }
 
 void gameDraw() {
   if (gKind < 0) return;
+  { static int lastScore = 0, lastKind = -1; static bool lastOver = false; static uint32_t lastSfx = 0;
+    if (gKind != lastKind) { lastKind = gKind; lastScore = gScore; lastOver = gOver; }
+    else if (gKind != GAME_CALLSIGN && gKind != GAME_SIMON) {
+      if (gOver && !lastOver) spkSfx(gWon ? 4 : 5);
+      else if (gScore > lastScore && millis() - lastSfx > 140) { spkSfx(1); lastSfx = millis(); }
+      lastScore = gScore; lastOver = gOver;
+    } }
   p4lcd::skipVsyncUntil = millis() + 60;   // input latency over tearing (3.6.69)
   p4lcd::Batch batch;
   p4lcd::mirrorOn = false;
@@ -1399,7 +1732,7 @@ void gameTick() {
   if (!gOver) {
     switch (gKind) {   // swipe = same action as the direction pad
       case GAME_SNAKE: case GAME_2048: case GAME_MAZE: case GAME_DELVE:
-      case GAME_TETRIS: case GAME_FROGGER: case GAME_LANDER:
+      case GAME_TETRIS: case GAME_FROGGER: case GAME_LANDER: case GAME_PIGHOP:
       case GAME_SOKOBAN: case GAME_BOMBER: {
         int d = pollSwipe(); if (d >= 0) gameAct(10 + d); } break;
       default: break;
@@ -1456,6 +1789,7 @@ void gameTick() {
         if (fgAI && now >= fgAIAt) { fgAIAt = now + 340; fgAIThink(); gameDraw(); }
         else if (now - fgFrameAt >= 140) { fgFrameAt = now; fgStep(); gameDraw(); }
       } break;
+    case GAME_PIGHOP: if (now - phFrameAt >= 33) { phFrameAt = now; phStep(); gameDraw(); } break;
     case GAME_MISSILE: if (now - mcFrameAt >= 16) { mcFrameAt = now; mcStep(); gameDraw(); } break;
     case GAME_LANDER: if (now - llFrameAt >= 16) { llFrameAt = now; llStep(); gameDraw(); } break;
     case GAME_CENTIPEDE: if (now - ctFrameAt >= 16) { ctFrameAt = now;
@@ -1486,11 +1820,12 @@ int gameHit(int x, int y) {
   if (p4lcd::inBtn(bCloseG, x, y)) return 1;
   if (p4lcd::inBtn(bRestart, x, y)) return 2;
   if (p4lcd::inBtn(bAux, x, y)) return 3;
+  if (p4lcd::inBtn(bMusic, x, y)) return 21;
   if ((gKind == GAME_BLACKJACK || gKind == GAME_YAHTZEE || ((gKind == GAME_CALLSIGN || gKind == GAME_SIMON) && spkMuted())) && p4lcd::inBtn(bAux2, x, y)) return 20;
   gTapX = x; gTapY = y;
   if (gKind == GAME_SNAKE || gKind == GAME_2048 || gKind == GAME_MAZE || gKind == GAME_ASTEROIDS ||
       gKind == GAME_DELVE || gKind == GAME_INVADERS || gKind == GAME_PONG || gKind == GAME_TETRIS ||
-      gKind == GAME_FROGGER || gKind == GAME_LANDER || gKind == GAME_CENTIPEDE || gKind == GAME_GALAGA ||
+      gKind == GAME_FROGGER || gKind == GAME_LANDER || gKind == GAME_CENTIPEDE || gKind == GAME_GALAGA || gKind == GAME_PIGHOP ||
       gKind == GAME_SOKOBAN || gKind == GAME_BOMBER || gKind == GAME_DOODLE)
     for (int i = 0; i < 4; i++) if (p4lcd::inBtn(padBtn[i], x, y)) return 10 + i;
   if (gKind == GAME_MINES && x >= MS_X && y >= MS_Y) {
@@ -1528,6 +1863,9 @@ int gameHit(int x, int y) {
 
 void gameAct(int code) {
   if (gKind < 0) return;
+  if (code == 21) { bool on = !spkGameMusicOn(); spkGameMusicSetOn(on);
+    if (on && gKind != GAME_CALLSIGN && gKind != GAME_SIMON) spkGameMusicStart();
+    gameDraw(); return; }
   if (code == 2) { spkToneStop(); resetGame(); gameDraw(); return; }
   if (code == 20) {
     if ((gKind == GAME_CALLSIGN || gKind == GAME_SIMON) && spkMuted()) {
@@ -1543,8 +1881,8 @@ void gameAct(int code) {
     switch (gKind) {
       case GAME_MINES: msFlagMode = !msFlagMode; break;
       case GAME_CALLSIGN: ccPlay(); break;
-      case GAME_ASTEROIDS: asFire(); break;
-      case GAME_INVADERS: ivFire(); break;
+      case GAME_ASTEROIDS: asFire(); spkSfx(2); break;
+      case GAME_INVADERS: ivFire(); spkSfx(2); break;
       case GAME_CENTIPEDE: for (auto& sh : ctShot) if (!sh.on) { sh = {54.0f + ctPX * 29 + 14, 64.0f + 14 * 29, 0, -14, 60, true}; break; } break;
       case GAME_GALAGA: for (auto& sh : gdShot) if (!sh.on) { sh = {gdPX, 438, 0, -10, 60, true}; break; } break;
       case GAME_TETRIS: tbDrop(true); break;
@@ -1553,7 +1891,8 @@ void gameAct(int code) {
       case GAME_YAHTZEE: yzRoll(); break;
       case GAME_FROGGER: fgAI = !fgAI; fgAIAt = millis() + 300;
         gMsg = fgAI ? "AI is driving - good luck, frog" : "Manual control"; break;
-      case GAME_FLAPPY: flVY = -8.5f; break;
+      case GAME_FLAPPY: flVY = -8.5f; spkSfx(6); break;
+      case GAME_PIGHOP: phFly(); break;
       case GAME_DELVE: dvCycleDiff(); break;
       case GAME_BOMBER: if (bmBombX < 0) { bmBombX = bmX; bmBombY = bmY; bmBombAt = millis() + 1800; } break;
       case GAME_SNAKE: case GAME_BREAKOUT: gPaused = !gPaused; break;
@@ -1586,6 +1925,7 @@ void gameAct(int code) {
         else if (dir == 3) tbDrop(false);
         gameDraw(); break;
       case GAME_FROGGER: fgAI = false; fgMove(DX[dir], DY[dir]); gameDraw(); break;
+      case GAME_PIGHOP: phMove(DX[dir], DY[dir]); gameDraw(); break;
       case GAME_LANDER:
         if (llFuel > 0) { llFuel -= 2;
           if (dir == 0) llVY -= 0.55f; else if (dir == 1) llVX -= 0.35f;

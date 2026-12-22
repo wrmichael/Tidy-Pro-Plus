@@ -8,6 +8,7 @@
 #include "p4_lcd.h"
 #include "p4_es8311.h"
 #include <ESP_I2S.h>
+#include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <Preferences.h>
 #include <mutex>
@@ -693,7 +694,10 @@ static String s_title, s_lastErr;
 static volatile uint32_t s_posMs = 0, s_lenMs = 0;
 static volatile uint32_t s_heartbeatMs = 0;         // player task loop stamp (watchdog in spkTick)
 static volatile uint32_t s_cmdAtMs = 0;             // when the current start command was queued
-static volatile bool s_opening = false;             // start queued, first audio not out yet
+static volatile bool s_opening = false;
+static volatile bool s_loopList = false;   // games music: wrap playlist
+static volatile bool s_gameMusic = false;  // current playlist is games music
+static volatile int s_sfxReq = -1;         // arcade SFX queued for the mixer             // start queued, first audio not out yet
 static volatile bool s_stuckReported = false;
 static String titleOf(const String& p);   // defined below
 // Queue a (re)start and show the song name at once: the bar used to sit on
@@ -898,11 +902,43 @@ static void playerTask(void*) {
         continue;
       }
       std::lock_guard<std::mutex> lk(s_mx);
-      if (s_at + 1 < (int)s_order.size()) { s_at++; queueStartLocked(); } else { s_at = -1; s_opening = false; s_changed++; }
+      if (s_at + 1 < (int)s_order.size()) { s_at++; queueStartLocked(); }
+      else if (s_loopList && !s_order.empty()) { s_at = 0; queueStartLocked(); }
+      else { s_at = -1; s_opening = false; s_changed++; }
       continue;
     }
     vizUpdate(buf, n);
     if (digiActive()) digiFeed(buf, n, src->rate);
+    { // arcade SFX mixed over whatever is playing (games music)
+      static int sfxKind = -1, sfxPos = 0, sfxLen = 0; static float sfxPh = 0; static uint32_t sfxLfsr = 22222;
+      if (s_sfxReq >= 0) { sfxKind = s_sfxReq; s_sfxReq = -1; sfxPos = 0; sfxPh = 0;
+        sfxLen = src->rate * (sfxKind == 3 ? 320 : sfxKind >= 4 ? 420 : 140) / 1000; }
+      if (sfxKind >= 0 && sfxPos < sfxLen) {
+        for (int i = 0; i < n && sfxPos < sfxLen; i++, sfxPos++) {
+          float t = (float)sfxPos / sfxLen, f = 880, v;
+          switch (sfxKind) {
+            case 0: f = 880 + 440 * t; break;                       // blip
+            case 1: f = t < 0.4f ? 988 : 1319; break;               // coin
+            case 2: f = 1600 - 1400 * t; break;                     // zap
+            case 4: f = 523 * powf(2.0f, (int)(t * 4) * 4 / 12.0f); break; // win arp
+            case 5: f = 392 * powf(2.0f, -(int)(t * 4) * 3 / 12.0f); break; // lose
+            case 6: f = 300 + 900 * t * t; break;                   // jump
+            default: f = 200; break;                                // boom/hit noise
+          }
+          if (sfxKind == 3 || sfxKind == 7) {
+            sfxLfsr ^= sfxLfsr << 13; sfxLfsr ^= sfxLfsr >> 17; sfxLfsr ^= sfxLfsr << 5;
+            v = ((int32_t)sfxLfsr >> 16) / 32768.0f;
+          } else { sfxPh += f / src->rate; v = sinf(sfxPh * 6.28318f) > 0 ? 0.55f : -0.55f; } // square-ish
+          float env = (1.0f - t) * 0.34f;
+          int32_t m = (int32_t)(v * env * 32000);
+          for (int c = 0; c < 2; c++) {
+            int32_t o = buf[i * 2 + c] + m;
+            buf[i * 2 + c] = (int16_t)(o > 32767 ? 32767 : o < -32768 ? -32768 : o);
+          }
+        }
+        if (sfxPos >= sfxLen) sfxKind = -1;
+      }
+    }
     codecRate(src->rate);                            // (an MP3 can change rate part way)
     s_i2s.write((uint8_t*)buf, n * 4);
     src->frames += n;
@@ -1201,7 +1237,7 @@ void spkPrev() {
   s_at = s_at > 0 ? s_at - 1 : (int)s_order.size() - 1;
   s_paused = false; queueStartLocked();
 }
-void spkStop() { spkToneStop(); spkAbort(); s_paused = false; s_opening = false; s_cmd = 2; s_changed++; }
+void spkStop() { spkToneStop(); spkAbort(); s_paused = false; s_opening = false; s_loopList = false; s_gameMusic = false; s_cmd = 2; s_changed++; }
 bool spkMuted() { return s_muted; }
 void spkSetMuted(bool m) { if (m) spkToneStop(); s_muted = m; s_pref.putBool("mute", m); codecVolume(); s_changed++;
   Serial.printf("[speaker] %s\n", m ? "muted (amp off)" : "on"); }
@@ -1239,4 +1275,94 @@ void spkTime(uint32_t& posMs, uint32_t& lenMs) { posMs = s_at >= 0 ? s_posMs : 0
 int spkIndex() { return s_at; }
 int spkCount() { return s_order.size(); }
 uint32_t spkChanged() { return s_changed; }
+
+// ---- Games music: classical MIDI loops on SD /Games/music, hosted in the
+// repo at games/music/ (index.txt + .mid), downloaded like visualizers so
+// they cost no flash. Played looped through the normal MIDI synth at the
+// speaker volume; SFX mix over the top. No SD / no download: spkSfx falls
+// back to built-in beeps.
+static volatile bool s_gmDlBusy = false;
+static String s_gmStatus;
+static volatile int s_gmEnabled = -1;   // cached: draw code must never open NVS
+static bool gmEnabled() { if (s_gmEnabled < 0) { Preferences pr; s_gmEnabled = 1;
+  if (pr.begin("games", true)) { s_gmEnabled = pr.getBool("music", true) ? 1 : 0; pr.end(); } }
+  return s_gmEnabled == 1; }
+bool spkGameMusicOn() { return gmEnabled(); }
+void spkGameMusicSetOn(bool on) { s_gmEnabled = on ? 1 : 0; Preferences pr;
+  if (pr.begin("games", false)) { pr.putBool("music", on); pr.end(); }
+  if (!on) spkGameMusicStop(); }
+String spkGameMusicStatus() { return s_gmStatus; }
+static std::vector<String> gmScan() {
+  std::vector<String> out; std::vector<DirEnt> v;
+  if (!listDir("/Games/music", v, 200)) return out;
+  for (auto& e : v) { String ln = e.name; ln.toLowerCase();
+    if (!e.dir && (ln.endsWith(".mid") || ln.endsWith(".midi")) && e.size > 64)
+      out.push_back("/Games/music/" + e.name); }
+  return out;
+}
+static bool gmFetch(const String& fn, String& body) {   // binary-safe
+  WiFiClientSecure c; c.setInsecure(); c.setTimeout(10000);
+  if (!c.connect("raw.githubusercontent.com", 443)) return false;
+  c.printf("GET /wrmichael/Tidy-Pro-Plus/main/games/music/%s HTTP/1.0\r\nHost: raw.githubusercontent.com\r\nUser-Agent: TheShelf/1.22\r\n\r\n", fn.c_str());
+  String line = c.readStringUntil('\n');
+  if (line.indexOf(" 200") < 0) return false;
+  while (c.connected()) { line = c.readStringUntil('\n'); if (line.length() <= 1) break; }
+  body = ""; uint32_t last = millis();
+  while ((c.connected() || c.available()) && millis() - last < 8000 && body.length() < 65536) {
+    while (c.available()) { body += (char)c.read(); last = millis(); }
+    delay(5);
+  }
+  return body.length() > 64;
+}
+static void gmDlTask(void*) {
+  s_gmDlBusy = true; s_gmStatus = "downloading game music...";
+  String idx; int got = 0;
+  if (gmFetch("index.txt", idx)) {
+    { FsGuard g; if (store) { store->mkdir("/Games"); store->mkdir("/Games/music"); } }
+    int at = 0;
+    while (at < (int)idx.length()) {
+      int nl = idx.indexOf('\n', at); if (nl < 0) nl = idx.length();
+      String fn = idx.substring(at, nl); fn.trim(); at = nl + 1;
+      String low = fn; low.toLowerCase();
+      if (!low.endsWith(".mid") || fn.indexOf('/') >= 0 || fn.indexOf("..") >= 0) continue;
+      { FsGuard g; if (store && store->exists("/Games/music/" + fn)) { got++; continue; } }
+      String body;
+      if (!gmFetch(fn, body) || !body.startsWith("MThd")) continue;
+      FsGuard g; File f = store ? store->open("/Games/music/" + fn, FILE_WRITE) : File();
+      if (f) { f.write((const uint8_t*)body.c_str(), body.length()); f.close(); got++; }
+    }
+  }
+  s_gmStatus = got ? String("game music: ") + got + " tunes on SD" : "game music download failed - beeps only";
+  Serial.printf("[games] %s\n", s_gmStatus.c_str());
+  s_gmDlBusy = false;
+  if (got && gmEnabled() && !s_gameMusic) spkGameMusicStart();
+  vTaskDelete(nullptr);
+}
+void spkGameMusicStart() {
+  if (!s_ok || s_muted || !gmEnabled() || s_gameMusic) return;
+  std::vector<String> tunes = gmScan();
+  if (tunes.empty()) {
+    if (!s_gmDlBusy && WiFi.status() == WL_CONNECTED)
+      xTaskCreatePinnedToCore(gmDlTask, "gmdl", 12288, nullptr, 1, nullptr, 0);
+    else s_gmStatus = "no game music on SD - beeps only";
+    return;
+  }
+  s_loopList = true; s_gameMusic = true;
+  s_gmStatus = String("game music: ") + (int)tunes.size() + " classical tunes";
+  Serial.printf("[games] %s\n", s_gmStatus.c_str());
+  spkPlayList(tunes, (int)(esp_random() % tunes.size()), false);
+}
+void spkGameMusicStop() { if (s_gameMusic) spkStop(); }
+void spkSfx(int kind) {
+  if (!s_ok || s_muted) return;
+  if (spkActive()) { s_sfxReq = kind; return; }   // mixed over music/radio
+  // fallback built-in beeps (no SD music playing)
+  static const int FREQ[8] = {880, 1319, 1200, 160, 1047, 392, 700, 220};
+  static const int MS[8]   = {70, 110, 110, 220, 200, 200, 110, 90};
+  kind &= 7;
+  std::vector<int> segs = {MS[kind], -30};
+  if (kind == 1 || kind >= 4) { segs.push_back(MS[kind]); segs.push_back(-30); }
+  spkToneSegments(segs, FREQ[kind]);
+}
+
 #endif

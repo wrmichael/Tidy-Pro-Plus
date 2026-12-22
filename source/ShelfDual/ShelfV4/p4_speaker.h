@@ -56,5 +56,14 @@ void spkAlarm();
 void spkToneSegments(const std::vector<int>& segs, int freqHz = 600);  // Morse sidetone: +ms tone, -ms silence (own task)
 void spkKeyTone(bool on, int freqHz = 600);                            // straight-key sidetone while held
 void spkToneStop();                                                    // stop Morse segments AND key tone now (leaving trainer)
-bool spkToneBusy();                                    // weather alert beeps (own task)                                  // 0..100 peak since last call (drains RX)   // internet radio MP3 stream                 // audio-reactive bars 0..255, from the PCM being played                              // goes up each time the song or state changes
+bool spkToneBusy();
+// Games music/SFX (3.6.76+): classical MIDI loops from SD /Games/music
+// (downloaded from repo games/music/ like visualizers), arcade SFX mixed
+// over the music; built-in beep fallback when no music is playing.
+void spkGameMusicStart();   // scan SD, download missing, play looped (random start)
+void spkGameMusicStop();    // stop only if game music is what's playing
+bool spkGameMusicOn();      // enabled pref (default on)
+void spkGameMusicSetOn(bool on);
+String spkGameMusicStatus();
+void spkSfx(int kind);      // 0 blip 1 coin 2 zap 3 boom 4 win 5 lose 6 jump 7 hit                                    // weather alert beeps (own task)                                  // 0..100 peak since last call (drains RX)   // internet radio MP3 stream                 // audio-reactive bars 0..255, from the PCM being played                              // goes up each time the song or state changes
 #endif
