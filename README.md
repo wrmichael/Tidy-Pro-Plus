@@ -4,6 +4,8 @@
 
 **Install: https://hardwaremack-prog.github.io/Tidy-Pro-Plus/** (Chrome or Edge, USB data cable)
 
+**ESP32-P4 7″ board: see the [P4 Manual](MANUAL.md)** — flashing, boot menu (incl. Safe Mode), Wi-Fi, web interface, The Shelf apps, ham tools, games, visualizers, OTA updates and troubleshooting for TidyOS Pro 3.6.72 / The Shelf 1.22.46. P4 flasher for this fork: https://wrmichael.github.io/Tidy-Pro-Plus/
+
 This is [Tidy Pro Plus](https://github.com/hardwaremack-prog/Tidy-Pro-Plus) with the **Heltec WiFi LoRa 32 V3** added
 next to the V4 and V4-R8. Pick the board at the top of the flasher.
 

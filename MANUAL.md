@@ -1,0 +1,449 @@
+# Tidy Pro Plus — ESP32-P4 7″ Touch Board Manual
+
+**Version covered: TidyOS Pro 3.6.72 / The Shelf 1.22.46**
+
+> **By Charles KD8WKY** — original Tidy Pro Plus / TidyOS Pro / The Shelf.
+> **Additional enhancements by AC9HP** — the P4 Shelf expansion described here
+> (radio, ham tools, games, visualizers, media shelves, and more), built with
+> Charles's permission.
+
+This manual covers only the **Waveshare ESP32-P4-WIFI6-Touch-LCD-7B** build.
+Other boards (Heltec V3/V4, Seeed XIAO) are covered in the main
+[README](README.md).
+
+---
+
+## Contents
+
+1. [Hardware](#1-hardware)
+2. [Installing / flashing](#2-installing--flashing)
+3. [Boot menu](#3-boot-menu)
+4. [Wi-Fi setup](#4-wi-fi-setup)
+5. [The web interface](#5-the-web-interface)
+6. [SD card layout](#6-sd-card-layout)
+7. [The Shelf — home screen](#7-the-shelf--home-screen)
+8. [Music, radio and audio](#8-music-radio-and-audio)
+9. [Photos, video and eQSL](#9-photos-video-and-eqsl)
+10. [Books and read-aloud](#10-books-and-read-aloud)
+11. [Weather, news and daily cards](#11-weather-news-and-daily-cards)
+12. [Ham Tools](#12-ham-tools)
+13. [Games](#13-games)
+14. [Visualizers](#14-visualizers)
+15. [Settings, themes and resets](#15-settings-themes-and-resets)
+16. [Updating (OTA)](#16-updating-ota)
+17. [Troubleshooting](#17-troubleshooting)
+18. [Known limits](#18-known-limits)
+19. [Credits](#19-credits)
+
+---
+
+## 1. Hardware
+
+| Item | Detail |
+|---|---|
+| Board | Waveshare **ESP32-P4-WIFI6-Touch-LCD-7B** |
+| Chip | ESP32-P4 (RISC-V, dual core), 32 MB flash, 32 MB PSRAM |
+| Display | 7″ 1024×600 IPS, MIPI-DSI (EK79007), capacitive touch (GT911) |
+| Wi-Fi | ESP32-C6 co-processor over SDIO (Wi-Fi 6). **No Bluetooth** on this board build |
+| Audio | ES8311 codec + amplifier + speaker header; ES7210 microphone (clap commands, voice visualizers) |
+| Storage | microSD slot (4-bit SD/MMC) — strongly recommended, most media lives there |
+| USB | USB-C **UART** port (flashing/serial), USB-C native port, USB-A host ports (keyboard/mouse in TidyOS Pro) |
+
+Notes:
+
+- There is **no LoRa radio, GPS, or 900 MHz field tools** on the P4 board —
+  those belong to the Heltec builds.
+- Use a good **USB data cable** and a power supply that can hold 5 V under
+  load; marginal power causes random reboots that look like software bugs.
+- A microSD card (FAT32) is effectively required for The Shelf's media,
+  maps, radio channel list and logs.
+
+## 2. Installing / flashing
+
+You have three ways in. All install the same dual-boot image
+(boot menu + TidyOS Pro + The Shelf).
+
+### 2.1 Web flasher (easiest)
+
+1. Open **https://wrmichael.github.io/Tidy-Pro-Plus/** in **Chrome or Edge**
+   on a computer (Web Serial is required; it does not work in Safari/Firefox
+   or on iPhone/iPad).
+2. Plug the board into the computer using the USB-C port marked **UART**.
+3. Find the **ESP32-P4 7″ touch** card, choose **dual boot**, click
+   **Install**, and pick the board's serial port when Chrome asks.
+4. First install: ticking *Erase the whole board first* is recommended.
+   Erasing wipes on-board files/settings, **not** the microSD card.
+
+If no port appears or it can't connect: **hold BOOT, tap RST, release BOOT**,
+then click Install again. That puts the chip in download mode.
+
+### 2.2 Firmware zip + flash.bat (Windows)
+
+Release zips contain `flash.bat` beside the `.bin` files.
+
+1. Unzip somewhere simple (e.g. Downloads).
+2. Plug in the UART USB-C port; note the COM port in Device Manager
+   (e.g. COM3).
+3. In **PowerShell**, from the unzipped folder:
+
+   ```powershell
+   .\flash.bat 3
+   ```
+
+   Replace `3` with your COM number (`.\flash.bat COM3` also works).
+   **In PowerShell the `.\` is required** — plain `flash 3` fails with
+   "not recognized". In classic `cmd.exe`, `flash 3` works.
+4. If it won't connect, hold **BOOT**, tap **RST**, release **BOOT**, retry.
+
+The script checks the four files exist, flashes at the right offsets, and
+tells you what to look for on screen.
+
+### 2.3 Any OS (esptool)
+
+Advanced users can flash the four binaries in `firmware/` with esptool at the
+offsets in `manifest-pro-p4-dual.json`. The web flasher and zip already do
+this correctly; prefer them.
+
+## 3. Boot menu
+
+On power-up the boot menu shows three tiles:
+
+- **TidyOS Pro** — the desktop-style system (apps, Builder, files).
+- **The Shelf** — the media/ham/games system this manual mostly covers.
+- **Safe Mode (no settings)** — The Shelf with defaults only: no saved
+  settings or Wi-Fi credentials are used (nothing is erased), it starts its
+  own hotspot, and it skips weather/news fetching. Use this to recover from
+  a bad setting or a reboot loop (see [Troubleshooting](#17-troubleshooting)).
+
+Tap a tile, or wait and it boots the last one used. First start may ask for
+a quick **touch calibration** (tap the targets); it times out after a few
+seconds if untouched. Calibration is saved.
+
+## 4. Wi-Fi setup
+
+The Shelf needs Wi-Fi for radio, weather, ham data, books, eQSL and updates.
+
+- **First boot / no saved network:** The Shelf starts its own hotspot and
+  shows the network name and web address on screen. Join that hotspot with a
+  phone/computer, open the address, and enter your home Wi-Fi in the web
+  interface — or use **Settings → Wi-Fi** on the device (on-screen keyboard).
+- **Already connected:** the home screen shows signal strength and the
+  device's IP address. The **Web address** button shows the URL to open.
+- Credentials are stored in NVS on the device only. They are never uploaded
+  anywhere. SMB/eQSL passwords likewise stay on the device.
+- The clock sets itself from NTP once online (local time + UTC are both
+  shown). If times look wrong, check Wi-Fi first.
+
+## 5. The web interface
+
+Open the address shown on the device (e.g. `http://192.168.x.x/`) from any
+browser on the same network. From there you can:
+
+- **Browse shelves:** Music, MIDI, Opus, Pictures, Videos, eQSL, Books and
+  other folders on the SD card.
+- **Upload files**, including **folder upload** (drag a folder; Artist/Album
+  structure is preserved, existing files are skipped, uploads are
+  CRC-verified and resumable in chunks — a dropped upload can be retried and
+  only missing/damaged files re-send).
+- **Play in the browser**, download, rename and delete files.
+- **Delete All** per shelf (web only): shows a count and requires typing
+  `DELETE` to confirm. It deletes recursively, including subfolders.
+- **Convert on upload:**
+  - **Photos** are scaled to fit **1024×600** (never upscaled, JPEG quality
+    ~0.85) for fast on-device display. eQSL cards are exempt (kept up to
+    1600 px so they stay readable). A **Shrink / Convert** batch button fixes
+    existing large or AVIF/WebP/HEIC photos in place — the P4 cannot decode
+    AVIF, so convert those to JPEG.
+  - **Video** (MP4/MOV/WebM etc.) is converted in your browser to
+    1008×584 @ 15 fps MJPEG + WAV sidecar, which the P4 can play (it has no
+    H.264/HEVC decoder). For iPhone HEVC originals, use Safari for the
+    conversion. Turning the Shrink/convert toggle off uploads the original
+    untouched (it may not play on-device).
+  - **Music** uploads as-is (MP3/WAV/FLAC/Opus/MIDI). Damaged files get a
+    ⚠ badge in listings — re-upload only those.
+- **Settings pages** for Wi-Fi, SMB shares, eQSL, DX cluster, visualizers
+  and more; a **log page** (`/log`) shows recent device log lines.
+- **Update page** (`/update`) for firmware updates (see §16).
+
+Large libraries: give uploads time, and prefer folder upload over thousands
+of single files. If the web page seems stuck, wait — the device reaps idle
+streams and recovers; a reboot also restores it.
+
+## 6. SD card layout
+
+The Shelf creates what it needs. The important folders:
+
+| Folder | Contents |
+|---|---|
+| `/Music` | MP3/WAV/FLAC music (Artist/Album subfolders fine) |
+| `/MIDI` | `.mid` files for the built-in synth |
+| `/Opus` | Opus music (plays on device and web) |
+| `/Pictures` | Photos (JPEG/PNG; scaled to 1024×600 on web upload) |
+| `/Videos` | Converted MJPEG + WAV pairs |
+| `/eQSL` | eQSL cards only (kept separate from Pictures) |
+| `/Books` | Downloaded books |
+| `/Radio/channels.json` | Internet-radio channel list (downloaded/updated from GitHub; hundreds of channels) |
+| `/Maps/` | Map tiles for APRS/Satellites (`osm_*`), downloaded to SD |
+| `/Radar/` | Weather-radar basemap tiles |
+| `/Logs` | Serial log copies, one file per start, kept ~7 days |
+| visualizer presets | `.viz` preset files downloaded from GitHub to SD |
+
+Design rule: **big content lives on SD, downloaded from GitHub — not in
+firmware** (visualizer presets, map tiles, radio channels). This keeps the
+firmware small and lets content update without reflashing.
+
+## 7. The Shelf — home screen
+
+- A **card carousel** rotates through pages: clock/calendar, weather,
+  temperature (outside temp big, CPU die temp small and labelled
+  approximate), **Ham Clock** (UTC + band-condition tiles; tap for full
+  screen), **Color of the Day** (the card is themed in that day's color with
+  readable contrast text), history/joke/comic and more.
+- **Next page / Hold page** buttons control rotation; tapping most cards
+  holds/nexts, tapping the Ham Clock card opens Ham Clock.
+- Right side: **Apps** launcher (Media / Ham Tools / Daily / Games /
+  Settings submenus), Web address, Screen off, Visualizer, Photo Slide.
+- Bottom: the **music bar** — Songs, Prev, Play/Pause, Next, Stop, Vol −/+,
+  Shuffle, plus a level meter and **SPK ON/OFF** indicator. If there's no
+  sound, check SPK first — tap it to unmute.
+- **Clap commands** (microphone): 1 clap = next track, 2 claps =
+  play/pause. No speech recognition.
+
+## 8. Music, radio and audio
+
+### Songs
+Lists Music + MIDI + Opus recursively; browse All / Artists / Albums /
+Search with an A–Z rail. Speaker plays MP3, WAV, MIDI (synth) and Opus.
+Play All/Shuffle skip anything unplayable and say why. If a track errors,
+the bar shows the reason (e.g. can't open, damaged) instead of hanging;
+repeated failures stop rather than skip forever.
+
+### Internet Radio
+Hundreds of channels (SomaFM, BBC and more) from `/Radio/channels.json`.
+**More / Update Channels** downloads the current list from GitHub and prunes
+dead stations. Streams auto-retry with backoff and rotate mirrors
+(e.g. SomaFM ice1/ice2/ice3, with plain-http fallback); a stuck stream
+recovers by itself. The Radio screen has an old-style **analog signal
+meter** (styles in Settings → Display).
+
+### SWL / KiwiSDR
+Direct KiwiSDR client on the device: pick a receiver, tune frequency/mode
+(AM/SSB/CW), band button cycles 160–10 m. Audio comes through the speaker.
+(WebSDR.org is browser-only and not included.)
+
+### Windows / SMB shares
+Browse and play music from a Windows/Samba share, **read-only**. Enter
+server/share/credentials in the web interface; credentials are stored in
+NVS on the device only. Host-tested against Samba; see Known limits.
+
+### Spotify
+**Not included** in this version. (A Spotify Connect receiver would need a
+Premium account and is being considered; nothing to configure today.)
+
+## 9. Photos, video and eQSL
+
+- **Photo Slide / Photo Frame:** photos only, from `/Pictures` (JPEG/PNG).
+  Videos and eQSL cards never appear here.
+- **Videos:** converted MJPEG files from `/Videos` only.
+- **eQSL:** enter your eQSL.cc callsign/password (and optional QTH nickname)
+  in Settings; download your inbox cards to `/eQSL`, browse them, and run
+  **eQSL Frame** (cards only). Bad/incomplete cards are validated and can be
+  re-downloaded. Large inboxes are fetched in per-year windows. Passwords
+  stay in NVS on the device.
+- Corner **Close** buttons accept taps anywhere in the corner area.
+
+## 10. Books and read-aloud
+
+- **LibriVox** audiobooks and **Project Gutenberg** ebooks: search and
+  download on-device (Gutenberg via its OPDS catalogue).
+- **Read-aloud:** direct online text-to-speech reads book text through the
+  speaker; no PC relay needed.
+
+## 11. Weather, news and daily cards
+
+- **Weather:** outside temperature and forecast from Open-Meteo (set your
+  **Weather ZIP** in Settings), animated radar (tiles cached in `/Radar/`),
+  NOAA weather-radio stream, and NWS severe-weather alerts with an alarm
+  (can be ignored in Settings).
+- **Temperature card:** outside temp (from weather) big; CPU die temp small
+  — the ESP32-P4 die sensor is for thermal protection, not room temperature,
+  so treat it as approximate. A calibration offset is in Settings → Display.
+- **AP news** headlines with category excludes; **Today in History**,
+  **Today Is**, joke and comic screens under Daily.
+- Fetch failures show an error code on the card and retry automatically;
+  Ham Clock keeps the last good data if a refresh fails.
+
+## 12. Ham Tools
+
+Apps → **Ham Tools**:
+
+- **Ham Clock / Propagation:** UTC clock, solar indices and a graphical
+  green/yellow/red band-conditions table (NOAA SWPC). Also a home-screen
+  card; tap it for full screen.
+- **DX Spots:** live spot table, auto-updating, configurable telnet cluster
+  (set host/port/callsign in Settings), DX Summit fallback.
+- **POTA / SOTA:** structured spot tables.
+- **APRS:** nearby stations (map + list) using SD map tiles in `/Maps/`.
+- **Satellites:** ISS and other passes, map + list.
+- **ADIF Logbook:** view QSOs from an ADIF file on SD.
+- **Morse Trainer:** RigDeck-style CW practice (callsign copy and more);
+  audio stops when you close it. Check SPK is on if silent.
+- **Digi decoder:** with KiwiSDR audio — CW, RTTY, PSK31, plus FT8/FT4
+  with spectrum/waterfall and LDPC decode. CW pitch/passband are handled
+  automatically. See Known limits for FT8 status.
+
+## 13. Games
+
+Apps → **Games**: 30 games over two pages, each with drawn icons, score and
+best-score saved. Snake, Breakout, 2048, Minesweeper, Memory Pairs,
+Callsign Copy (Morse), Maze Muncher, Asteroids, Deep Delve (dungeon crawler
+with Hobbit/Ranger/Balrog difficulty, fog of war, torches/lanterns),
+Invaders, Pong, Simon Says, Falling Blocks, Frog Hop (with an "AI plays"
+mode), Missile Cmd, Blackjack, Lunar Lander, Lights Out, Connect Four,
+Whack-a-Pig, Centipede, Star Defender, Sokoban, Reversi, Tic-Tac-Toe,
+Dice Yahtzee, Hangman, Flappy, Bomber, Doodle Hop.
+
+Controls: tap pads, and **hold-and-drag / swipe steering** in games where it
+makes sense (Maze Muncher, Snake, Asteroids, Deep Delve, etc.). Games act on
+finger-down for responsiveness. Audio games show an **Unmute** button if the
+speaker is off.
+
+## 14. Visualizers
+
+Music-synced and voice visualizers, including Aurora Ribbons, Spectrum Wave,
+Particle Flow, Radial Spectrum, Time Vortex, Roller Coaster, AC9HP Cube,
+Lava Flow, Kaleidoscope, Matrix, and voice modes (Scope / Spectrum / Pulse /
+Particles / Wave) driven by the microphone.
+
+- **Controls overlay** (Controls button): Sensitivity / Speed / Smoothing
+  sliders and a palette knob, RigDeck-style; settings persist.
+- **Settings → Display** picks visualizer palette, radio-meter style, and
+  which controls show, with a live preview.
+- Presets (`.viz`) live on SD and download from GitHub — new presets don't
+  need a firmware update.
+- An fps counter is shown; heavy modes run slower than light ones (see
+  Known limits). Audio apps can auto-start the visualizer (never in the
+  digi decoder).
+
+## 15. Settings, themes and resets
+
+Settings is categorized (Wi-Fi, Display, Audio, Ham, System, …):
+
+- **Themes:** several colour themes; visualizer/meter styles under Display.
+- **Weather ZIP, eQSL, SMB, DX cluster, Kiwi callsign:** entered on device
+  or web; stored in NVS only.
+- **Reboot:** restart only; settings and files kept.
+- **Reset settings:** erases Wi-Fi, themes, passwords and callsigns, then
+  restarts. **SD files are kept.**
+- **Master Reset:** erases settings **AND all SD files**, behind three
+  warnings. There is no undo. Back up the card first if in doubt.
+
+## 16. Updating (OTA)
+
+The Shelf updates itself from this repository:
+
+- **On device:** Settings → System → **Check for update**, then
+  **Install update** (tap again to confirm; same-version reinstall also
+  works). It downloads, verifies exact sizes, installs and restarts.
+- **Web:** the `/update` page on the device's web interface.
+- Update feed: `https://wrmichael.github.io/Tidy-Pro-Plus/shelf/ota/shelf-p4-dual.json`
+
+Notes:
+
+- Builds **≤ 3.6.30** point at the old upstream feed — flash 3.6.31 or newer
+  once via web flasher/zip, after which OTA pulls from here.
+- If OTA won't start or fails, the **zip + `.\flash.bat`** route always
+  works and keeps your SD card and settings.
+- After updating, confirm the version on the boot/home screen before
+  assuming it took.
+
+## 17. Troubleshooting
+
+**No sound**
+Check **SPK ON** on the music bar (tap to unmute) and volume. This is the
+#1 cause. Audio games have an Unmute button when muted.
+
+**Reboot loop / stuck rebooting**
+1. At the boot menu, tap **Safe Mode (no settings)**. It ignores saved
+   settings/credentials (erases nothing), starts its own hotspot, and lets
+   you reach the web interface to fix Wi-Fi/settings or update.
+2. A boot-loop guard also drops into safe mode automatically after repeated
+   rapid reboots; it clears after ~60 s of healthy running.
+3. If it still loops, USB-flash the latest zip (`.\flash.bat 3`, BOOT+RST if
+   needed). Erasing NVS is a last resort — it loses settings, credentials
+   and touch calibration.
+
+**Getting a serial log**
+Logs are copied to `/Logs` on the SD card automatically. For live logs,
+plug in the UART USB-C port and run (Windows example, COM3):
+
+```powershell
+python -m esp_idf_monitor -p COM3 -b 115200
+```
+
+(`pip install pyserial esp-idf-monitor` if needed. `idf.py monitor` needs a
+project folder — use `esp_idf_monitor` directly.) Tap RST, let it boot and
+fail once, copy the output. `Ctrl+]` exits. The native USB port resets on
+reboot; the UART port stays alive — use UART.
+
+**Stream stuck / "stream didn't answer"**
+Streams now retry mirrors automatically. If one station never plays, try
+another (dead stations are pruned by Update Channels), and check Wi-Fi
+signal. HTTPS streams can be slow to open on a busy network.
+
+**Weather / Ham Clock "couldn't get…"**
+Check Wi-Fi and Weather ZIP. The card shows an error code; it retries in
+about a minute and Ham Clock keeps last-good data. Fetching competes with
+streaming radio for memory — pausing radio can help a first fetch succeed.
+
+**Web interface not responding**
+Wait a minute (idle streams are reaped), try the IP address directly, or
+reboot the device. Your files/settings are not affected.
+
+**Photos not showing**
+AVIF/WebP/HEIC photos can't display — use web Pictures **Convert/Shrink**
+to make JPEGs. Very large photos display slowly; web upload scales to
+1024×600 automatically.
+
+**Songs missing / ⚠ damaged**
+Songs scans `/Music`, `/MIDI`, `/Opus` recursively. ⚠ means a bad audio
+header — re-upload just those files (folder upload skips good ones and
+verifies CRC).
+
+**Touch feels off**
+Re-run touch calibration from Settings; make sure nothing is pressing the
+screen edges at boot.
+
+## 18. Known limits
+
+Honest status as of 3.6.72 / Shelf 1.22.46:
+
+- **SMB shares** are host-tested against Samba; **real Windows shares are
+  not yet confirmed** on hardware. Read-only only.
+- **FT8/FT4 decode** is host-verified with synthetic signals; **on-air
+  hardware decode is not yet confirmed**.
+- **Visualizer frame rates** vary by mode; the heaviest (Aurora, Spectrum
+  Wave, Lava) are well under 30 fps. Light modes are smoothest.
+- **OTA** occasionally fails to start on some builds; zip flashing is the
+  reliable fallback.
+- **Spotify** is not included (see §8).
+- No Bluetooth, no LoRa/GPS on this board; deep sleep wakes with RST.
+- The firmware partition is ~94% full; big new features may need content
+  moved to SD or other trade-offs.
+
+## 19. Credits
+
+- **Charles KD8WKY** — Tidy Pro Plus, TidyOS Pro and The Shelf
+  ([hardwaremack-prog/Tidy-Pro-Plus](https://github.com/hardwaremack-prog/Tidy-Pro-Plus)).
+  This fork exists with his permission; please credit him first.
+- **AC9HP (Wayne)** — P4 Shelf enhancements in this fork: radio/SWL/KiwiSDR,
+  SMB, media shelves and upload pipeline, eQSL, books/TTS, weather and daily
+  cards, Ham Tools, Morse Trainer, digi decoder, 30 games, visualizers and
+  controls, Color of the Day, Ham Clock card, safe mode and recovery work.
+- Upstream libraries and data sources are credited in the source tree
+  (Open-Meteo, NOAA SWPC, Radio Browser, RainViewer, LibriVox, Project
+  Gutenberg, eQSL.cc, SomaFM and the stations themselves).
+
+*Manual for TidyOS Pro 3.6.72 / The Shelf 1.22.46 on the Waveshare
+ESP32-P4-WIFI6-Touch-LCD-7B. If the device disagrees with this manual,
+believe the device and file an issue.*
