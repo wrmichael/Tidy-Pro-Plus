@@ -601,6 +601,32 @@ inline void triAA(float x0,float y0,float x1,float y1,float x2,float y2,uint16_t
   }
   flush((int)xMin-2,(int)yMin-2,(int)(xMax-xMin)+5,(int)(yMax-yMin)+5);
 }
+inline void discWedge(float cx,float cy,float r,float dx,float dy,float cosHalf,uint16_t c){
+  // Hard-edged disc with a wedge mouth cut out (3.6.75, Maze Muncher):
+  // discAA + triAA blended the rim/mouth edges against the blue-grey maze
+  // background and the blue walls sat 2px away, so Wayne saw a blue
+  // circle/outline around the yellow sprite (2026-12-22). Here every
+  // painted pixel is the pure colour and the wedge is simply not painted,
+  // so no tinted ring can form. (dx,dy) = mouth direction (unit),
+  // cosHalf = cos(mouth half-angle). Fully clipped; caller may hold lock.
+  std::lock_guard<std::recursive_mutex> lk(drawLock());
+  if(!fb||!(r>0)||!isfinite(cx)||!isfinite(cy)||!isfinite(r)||!isfinite(cosHalf))return;
+  int x0=(int)floorf(cx-r), x1=(int)ceilf(cx+r);
+  int y0=(int)floorf(cy-r), y1=(int)ceilf(cy+r);
+  for(int y=y0;y<=y1;y++){
+    if(y<0||y>=H)continue;
+    uint16_t*row=fb+(size_t)y*W;
+    for(int x=x0;x<=x1;x++){
+      if(x<0||x>=W)continue;
+      float vx=x-cx, vy=y-cy, d2=vx*vx+vy*vy;
+      if(d2>r*r)continue;
+      float d=sqrtf(d2);
+      if(d>0.5f && (vx*dx+vy*dy)>d*cosHalf)continue;   // inside the mouth wedge
+      row[x]=c;
+    }
+  }
+  flush(x0-1,y0-1,(x1-x0)+3,(y1-y0)+3);
+}
 inline void roundRect(int x,int y,int w,int h,int rad,uint16_t c){
   // Scanline rounded rect (3.6.65): the old version stamped full discs at the
   // corners, so an inset face left visible EDGE crescents/circles inside

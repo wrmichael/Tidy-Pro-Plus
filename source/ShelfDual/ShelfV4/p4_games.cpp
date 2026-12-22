@@ -389,7 +389,7 @@ static int dvDiff=-1;   // 0 Hobbit 1 Ranger 2 Balrog
 static const char* DV_DIFF[3]={"Hobbit","Ranger","Balrog"};
 static int dvMaxHP(){return dvDiff==0?36:dvDiff==1?26:20;}
 static int dvTorches=0,dvLanterns=0,dvFuel=0,dvLightKind=0;   // kind 0 none 1 torch 2 lantern
-static int dvRadius(){return dvLightKind==2?6:dvLightKind==1?4:2;}
+static int dvRadius(){return dvLightKind==2?7:dvLightKind==1?5:2;}   // 3.6.75: wider light for the 50px-tile viewport
 static void dvAutoLight(bool announce){
   if(dvFuel>0&&dvLightKind)return;
   if(dvLanterns>0){dvLanterns--;dvLightKind=2;dvFuel=140;if(announce)gMsg="Lantern lit (auto)";}
@@ -470,44 +470,50 @@ static void dvMove(int dx,int dy){int nx=dvX+dx,ny=dvY+dy;
 // Original drawn tiles (Amiga-style stonework, no copied assets). dim=true
 // renders the explored-memory version.
 static uint16_t dvC(uint16_t c,bool dim){return dim?p4lcd::blend565(c,BLACK,64):c;}
+// Large-tile camera viewport (3.6.75): the whole 34x16 map at 21x27px with
+// fog of war left only a small lit patch in the top-left corner at spawn
+// (Wayne 2026-12-22 photo). Now 50px tiles, 14x8 viewport centred on the
+// player (clamped to the map), filling the play area left of the pad.
+static const int DV_T=50,DV_VW=14,DV_VH=8,DV_X=24,DV_Y=64;
 static void dvTile(int px,int py,char c,bool dim,int x,int y){
   using namespace p4lcd;
   if(c=='#'){ // brick wall: courses, offset joints, lit top edge
-    fill(px,py,21,27,dvC(0x39E7,dim),false);
-    for(int r=0;r<4;r++){int ry=py+r*7;
-      fill(px,ry,21,1,dvC(0x18C3,dim),false);
-      int jx=px+((r%2)?5:13);fill(jx,ry,1,7,dvC(0x18C3,dim),false);}
-    fill(px,py,21,2,dvC(0x6B4D,dim),false);
+    fill(px,py,DV_T,DV_T,dvC(0x39E7,dim),false);
+    for(int r=0;r<4;r++){int ry=py+r*13;
+      fill(px,ry,DV_T,2,dvC(0x18C3,dim),false);
+      int jx=px+((r%2)?12:32);fill(jx,ry,2,13,dvC(0x18C3,dim),false);}
+    fill(px,py,DV_T,3,dvC(0x6B4D,dim),false);
     return;}
-  // flagstone floor, deterministic per-cell shade + speckle
+  // flagstone floor: neutral slate checker (the old 0x2525 read bright
+  // green in Wayne's photo), deterministic speckle
   uint32_t h=(uint32_t)(x*2654435761u^y*40503u);
-  fill(px,py,21,27,dvC((x+y)%2?0x2525:0x2945,dim),false);
-  fill(px,py,21,1,dvC(0x1082,dim),false);fill(px,py,1,27,dvC(0x1082,dim),false);
-  fill(px+3+(h%13),py+4+((h>>4)%17),2,2,dvC(0x39E7,dim),false);
+  fill(px,py,DV_T,DV_T,dvC((x+y)%2?0x2124:0x18C3,dim),false);
+  fill(px,py,DV_T,2,dvC(0x1082,dim),false);fill(px,py,2,DV_T,dvC(0x1082,dim),false);
+  fill(px+6+(h%32),py+8+((h>>4)%34),3,3,dvC(0x39E7,dim),false);
   if(dim)return;   // memory shows terrain only, not items
-  if(c=='$'){discAA(px+7,py+16,4,0xFFE0);discAA(px+13,py+11,4,0xFD20);discAA(px+10,py+19,4,0xFFE0);}
-  else if(c=='!'){roundRect(px+6,py+9,8,13,3,0xF81F);fill(px+8,py+5,4,5,0xC618,false);
-    discAA(px+9,py+13,2,0xFFFF);}
-  else if(c=='>'){for(int s=0;s<4;s++)fill(px+2+s*2,py+5+s*5,16-s*2,4,s%2?0x8C71:0xC618,false);}
-  else if(c=='+'){roundRect(px+3,py+2,14,23,2,0x8B45);fill(px+9,py+2,2,23,0x5A20,false);
-    fill(px+3,py+8,14,2,0x5A20,false);discAA(px+14,py+15,2,0xFFE0);}
-  else if(c=='t'){lineAA(px+10,py+23,px+10,py+11,0x8B45,3);
-    discAA(px+10,py+8,5,0xFD20);discAA(px+10,py+8,2,0xFFE0);}
-  else if(c=='L'){roundRect(px+5,py+7,10,15,2,0x5A20);fill(px+7,py+10,6,9,0xFFE0,false);
-    ringAA(px+10,py+5,3,0xC618,1.5f);}
+  if(c=='$'){discAA(px+17,py+32,8,0xFFE0);discAA(px+31,py+22,8,0xFD20);discAA(px+24,py+38,8,0xFFE0);}
+  else if(c=='!'){roundRect(px+15,py+18,19,29,6,0xF81F);fill(px+20,py+10,9,11,0xC618,false);
+    discAA(px+21,py+27,4,0xFFFF);}
+  else if(c=='>'){for(int t=0;t<4;t++)fill(px+5+t*4,py+10+t*10,40-t*5,8,t%2?0x8C71:0xC618,false);}
+  else if(c=='+'){roundRect(px+8,py+4,34,46,4,0x8B45);fill(px+23,py+4,4,46,0x5A20,false);
+    fill(px+8,py+17,34,4,0x5A20,false);discAA(px+34,py+30,4,0xFFE0);}
+  else if(c=='t'){lineAA(px+25,py+46,px+25,py+22,0x8B45,6);
+    discAA(px+25,py+16,10,0xFD20);discAA(px+25,py+16,5,0xFFE0);}
+  else if(c=='L'){roundRect(px+12,py+14,25,32,4,0x5A20);fill(px+17,py+20,15,20,0xFFE0,false);
+    ringAA(px+25,py+10,6,0xC618,3);}
 }
 static void dvMonster(int px,int py,int kind){
   using namespace p4lcd;
   if(kind==1){ // rat
-    discAA(px+10,py+16,7,0x8C71);discAA(px+16,py+13,4,0x8C71);
-    lineAA(px+4,py+19,px-1,py+23,0xF81F,2);discAA(px+17,py+12,1,0xF800);}
+    discAA(px+24,py+32,15,0x8C71);discAA(px+38,py+26,9,0x8C71);
+    lineAA(px+10,py+38,px-2,py+46,0xF81F,4);discAA(px+40,py+24,3,0xF800);}
   else if(kind==2){ // orc
-    discAA(px+10,py+11,7,0x2FE8);fill(px+1,py+6,4,3,0x2FE8,false);fill(px+15,py+6,4,3,0x2FE8,false);
-    discAA(px+7,py+10,1,0xF800);discAA(px+13,py+10,1,0xF800);
-    fill(px+6,py+15,8,2,0xFFFF,false);roundRect(px+5,py+18,10,7,2,0x5A20);}
+    discAA(px+25,py+22,15,0x2FE8);fill(px+3,py+12,9,7,0x2FE8,false);fill(px+38,py+12,9,7,0x2FE8,false);
+    discAA(px+18,py+20,3,0xF800);discAA(px+32,py+20,3,0xF800);
+    fill(px+15,py+31,20,5,0xFFFF,false);roundRect(px+12,py+37,26,13,4,0x5A20);}
   else { // troll
-    discAA(px+10,py+10,8,0xA2FF);discAA(px+7,py+9,2,0xFFE0);discAA(px+13,py+9,2,0xFFE0);
-    fill(px+5,py+14,10,3,0xFFFF,false);roundRect(px+3,py+18,14,8,3,0x6020);}
+    discAA(px+25,py+20,17,0xA2FF);discAA(px+18,py+18,4,0xFFE0);discAA(px+32,py+18,4,0xFFE0);
+    fill(px+13,py+29,24,6,0xFFFF,false);roundRect(px+8,py+36,34,14,5,0x6020);}
 }
 
 // ---------- Invaders ----------
@@ -893,6 +899,7 @@ static void drawNewGame() {
   using namespace p4lcd;
   switch (gKind) {
     case GAME_MAZE: {
+      fill(MZ_X,MZ_Y,MZ_W*MZ_C,MZ_H*MZ_C,BLACK,false);   // pure black maze (3.6.75)
       for (int y=0;y<MZ_H;y++) for (int x=0;x<MZ_W;x++) {
         int px=MZ_X+x*MZ_C, py=MZ_Y+y*MZ_C;
         if (MZ_MAP[y][x]=='#') roundRect(px+1,py+1,MZ_C-2,MZ_C-2,5,0x001F);
@@ -903,16 +910,14 @@ static void drawNewGame() {
         if(fr<0)fr=0; if(fr>1)fr=1; if(gOver)fr=1;
         auto lerpCell=[&](int a,int b){ if(abs(b-a)>1)return (float)b; return a+(b-a)*fr; };
         float fx=MZ_X+lerpCell(mzPPX,mzPX)*MZ_C+14, fy=MZ_Y+lerpCell(mzPPY,mzPY)*MZ_C+14;
-        discAA(fx,fy,12,0xFFE0);
         static const int MDX[4]={0,-1,1,0},MDY[4]={-1,0,0,1};
         float mouth=4+5*fabsf(sinf(millis()*0.012f));
-        // Plain wedge mouth (3.6.74): fill the wedge with the maze
-        // background. The old pair of thick dark lineAA strokes left dark
-        // bands + round-cap circles at the mouth corners ("lips", Wayne
-        // 2026-12-22). Tip just past the rim (14 > r12) so the cut reaches
-        // the edge; still short of the next cell's wall face (15 away).
-        triAA(fx,fy,fx+MDX[mzDir]*14-MDY[mzDir]*mouth*1.08f,fy+MDY[mzDir]*14-MDX[mzDir]*mouth*1.08f,
-                    fx+MDX[mzDir]*14+MDY[mzDir]*mouth*1.08f,fy+MDY[mzDir]*14+MDX[mzDir]*mouth*1.08f,::BG);  // ::BG = games bg (p4lcd::BG differs)
+        // Plain yellow only (3.6.75): hard-edged sector, no AA rim to tint
+        // blue against the maze and r11 leaves a black gap to the blue
+        // walls (Wayne 2026-12-22: blue circle around him). Mouth half-
+        // angle matches the 3.6.74 wedge (half-height mouth*1.08 at 14px).
+        float mh=mouth*1.08f;
+        discWedge(fx,fy,11,MDX[mzDir],MDY[mzDir],14.0f/sqrtf(196.0f+mh*mh),0xFFE0);
         const uint16_t GC[4]={0xF800,0xF81F,0x07FF,0xFD20};
         for(int i=0;i<4;i++){float px=MZ_X+lerpCell(mzPGX[i],mzGX[i])*MZ_C,py=MZ_Y+lerpCell(mzPGY[i],mzGY[i])*MZ_C;
           roundRect(px+3,py+3,22,22,9,mzFright?0x001F:GC[i]);
@@ -930,18 +935,21 @@ static void drawNewGame() {
       drawPad(); text(748,420,"Pad: turn/thrust",F_INFO,DIM,0x0841);
       text(748,452,"Fire button shoots",F_INFO,DIM,0x0841); break; }
     case GAME_DELVE: {
-      for(int y=0;y<DV_H;y++)for(int x=0;x<DV_W;x++){
-        int px=24+x*21,py=64+y*27;
+      int camX=dvX-DV_VW/2; if(camX<0)camX=0; if(camX>DV_W-DV_VW)camX=DV_W-DV_VW;
+      int camY=dvY-DV_VH/2; if(camY<0)camY=0; if(camY>DV_H-DV_VH)camY=DV_H-DV_VH;
+      for(int vy=0;vy<DV_VH;vy++)for(int vx=0;vx<DV_VW;vx++){
+        int x=camX+vx,y=camY+vy;
+        int px=DV_X+vx*DV_T,py=DV_Y+vy*DV_T;
         bool vis=dvVisible(x,y);
-        if(!vis&&!dvSeen[y*DV_W+x]){fill(px,py,21,27,BLACK,false);continue;}
+        if(!vis&&!dvSeen[y*DV_W+x]){fill(px,py,DV_T,DV_T,BLACK,false);continue;}
         dvTile(px,py,dvMap[y][x],!vis,x,y);
         int mi=y*DV_W+x;
         if(vis&&dvMon[mi])dvMonster(px,py,dvMon[mi]);
       }
-      {int px=24+dvX*21,py=64+dvY*27;   // hooded delver + light glow
-       discAA(px+10,py+13,13,p4lcd::blend565(0xFD20,BLACK,40));
-       discAA(px+10,py+9,6,0x07FF);discAA(px+10,py+10,4,0xFDC0);
-       roundRect(px+4,py+15,12,10,3,0x001F);}
+      {int px=DV_X+(dvX-camX)*DV_T,py=DV_Y+(dvY-camY)*DV_T;   // hooded delver + light glow
+       discAA(px+25,py+25,24,p4lcd::blend565(0xFD20,BLACK,40));
+       discAA(px+25,py+18,12,0x07FF);discAA(px+25,py+20,8,0xFDC0);
+       roundRect(px+10,py+30,30,18,6,0x001F);}
       drawPad();
       text(748,420,dvLightKind==2?"Lantern lit":dvLightKind==1?"Torch lit":"Darkness!",F_INFO,
            dvLightKind?WARN:0xF800,0x0841);
