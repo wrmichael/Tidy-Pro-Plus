@@ -384,7 +384,10 @@ static void asStep(){asX+=asVX;asY+=asVY;asVX*=0.995f;asVY*=0.995f;
 // when its fuel runs out (Wayne 2026-12-21). Difficulty: Hobbit (easy),
 // Ranger (medium), Balrog (hard) - Aux button cycles, remembered in NVS.
 static const int DV_W=34,DV_H=16; static char dvMap[DV_H][DV_W+1];
-static int dvX,dvY,dvHP,dvDepth,dvGold; static uint8_t dvMon[DV_W*DV_H],dvMonHP[DV_W*DV_H];
+static int dvX,dvY,dvHP,dvDepth,dvGold; static uint8_t dvMon[DV_W*DV_H];
+// SIGNED monster HP (3.6.79): uint8_t wrapped 4-5 -> 255, so a mouse hit
+// for more than its HP became undead at 255 HP (Wayne "super undead rats").
+static int16_t dvMonHP[DV_W*DV_H];
 static uint8_t dvSeen[DV_W*DV_H];
 static int dvDiff=-1;   // 0 Hobbit 1 Ranger 2 Balrog
 static const char* DV_DIFF[3]={"Hobbit","Ranger","Balrog"};
@@ -392,19 +395,53 @@ static const char* DV_MON[4]={"","Mouse","Orc","Troll"};
 // 3.6.78 overhaul (Wayne: a mouse killed him at 36 HP with no stats shown):
 // named monsters with visible HP/damage, combat log, stats/XP/level, MP +
 // spells, inventory, splash/end screens, SD saves + scoreboard.
-enum { DV_SPLASH=0, DV_PLAY, DV_BAG, DV_MAGIC, DV_SLOTS, DV_END, DV_SCORES };
+enum { DV_SPLASH=0, DV_PLAY, DV_BAG, DV_MAGIC, DV_SLOTS, DV_END, DV_SCORES, DV_EQUIP };
 static int dvScreen=DV_SPLASH, dvSlotMode=0;   // slotMode 0 save 1 load
 static int dvLevel=1,dvXP=0,dvMP=6,dvPotions=1,dvWeapon=0,dvArmor=0,dvKills=0,dvTurns=0;
 static bool dvScored=false;
+// Equip slots (3.6.79, Wayne): weapon/armor/necklace/ring + bag. No food.
+struct DvItem{bool has=false;int8_t slot=0,atk=0,def=0,hp=0,mp=0,tier=0;char name[30]="";};
+static DvItem dvEquip[4],dvBag[8],dvPending,dvFloorItem;
+static int dvPendingFrom=-2,dvFloorX=-1,dvFloorY=-1; // from: -1 floor, >=0 bag idx
+static const char* DV_SLOT[4]={"Weapon","Armor","Necklace","Ring"};
 static String dvLog[4];
 static void dvSay(const String& m){dvLog[3]=dvLog[2];dvLog[2]=dvLog[1];dvLog[1]=dvLog[0];dvLog[0]=m;gMsg=m;}
-static int dvMaxHP(){return (dvDiff==0?36:dvDiff==1?28:22)+(dvLevel-1)*4;}
-static int dvMaxMP(){return 6+(dvLevel-1)*2;}
-static int dvAtk(){return 3+dvWeapon*2+(dvLevel-1);}
-static int dvDef(){return dvArmor;}
+static int dvBonus(int which){int t=0;for(auto&e:dvEquip)if(e.has)t+=which==0?e.atk:which==1?e.def:which==2?e.hp:e.mp;return t;}
+static int dvMaxHP(){return (dvDiff==0?36:dvDiff==1?28:22)+(dvLevel-1)*4+dvBonus(2);}
+static int dvMaxMP(){return 6+(dvLevel-1)*2+dvBonus(3);}
+static int dvAtk(){return 3+(dvLevel-1)+dvBonus(0);}
+static int dvDef(){return dvBonus(1);}
 static int dvXPNext(){return dvLevel*30;}
-static const char* dvWeaponName(){return dvWeapon>=3?"Mithril blade":dvWeapon==2?"Steel sword":dvWeapon==1?"Iron dagger":"Fists";}
-static const char* dvArmorName(){return dvArmor>=3?"Mithril mail":dvArmor==2?"Chain mail":dvArmor==1?"Leather armor":"No armor";}
+static const char* dvWeaponName(){return dvEquip[0].has?dvEquip[0].name:"Fists";}
+static const char* dvArmorName(){return dvEquip[1].has?dvEquip[1].name:"No armor";}
+static DvItem dvMakeItem(int slot,int tier){
+  DvItem it;it.has=true;it.slot=slot;it.tier=tier;
+  static const char* WN[4]={"Fists","Iron dagger","Steel sword","Mithril blade"};
+  static const char* AN[4]={"No armor","Leather armor","Chain mail","Mithril mail"};
+  static const char* NN[5]={"Copper amulet","Amulet of Warding","Amulet of Embers","Moonstone amulet","Amulet of the Deep"};
+  static const char* RN[5]={"Copper ring","Ring of Embers","Ring of Warding","Moonstone ring","Ring of the Deep"};
+  if(slot==0){snprintf(it.name,sizeof it.name,"%s",WN[tier<0?0:tier>3?3:tier]);it.atk=tier*2;}
+  else if(slot==1){snprintf(it.name,sizeof it.name,"%s",AN[tier<0?0:tier>3?3:tier]);it.def=tier;}
+  else if(slot==2){int t=tier<0?0:tier>4?4:tier;snprintf(it.name,sizeof it.name,"%s",NN[t]);
+    it.def=t/2;it.hp=2+t*2;it.mp=t>=2?2:0;if(t==2)it.atk=1;}
+  else{int t=tier<0?0:tier>4?4:tier;snprintf(it.name,sizeof it.name,"%s",RN[t]);
+    it.atk=(t+1)/2;it.def=t>=2?1:0;it.hp=t;it.mp=t>=3?2:0;}
+  return it;}
+static DvItem dvGenItem(int slot){ // depth-scaled tier, small jitter via names
+  int base=slot<2?(dvDepth/2):(dvDepth/3);
+  int tier=base+rnd(2);int cap=slot<2?3:4;if(tier>cap)tier=cap;if(tier<1)tier=1;
+  return dvMakeItem(slot,tier);}
+static void dvSyncTiers(){dvWeapon=dvEquip[0].has?dvEquip[0].tier:0;dvArmor=dvEquip[1].has?dvEquip[1].tier:0;
+  if(dvHP>dvMaxHP())dvHP=dvMaxHP();if(dvMP>dvMaxMP())dvMP=dvMaxMP();}
+static int dvBagFree(){for(int i=0;i<8;i++)if(!dvBag[i].has)return i;return -1;}
+static String dvItemStats(const DvItem&e){
+  if(!e.has)return "Nothing worn";
+  String t="";char b[24];
+  if(e.atk){snprintf(b,sizeof b,"ATK %+d  ",e.atk);t+=b;}
+  if(e.def){snprintf(b,sizeof b,"DEF %+d  ",e.def);t+=b;}
+  if(e.hp){snprintf(b,sizeof b,"HP %+d  ",e.hp);t+=b;}
+  if(e.mp){snprintf(b,sizeof b,"MP %+d  ",e.mp);t+=b;}
+  return t.length()?t:String("no bonus");}
 static int dvTorches=0,dvLanterns=0,dvFuel=0,dvLightKind=0;   // kind 0 none 1 torch 2 lantern
 static int dvRadius(){return dvLightKind==2?7:dvLightKind==1?5:2;}
 static void dvAutoLight(bool announce){
@@ -418,7 +455,7 @@ static bool dvVisible(int x,int y){
   if(dx*dx+dy*dy>r*r+2)return false;
   int steps=abs(dx)>abs(dy)?abs(dx):abs(dy); if(!steps)return true;
   for(int i=1;i<steps;i++){int cx=dvX+dx*i/steps,cy=dvY+dy*i/steps;
-    if(dvMap[cy][cx]=='#')return false;}
+    if(dvMap[cy][cx]=='#'||dvMap[cy][cx]=='+')return false;}   // doors block sight
   return true;
 }
 static void dvMarkSeen(){for(int y=0;y<DV_H;y++)for(int x=0;x<DV_W;x++)
@@ -426,18 +463,59 @@ static void dvMarkSeen(){for(int y=0;y<DV_H;y++)for(int x=0;x<DV_W;x++)
 static int dvMonMaxHP(int kind){return kind==1?4+dvDepth/2:kind==2?9+dvDepth:16+dvDepth*2;}
 static void dvGen(){for(int y=0;y<DV_H;y++){for(int x=0;x<DV_W;x++)dvMap[y][x]='#';dvMap[y][DV_W]=0;}
   memset(dvMon,0,sizeof dvMon);memset(dvSeen,0,sizeof dvSeen);
-  int x=2,y=2;dvX=x;dvY=y;
-  for(int i=0;i<420;i++){dvMap[y][x]='.';int d=rnd(4);x+=d==1?-1:d==2?1:0;y+=d==0?-1:d==3?1:0;
-    if(x<1)x=1;if(x>DV_W-2)x=DV_W-2;if(y<1)y=1;if(y>DV_H-2)y=DV_H-2;}
-  for(int r=0;r<6;r++){int rx=1+rnd(DV_W-8),ry=1+rnd(DV_H-5);
-    for(int j=0;j<3;j++)for(int i=0;i<6;i++)dvMap[ry+j][rx+i]='.';}
-  dvMap[dvY][dvX]='.';
+  dvFloorItem.has=false;dvFloorX=dvFloorY=-1;
+  // Rooms + corridors (3.6.79, Wayne: doors were random in room middles).
+  // 3x2 sector grid, one room/sector; L-corridors connect room centers
+  // (spanning tree + 1 loop); a door '+' is made ONLY where a corridor
+  // crosses a room wall - never placed on random floor.
+  static uint8_t room[DV_W*DV_H];memset(room,0,sizeof room);
+  int cx[6],cy[6];
+  for(int sy=0;sy<2;sy++)for(int sx=0;sx<3;sx++){int i=sy*3+sx;
+    int secX=sx*11,secY=sy*8;                       // sectors 11x8 (34x16)
+    int rw=5+rnd(4),rh=3+rnd(3);                   // room 5-8 x 3-5
+    int rx=secX+1+rnd(max(1,10-rw)),ry=secY+1+rnd(max(1,7-rh));
+    if(rx+rw>DV_W-1)rx=DV_W-1-rw; if(ry+rh>DV_H-1)ry=DV_H-1-rh;
+    for(int y=ry;y<ry+rh;y++)for(int x=rx;x<rx+rw;x++){dvMap[y][x]='.';room[y*DV_W+x]=1;}
+    cx[i]=rx+rw/2;cy[i]=ry+rh/2;}
+  // adjacency edges between sectors
+  static const int EA[7]={0,1,3,4,0,1,2},EB[7]={1,2,4,5,3,4,5};
+  int order[7]={0,1,2,3,4,5,6};
+  for(int i=6;i>0;i--){int j=rnd(i+1),t=order[i];order[i]=order[j];order[j]=t;}
+  int parent[6]={0,1,2,3,4,5};
+  auto find=[&](int a){while(parent[a]!=a){parent[a]=parent[parent[a]];a=parent[a];}return a;};
+  bool useEdge[7]={0};int used=0;
+  for(int k=0;k<7&&used<5;k++){int e=order[k],a=find(EA[e]),b=find(EB[e]);
+    if(a!=b){parent[a]=b;useEdge[e]=true;used++;}}
+  for(int k=0;k<7;k++)if(!useEdge[order[k]]){useEdge[order[k]]=true;break;} // 1 loop
+  for(int e=0;e<7;e++)if(useEdge[e]){
+    int x=cx[EA[e]],y=cy[EA[e]],tx=cx[EB[e]],ty=cy[EB[e]];
+    bool horizFirst=rnd(2);
+    // walk L path; door at each room<->rock transition
+    int px=x,py=y;bool inRoom=room[py*DV_W+px];
+    auto step=[&](int nx,int ny){
+      bool nr=room[ny*DV_W+nx];
+      if(nr!=inRoom){ // crossing a room wall: door on the rock side tile
+        int dx=nr?px:nx,dy=nr?py:ny;
+        if(!room[dy*DV_W+dx])dvMap[dy][dx]='+';
+      }
+      if(dvMap[ny][nx]=='#')dvMap[ny][nx]='.';
+      px=nx;py=ny;inRoom=nr;};
+    if(horizFirst){while(x!=tx){x+=tx>x?1:-1;step(x,y);}while(y!=ty){y+=ty>y?1:-1;step(x,y);}}
+    else{while(y!=ty){y+=ty>y?1:-1;step(x,y);}while(x!=tx){x+=tx>x?1:-1;step(x,y);}}
+  }
+  // prune '++' pairs (keep first)
+  for(int y=0;y<DV_H;y++)for(int x=0;x<DV_W;x++)if(dvMap[y][x]=='+'&&
+    ((x&&dvMap[y][x-1]=='+')||(y&&dvMap[y-1][x]=='+')))dvMap[y][x]='.';
+  dvX=cx[0];dvY=cy[0];
   auto place=[&](char c,int n){int k=0,g=0;while(k<n&&g++<500){int px=1+rnd(DV_W-2),py=1+rnd(DV_H-2);
     if(dvMap[py][px]=='.'&&!(px==dvX&&py==dvY)){dvMap[py][px]=c;k++;}}};
-  place('>',1);place('$',6+dvDepth);place('!',dvDiff==0?4:dvDiff==1?3:2);
-  place('t',2);place('L',1);place('+',3);place('m',2);   // m = mana crystal
-  if(dvDepth%2==0)place('w',1);   // weapon upgrade every other depth
-  if(dvDepth%3==0)place('a',1);   // armor upgrade every third depth
+  // stairs in farthest room center
+  dvMap[cy[5]][cx[5]]='>';
+  place('$',6+dvDepth);place('!',dvDiff==0?4:dvDiff==1?3:2);
+  place('t',2);place('L',1);place('m',2);   // m = mana crystal
+  if(dvDepth%2==0)place('w',1);   // weapon every other depth
+  if(dvDepth%3==0)place('a',1);   // armor every third depth
+  if(dvDepth%2==1)place(rnd(2)?'n':'r',1);  // necklace/ring ~1 per 2 depths
   int nm=(dvDiff==0?3:dvDiff==1?5:7)+dvDepth*(dvDiff==0?1:dvDiff==1?2:3);
   for(int i=0,g=0;i<nm&&g<500;g++){int px=1+rnd(DV_W-2),py=1+rnd(DV_H-2);
     if(dvMap[py][px]=='.'&&abs(px-dvX)+abs(py-dvY)>6&&!dvMon[py*DV_W+px]){
@@ -452,7 +530,9 @@ static void dvLoadDiff(){if(dvDiff<0){Preferences pr;dvDiff=0;
     if(dvDiff<0||dvDiff>2)dvDiff=0;}}
 static void dvReset(){
   dvLoadDiff();
-  dvLevel=1;dvXP=0;dvMP=dvMaxMP();dvPotions=1;dvWeapon=0;dvArmor=0;dvKills=0;dvTurns=0;
+  dvLevel=1;dvXP=0;dvPotions=1;dvWeapon=0;dvArmor=0;dvKills=0;dvTurns=0;
+  for(auto&e:dvEquip)e=DvItem();for(auto&e:dvBag)e=DvItem();
+  dvEquip[0]=dvMakeItem(0,0);dvEquip[1]=dvMakeItem(1,0);dvMP=dvMaxMP();
   dvHP=dvMaxHP();dvDepth=1;dvGold=0;gScore=0;dvScored=false;
   dvTorches=2;dvLanterns=0;dvFuel=0;dvLightKind=0;dvAutoLight(false);
   for(auto&l:dvLog)l="";
@@ -472,18 +552,22 @@ static String dvSlotInfo(int slot){
   if(!store->exists(path))return "empty";
   File f=store->open(path);if(!f)return "empty";
   String head=f.readStringUntil('\n');f.close();   // "DD1 diff depth level hp gold score"
-  int v[6]={0};int n=sscanf(head.c_str(),"DD1 %d %d %d %d %d %d",&v[0],&v[1],&v[2],&v[3],&v[4],&v[5]);
+  int v[6]={0};int n=sscanf(head.c_str(),"DD2 %d %d %d %d %d %d",&v[0],&v[1],&v[2],&v[3],&v[4],&v[5]);
+  if(n<6)n=sscanf(head.c_str(),"DD1 %d %d %d %d %d %d",&v[0],&v[1],&v[2],&v[3],&v[4],&v[5]);
   if(n<6)return "saved game";
   return String(DV_DIFF[v[0]<0||v[0]>2?0:v[0]])+"  depth "+v[1]+"  lvl "+v[2]+"  HP "+v[3]+"  "+v[4]+"g";
 }
 static bool dvSave(int slot){
   if(!dvSD()){dvSay("No SD card - cannot save");return false;}
-  String out="DD1 "+String(dvDiff)+" "+dvDepth+" "+dvLevel+" "+dvHP+" "+dvGold+" "+gScore+"\n";
+  String out="DD2 "+String(dvDiff)+" "+dvDepth+" "+dvLevel+" "+dvHP+" "+dvGold+" "+gScore+"\n";
   out+=String(dvX)+" "+dvY+" "+dvXP+" "+dvMP+" "+dvPotions+" "+dvWeapon+" "+dvArmor+" "+dvKills+" "+dvTurns+" "+dvTorches+" "+dvLanterns+" "+dvFuel+" "+dvLightKind+"\n";
   for(int y=0;y<DV_H;y++){out+=dvMap[y];out+="\n";}
   for(int i=0;i<DV_W*DV_H;i++)out+=(char)('0'+dvMon[i]);out+="\n";
   for(int i=0;i<DV_W*DV_H;i++){out+=String((int)dvMonHP[i]);out+=' ';}out+="\n";
   for(int i=0;i<DV_W*DV_H;i+=4){int v=0;for(int k=0;k<4;k++)if(dvSeen[i+k])v|=1<<k;out+="0123456789abcdef"[v];}out+="\n";
+  // DD2 equipment line: 12 items (4 worn + 8 bag), ';' separated
+  auto enc=[&](const DvItem&e){out+=String(e.has?1:0)+" "+e.slot+" "+e.atk+" "+e.def+" "+e.hp+" "+e.mp+" "+e.tier+" "+(e.has?e.name:"-")+";";};
+  for(auto&e:dvEquip)enc(e);for(auto&e:dvBag)enc(e);out+="\n";
   FsGuard g;store->mkdir("/Games");store->mkdir(dvDir());
   File f=store->open(dvDir()+"/save"+String(slot+1)+".txt",FILE_WRITE);
   if(!f)return false;f.print(out);f.close();
@@ -496,7 +580,9 @@ static bool dvLoad(int slot){
   int pos=0;auto line=[&](){int nl=in.indexOf('\n',pos);if(nl<0)nl=in.length();
     String l=in.substring(pos,nl);pos=nl+1;return l;};
   int sc=0;
-  if(sscanf(line().c_str(),"DD1 %d %d %d %d %d %d",&dvDiff,&dvDepth,&dvLevel,&dvHP,&dvGold,&sc)<6)return false;
+  {String h=line();
+   if(sscanf(h.c_str(),"DD2 %d %d %d %d %d %d",&dvDiff,&dvDepth,&dvLevel,&dvHP,&dvGold,&sc)<6&&
+      sscanf(h.c_str(),"DD1 %d %d %d %d %d %d",&dvDiff,&dvDepth,&dvLevel,&dvHP,&dvGold,&sc)<6)return false;}
   if(sscanf(line().c_str(),"%d %d %d %d %d %d %d %d %d %d %d %d %d",&dvX,&dvY,&dvXP,&dvMP,&dvPotions,&dvWeapon,&dvArmor,&dvKills,&dvTurns,&dvTorches,&dvLanterns,&dvFuel,&dvLightKind)<13)return false;
   for(int y=0;y<DV_H;y++){String l=line();for(int x=0;x<DV_W;x++)dvMap[y][x]=x<(int)l.length()?l[x]:'#';dvMap[y][DV_W]=0;}
   {String l=line();for(int i=0;i<DV_W*DV_H;i++)dvMon[i]=i<(int)l.length()?(l[i]-'0'):0;}
@@ -506,6 +592,17 @@ static bool dvLoad(int slot){
    for(int i=0;i<DV_W*DV_H/4&&i<(int)l.length();i++){char c=l[i];
      int v=c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:0;
      for(int k=0;k<4;k++)dvSeen[i*4+k]=(v>>k)&1;}}
+  // equipment: DD2 line if present, else rebuild from DD1 tiers
+  for(auto&e:dvEquip)e=DvItem();for(auto&e:dvBag)e=DvItem();
+  dvEquip[0]=dvMakeItem(0,dvWeapon);dvEquip[1]=dvMakeItem(1,dvArmor);
+  if(pos<(int)in.length()){String l=line();int at=0;
+    auto dec=[&](DvItem&e){int sc2=l.indexOf(';',at);if(sc2<0)return;
+      String t=l.substring(at,sc2);at=sc2+1;int has=0,sl=0,ak=0,df=0,hp=0,mp=0,ti=0;char nm[30]="";
+      if(sscanf(t.c_str(),"%d %d %d %d %d %d %d %29[^;]",&has,&sl,&ak,&df,&hp,&mp,&ti,nm)>=7&&has){
+        e.has=true;e.slot=sl;e.atk=ak;e.def=df;e.hp=hp;e.mp=mp;e.tier=ti;
+        snprintf(e.name,sizeof e.name,"%s",nm);}};
+    for(auto&e:dvEquip)dec(e);for(auto&e:dvBag)dec(e);}
+  dvSyncTiers();
   gScore=sc;gOver=false;gWon=false;dvScored=false;dvScreen=DV_PLAY;
   for(auto&l:dvLog)l="";
   dvSay("Loaded slot "+String(slot+1)+" - depth "+String(dvDepth));
@@ -553,6 +650,14 @@ static void dvDie(const String& how){
   dvSay(how);
   dvRecordScore();saveBest();dvMarkSeen();
 }
+// One damage path for bump/fireball/lightning: signed HP, clamped at 0,
+// always logged with remaining HP (3.6.79 undead-rat fix).
+static bool dvHitMonster(int mi,int dmg,const char* verb){
+  int kind=dvMon[mi];if(!kind)return false;
+  dvMonHP[mi]=(int16_t)max(0,(int)dvMonHP[mi]-dmg);
+  if(dvMonHP[mi]<=0){dvSay(String(verb)+" "+DV_MON[kind]+" for "+dmg+" - slain!");dvKill(mi);return true;}
+  dvSay(String(verb)+" "+DV_MON[kind]+" for "+dmg+"  (its HP "+(int)dvMonHP[mi]+"/"+dvMonMaxHP(kind)+")");
+  return false;}
 // Monsters act after the player's turn. Damage is by kind and shown in the
 // log: a Mouse does 0-1 (it can miss) - no more super mouse (Wayne 2026-12-22).
 static void dvMonsterTurn(){
@@ -578,21 +683,20 @@ static void dvMove(int dx,int dy){int nx=dvX+dx,ny=dvY+dy;
   int mi=ny*DV_W+nx;
   if(dvMon[mi]){int kind=dvMon[mi];
     if(rnd(10)==0)dvSay("You swing at the "+String(DV_MON[kind])+" - miss!");
-    else{int dmg=dvAtk()+rnd(3);dvMonHP[mi]-=dmg;
-      if(dvMonHP[mi]<=0)dvKill(mi);
-      else dvSay("You hit "+String(DV_MON[kind])+" for "+dmg+"  (its HP "+(int)dvMonHP[mi]+"/"+dvMonMaxHP(kind)+")");}
+    else{int dmg=dvAtk()+rnd(3);spkSfx(7);dvHitMonster(mi,dmg,"You hit");}
   } else {dvX=nx;dvY=ny;char c=dvMap[ny][nx];
     if(c=='$'){int g=10+rnd(30);dvGold+=g;gScore+=10;dvMap[ny][nx]='.';dvSay("+"+String(g)+" gold");}
     else if(c=='!'){dvPotions++;dvMap[ny][nx]='.';
       dvSay("Picked up a potion ("+String(dvPotions)+" in bag)");}
     else if(c=='m'){dvMP=min(dvMaxMP(),dvMP+4);dvMap[ny][nx]='.';
       dvSay("Mana crystal! MP "+String(dvMP)+"/"+dvMaxMP());}
-    else if(c=='w'){dvMap[ny][nx]='.';
-      if(dvWeapon<3){dvWeapon++;dvSay("Found a "+String(dvWeaponName())+"! ATK "+dvAtk());}
-      else{dvGold+=50;dvSay("Fine blade sold for 50 gold");}}
-    else if(c=='a'){dvMap[ny][nx]='.';
-      if(dvArmor<3){dvArmor++;dvSay("Found "+String(dvArmorName())+"! DEF "+dvDef());}
-      else{dvGold+=50;dvSay("Fine armor sold for 50 gold");}}
+    else if(c=='w'||c=='a'||c=='n'||c=='r'){
+      int slot=c=='w'?0:c=='a'?1:c=='n'?2:3;
+      dvPending=(dvFloorItem.has&&dvFloorX==nx&&dvFloorY==ny)?dvFloorItem:dvGenItem(slot);
+      dvPendingFrom=-1;dvScreen=DV_EQUIP;
+      dvSay("Found: "+String(dvPending.name));
+      dvMarkSeen();return;   // popup pauses monsters; turn ends on resolve
+    }
     else if(c=='t'){dvTorches++;dvMap[ny][nx]='.';dvSay("Picked up a torch ("+String(dvTorches)+" spare)");
       if(!dvLightKind)dvAutoLight(true);}
     else if(c=='L'){dvLanterns++;dvMap[ny][nx]='.';dvSay("Picked up a lantern!");
@@ -602,6 +706,36 @@ static void dvMove(int dx,int dy){int nx=dvX+dx,ny=dvY+dy;
     else gMsg="";}
   dvEndTurn();
 }
+static void dvEquipResolve(int act){ // 0 equip 1 keep in bag 2 leave/back
+  int slot=dvPending.slot;
+  if(dvPendingFrom>=0){ // from bag: no monster turn
+    if(act==0){DvItem old=dvEquip[slot];dvEquip[slot]=dvPending;dvBag[dvPendingFrom]=old;
+      dvSyncTiers();dvSay("Equipped "+String(dvPending.name)+"  ATK "+String(dvAtk())+" DEF "+dvDef());}
+    dvScreen=DV_BAG;return;}
+  // from floor tile under player
+  if(act==2){dvFloorItem=dvPending;dvFloorX=dvX;dvFloorY=dvY;
+    dvSay("Left the "+String(dvPending.name)+" here");}
+  else if(act==1){int f=dvBagFree();
+    if(f<0){dvFloorItem=dvPending;dvFloorX=dvX;dvFloorY=dvY;dvSay("Bag full - left it here");}
+    else{dvBag[f]=dvPending;dvMap[dvY][dvX]='.';dvFloorItem.has=false;
+      dvSay(String(dvPending.name)+" kept in bag");}}
+  else{DvItem old=dvEquip[slot];dvEquip[slot]=dvPending;dvSyncTiers();
+    dvSay("Equipped "+String(dvPending.name)+"! ATK "+String(dvAtk())+" DEF "+dvDef());
+    int f=dvBagFree();
+    if(old.has&&(old.atk||old.def||old.hp||old.mp)){
+      if(f>=0){dvBag[f]=old;dvMap[dvY][dvX]='.';dvFloorItem.has=false;}
+      else{dvFloorItem=old;dvFloorX=dvX;dvFloorY=dvY;
+        dvMap[dvY][dvX]=old.slot==0?'w':old.slot==1?'a':old.slot==2?'n':'r';}}
+    else{dvMap[dvY][dvX]='.';dvFloorItem.has=false;}}
+  dvScreen=DV_PLAY;dvEndTurn();   // the pickup step was the turn
+}
+static void dvUnequip(int slot){
+  if(!dvEquip[slot].has)return;
+  if(slot<2&&dvEquip[slot].tier==0){dvSay("Nothing to take off");return;}
+  int f=dvBagFree();if(f<0){dvSay("Bag full");return;}
+  dvBag[f]=dvEquip[slot];
+  dvEquip[slot]=slot<2?dvMakeItem(slot,0):DvItem();
+  dvSyncTiers();dvSay("Took off - ATK "+String(dvAtk())+" DEF "+dvDef());}
 static void dvUsePotion(){
   if(dvPotions<=0){dvSay("No potions in your bag");return;}
   if(dvHP>=dvMaxHP()){dvSay("Already at full HP");return;}
@@ -623,14 +757,11 @@ static void dvCast(int spell){
     for(int y=0;y<DV_H;y++)for(int x=0;x<DV_W;x++){int i=y*DV_W+x;
       if(dvMon[i]&&dvVisible(x,y)){int d=abs(x-dvX)+abs(y-dvY);if(d<bd){bd=d;best=i;}}}
     if(best<0){dvSay("No monster in sight");return;}
-    dvMP-=COST[1];int dmg=6+dvLevel*2+rnd(4);dvMonHP[best]-=dmg;
-    if(dvMonHP[best]<=0)dvKill(best);
-    else dvSay("Fireball hits "+String(DV_MON[dvMon[best]])+" for "+dmg);
+    dvMP-=COST[1];int dmg=6+dvLevel*2+rnd(4);dvHitMonster(best,dmg,"Fireball hits");
     spkSfx(3);}
   else{int hits=0;dvMP-=COST[2];
     for(int y=0;y<DV_H;y++)for(int x=0;x<DV_W;x++){int i=y*DV_W+x;
-      if(dvMon[i]&&dvVisible(x,y)){hits++;dvMonHP[i]-=4+dvLevel;
-        if(dvMonHP[i]<=0)dvKill(i);}}
+      if(dvMon[i]&&dvVisible(x,y)){hits++;dvHitMonster(i,4+dvLevel,"Lightning hits");}}
     if(!hits){dvMP+=COST[2];dvSay("No monster in sight");return;}
     dvSay("Lightning strikes "+String(hits)+" monster(s)!");spkSfx(2);}
   dvScreen=DV_PLAY;
@@ -674,6 +805,9 @@ static void dvTile(int px,int py,char c,bool dim,int x,int y){
     triAA(px+25,py+6,px+12,py+26,px+25,py+46,0x2D7F);discAA(px+25,py+24,4,0xFFFF);}
   else if(c=='w'){lineAA(px+14,py+38,px+36,py+12,0xE7DF,6);
     lineAA(px+12,py+30,px+20,py+38,0xFD20,5);discAA(px+12,py+40,4,0x8B45);}
+  else if(c=='n'){lineAA(px+12,py+8,px+25,py+24,0xFFE0,3);lineAA(px+38,py+8,px+25,py+24,0xFFE0,3);
+    discAA(px+25,py+32,10,0x07FF);discAA(px+25,py+32,4,0xFFFF);}
+  else if(c=='r'){ringAA(px+25,py+30,13,0xFFE0,5);discAA(px+25,py+14,7,0xF81F);}
   else if(c=='a'){roundRect(px+12,py+8,26,32,8,0x8C71);
     fill(px+22,py+8,6,32,0xC618,false);fill(px+12,py+20,26,5,0xC618,false);}
 }
@@ -1223,8 +1357,11 @@ static void dvStatsLines(int x,int y){
   p4lcd::text(x,y+72,b,F_INFO,INK,BLACK);
   snprintf(b,sizeof b,"DEF %d (%s)",dvDef(),dvArmorName());
   p4lcd::text(x,y+108,b,F_INFO,INK,BLACK);
+  snprintf(b,sizeof b,"Neck: %s   Ring: %s",
+    dvEquip[2].has?dvEquip[2].name:"-",dvEquip[3].has?dvEquip[3].name:"-");
+  p4lcd::text(x,y+144,b,F_INFO,0x07FF,BLACK);
   snprintf(b,sizeof b,"Kills %d    Turns %d    Score %d",dvKills,dvTurns,gScore);
-  p4lcd::text(x,y+144,b,F_INFO,DIM,BLACK);
+  p4lcd::text(x,y+180,b,F_INFO,DIM,BLACK);
 }
 static void dvDrawScores(int x,int y,int maxRows){
   DvScore list[10];int n=dvScores(list);
@@ -1256,8 +1393,8 @@ static void dvDrawScreen(){
   }else if(dvScreen==DV_END){
     dvGoldCenter(40,"YOU DIED",2);
     dvCenter(150,gMsg,F_INFO,0xF800);
-    dvPanel(232,196,560,196);dvStatsLines(272,222);
-    dvDrawScores(272,404,3);
+    dvPanel(232,186,560,228);dvStatsLines(272,202);
+    dvDrawScores(272,424,2);
     button({212,516,280,64},"Try Again",F_BTN,ACCENT,BLACK,EDGE);
     button({532,516,280,64},"Quit",F_BTN,FACE,INK,EDGE);
   }else if(dvScreen==DV_SCORES){
@@ -1265,14 +1402,55 @@ static void dvDrawScreen(){
     dvPanel(212,120,600,330);dvDrawScores(252,150,8);
     button(dvBtnC,"Back",F_BTN,FACE,INK,EDGE);
   }else if(dvScreen==DV_BAG){
-    dvGoldCenter(36,"INVENTORY",1);
-    dvPanel(162,110,700,240);dvStatsLines(202,136);
-    char b[128];
+    dvGoldCenter(28,"INVENTORY",1);
+    dvPanel(42,88,940,356);dvStatsLines(72,104);
+    char b[160];
     snprintf(b,sizeof b,"Potions %d    Torches %d spare    Lanterns %d spare",dvPotions,dvTorches,dvLanterns);
-    text(202,316,b,F_INFO,INK,BLACK);
-    button({212,380,280,66},"Drink potion",F_BTN,FACE,INK,EDGE);
-    button({532,380,280,66},"Back",F_BTN,FACE,INK,EDGE);
-    dvCenter(466,"Potions heal. Torches/lanterns light themselves.",F_INFO,DIM);
+    text(72,322,b,F_INFO,INK,BLACK);
+    text(72,356,"Tap worn item to take off. Tap bag item to equip.",F_INFO,DIM,BLACK);
+    // worn slots (right column, tappable)
+    for(int i=0;i<4;i++){Btn btn={560,100+i*62,390,54};
+      button(btn,"",F_BTN,FACE,INK,EDGE);
+      snprintf(b,sizeof b,"%s: %s",DV_SLOT[i],dvEquip[i].has?dvEquip[i].name:"-");
+      text(btn.x+16,btn.y+6,b,F_INFO,INK,FACE);
+      text(btn.x+16,btn.y+30,dvItemStats(dvEquip[i]).c_str(),F_SMALL,0x07FF,FACE);}
+    // bag items (bottom grid, tappable)
+    for(int i=0;i<8;i++){Btn btn={72+(i%4)*232,392+(i/4)*58,220,50};
+      button(btn,"",F_BTN,FACE,dvBag[i].has?INK:DIM,EDGE);
+      if(dvBag[i].has){text(btn.x+10,btn.y+4,dvBag[i].name,F_SMALL,INK,FACE);
+        text(btn.x+10,btn.y+24,dvItemStats(dvBag[i]).c_str(),F_SMALL,0x07FF,FACE);}
+      else text(btn.x+10,btn.y+16,"(empty)",F_SMALL,DIM,FACE);}
+    button({212,516,280,64},"Drink potion",F_BTN,FACE,INK,EDGE);
+    button({532,516,280,64},"Back",F_BTN,FACE,INK,EDGE);
+  }else if(dvScreen==DV_EQUIP){
+    dvGoldCenter(36,"FOUND ITEM",1);
+    dvPanel(112,104,800,330);
+    int slot=dvPending.slot;
+    char b[160];
+    snprintf(b,sizeof b,"%s slot",DV_SLOT[slot]);dvCenter(124,b,F_INFO,DIM);
+    // found vs worn side by side
+    text(152,166,"Found:",F_BTN,0xFFE0,BLACK);
+    text(152,202,dvPending.name,F_INFO,INK,BLACK);
+    text(152,238,dvItemStats(dvPending).c_str(),F_INFO,0x07FF,BLACK);
+    text(552,166,"Worn now:",F_BTN,DIM,BLACK);
+    text(552,202,dvEquip[slot].has?dvEquip[slot].name:"Nothing worn",F_INFO,INK,BLACK);
+    text(552,238,dvItemStats(dvEquip[slot]).c_str(),F_INFO,DIM,BLACK);
+    // deltas
+    const char* dn[4]={"ATK","DEF","HP","MP"};
+    int nv[4]={dvPending.atk,dvPending.def,dvPending.hp,dvPending.mp};
+    int ov[4]={dvEquip[slot].has?dvEquip[slot].atk:0,dvEquip[slot].has?dvEquip[slot].def:0,
+               dvEquip[slot].has?dvEquip[slot].hp:0,dvEquip[slot].has?dvEquip[slot].mp:0};
+    int dx=152;
+    for(int i=0;i<4;i++){int d=nv[i]-ov[i];if(!d)continue;
+      snprintf(b,sizeof b,"%s %+d",dn[i],d);
+      text(dx,292,b,F_BTN,d>0?0x07E0:0xF800,BLACK);dx+=150;}
+    if(dx==152)text(152,292,"No stat change",F_INFO,DIM,BLACK);
+    snprintf(b,sizeof b,"Now: ATK %d  DEF %d  HP %d/%d  MP %d/%d",dvAtk(),dvDef(),dvHP,dvMaxHP(),dvMP,dvMaxMP());
+    dvCenter(348,b,F_INFO,INK);
+    dvCenter(388,"Game paused while you choose.",F_INFO,DIM);
+    button({92,462,260,72},"Equip",F_BTN,ACCENT,BLACK,EDGE);
+    button({382,462,260,72},dvPendingFrom>=0?"Back":"Keep in bag",F_BTN,FACE,INK,EDGE);
+    button({672,462,260,72},dvPendingFrom>=0?"Back":"Leave it",F_BTN,FACE,INK,EDGE);
   }else if(dvScreen==DV_MAGIC){
     dvGoldCenter(36,"MAGIC",1);
     char b[96];snprintf(b,sizeof b,"MP %d/%d    Level %d",dvMP,dvMaxMP(),dvLevel);
@@ -1304,7 +1482,9 @@ static void dvDrawPlayExtras(){
     dvLightKind==2?"Lantern":dvLightKind==1?"Torch":"Darkness!",
     dvFuel,dvTorches,dvLanterns,dvPotions);
   p4lcd::text(748,448,b,F_INFO,dvLightKind?WARN:0xF800,BG);
-  if(dvLog[0].length())p4lcd::text(24,478,dvLog[0].c_str(),F_INFO,WARN,BG,1,700);
+  // last two log lines: your hit stays visible after the monster answers
+  if(dvLog[1].length())p4lcd::text(24,468,dvLog[1].c_str(),F_SMALL,DIM,BG,1,700);
+  if(dvLog[0].length())p4lcd::text(24,486,dvLog[0].c_str(),F_INFO,WARN,BG,1,700);
 }
 static void drawPad();
 static void drawNewGame() {
@@ -2119,8 +2299,14 @@ int gameHit(int x, int y) {
     } else if (dvScreen == DV_SCORES) {
       if (inBtn(dvBtnC, x, y)) return 204;
     } else if (dvScreen == DV_BAG) {
-      if (inBtn({212,380,280,66}, x, y)) return 205;         // drink potion
-      if (inBtn({532,380,280,66}, x, y)) return 206;         // back to play
+      for (int i = 0; i < 4; i++) if (inBtn({560,100+i*62,390,54}, x, y)) return 250 + i; // unequip
+      for (int i = 0; i < 8; i++) if (inBtn({72+(i%4)*232,392+(i/4)*58,220,50}, x, y)) return 240 + i; // bag item
+      if (inBtn({212,516,280,64}, x, y)) return 205;         // drink potion
+      if (inBtn({532,516,280,64}, x, y)) return 206;         // back to play
+    } else if (dvScreen == DV_EQUIP) {
+      if (inBtn({92,462,260,72}, x, y)) return 230;          // equip
+      if (inBtn({382,462,260,72}, x, y)) return 231;         // keep in bag
+      if (inBtn({672,462,260,72}, x, y)) return 232;         // leave it
     } else if (dvScreen == DV_MAGIC) {
       if (inBtn({262,150,500,66}, x, y)) return 210;
       if (inBtn({262,232,500,66}, x, y)) return 211;
@@ -2189,6 +2375,14 @@ void gameAct(int code) {
       case 205: dvUsePotion(); if (dvScreen == DV_BAG && !gOver) dvScreen = DV_PLAY; break;
       case 206: dvScreen = dvScreen == DV_SLOTS && dvSlotMode == 1 && gScore == 0 && dvDepth == 1 && dvTurns == 0 ? DV_SPLASH : DV_PLAY; break;
       case 210: case 211: case 212: dvCast(code - 210); break;
+      case 230: dvEquipResolve(0); break;
+      case 231: dvEquipResolve(1); break;
+      case 232: dvEquipResolve(2); break;
+      default:
+        if (code >= 240 && code < 248 && dvBag[code-240].has) {
+          dvPending = dvBag[code-240]; dvPendingFrom = code-240; dvScreen = DV_EQUIP; }
+        else if (code >= 250 && code < 254) dvUnequip(code-250);
+        break;
       case 220: case 221: case 222:
         if (dvSlotMode == 0) { if (dvSave(code - 220)) dvScreen = DV_PLAY; }
         else dvLoad(code - 220);

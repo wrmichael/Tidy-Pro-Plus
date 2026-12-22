@@ -230,9 +230,18 @@ the bar shows the reason (e.g. can't open, damaged) instead of hanging;
 repeated failures stop rather than skip forever.
 
 ### Internet Radio
-Hundreds of channels (SomaFM, BBC and more) from `/Radio/channels.json`.
-**More / Update Channels** downloads the current list from GitHub and prunes
-dead stations. Streams auto-retry with backoff and rotate mirrors
+Over 1,250 curated channels in `/Radio/channels.json`: Indiana FM/AM
+streams first, then news/talk, public radio/NPR, ham radio, shortwave,
+weather, sports and music by genre (classical, jazz, rock, country,
+oldies, 70s/80s/90s, dance, ambient, folk, bluegrass, Christian, Latin,
+world and more), plus every SomaFM channel and BBC. The list is built
+from the public Radio Browser directory and SomaFM
+(`tools/make_radio_channels.py`). **Update Channels** downloads the
+current list from GitHub to the SD card (small hand-edited lists are also
+probe-pruned for dead stations). The **Category** button cycles live
+Radio Browser categories (Indiana, Ham Radio, Shortwave, Weather, genres,
+SomaFM, BBC, …) with up to 300 stations each, and **Search** finds
+stations by name in the full 50,000+ station directory. Streams auto-retry with backoff and rotate mirrors
 (e.g. SomaFM ice1/ice2/ice3, with plain-http fallback); a stuck stream
 recovers by itself. The Radio screen has an old-style **analog signal
 meter** (styles in Settings → Display).
@@ -322,7 +331,7 @@ best-score saved. Snake, Breakout, 2048, Minesweeper, Memory Pairs,
 Callsign Copy (Morse), Maze Muncher, Asteroids, Deep Delve (dungeon crawler
 by AC9HP: gold splash screen with Greensleeves, New Game/Continue/Scores/
 Quit, Hobbit/Ranger/Balrog difficulty, fog of war, torches/lanterns,
-stats/XP/levels, inventory with potions and weapon/armor upgrades, magic
+stats/XP/levels, inventory with potions, equip popup for found weapons/armor/necklaces/rings (compare vs worn, Equip/Keep in bag/Leave it; doors sit in room walls between rooms and corridors), magic
 (Heal/Fireball/Lightning with MP), named monsters with HP bars and a
 combat log so you can see every hit, three save slots and a scoreboard
 on the SD card in `/Games/delve/` — both off if there's no card; death
