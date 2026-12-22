@@ -21,6 +21,7 @@
 #include <LittleFS.h>
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
+#include "esp_random.h"
 #if CONFIG_IDF_TARGET_ESP32
 #include <esp32/rom/miniz.h>
 #elif CONFIG_IDF_TARGET_ESP32P4
@@ -206,8 +207,15 @@ static bool devNewer(const char* a, const char* b) {   // is a newer than b? ("1
   for (int i = 0; i < 3; i++) if (x[i] != y[i]) return x[i] > y[i];
   return false;
 }
+static String devBust(const String& url) {
+  // GitHub Pages/CDN caches ota/*.json and the same-named .gz files for
+  // minutes: a check right after publish saw the old version until a
+  // reboot (really, until the cache aged out) -- Wayne 2026-12-22.
+  return url + "?t=" + String((unsigned)millis()) + "-" + String((unsigned)esp_random());
+}
 static bool devHttpBegin(HTTPClient& http, WiFiClientSecure& tls, const String& url) {
   http.setTimeout(20000);
+  http.addHeader("Cache-Control", "no-cache");
   http.setUserAgent("TheShelf/" FW_VERSION " (on-device update)");
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   tls.setInsecure(); tls.setHandshakeTimeout(15);
@@ -217,7 +225,7 @@ static bool devCheck() {
   if (WiFi.status() != WL_CONNECTED) { devSay("Not on Wi-Fi - join a network first (Settings > Network)."); return false; }
   devSay("Checking for an update...");
   HTTPClient http; WiFiClientSecure tls;
-  String url = String(SHELF_OTA_BASE) + "ota/" FW_ID ".json";
+  String url = devBust(String(SHELF_OTA_BASE) + "ota/" FW_ID ".json");
   if (!devHttpBegin(http, tls, url)) { devSay("Couldn't start the check."); return false; }
   int code = http.GET();
   if (code != 200) { http.end(); devSay("Check failed: the update site answered " + String(code) + "."); return false; }
@@ -243,7 +251,7 @@ typedef bool (*DevSink)(void* ctx, const uint8_t* data, size_t len);
 static bool devFetchGz(const char* file, uint32_t wantSize, int lo, int hi,
                        DevSink sink, void* ctx, const char* what) {
   HTTPClient http; WiFiClientSecure tls;
-  String url = String(SHELF_OTA_BASE) + "ota/" + file;
+  String url = devBust(String(SHELF_OTA_BASE) + "ota/" + file);
   if (!devHttpBegin(http, tls, url)) { devSay(String("Couldn't start downloading the ") + what + "."); return false; }
   int code = http.GET();
   if (code != 200) { http.end(); devSay(String("Download failed: the update site answered ") + code + " for the " + what + "."); return false; }
@@ -328,7 +336,7 @@ static bool devSinkApp(void* c, const uint8_t* data, size_t len) {
 #endif
 }
 static bool devInstall() {
-  if (!devChecked && !devCheck()) return false;
+  if (!devCheck()) return false;   // always fresh: a pre-publish check must not pin the old version
   if (!devApp[0] || !devAppSize) { devSay("The update list has no firmware for this board."); return false; }
   if (otaPercent >= 0) { devSay("A web update is already running."); return false; }
 #ifdef OTA_VIA_CARD

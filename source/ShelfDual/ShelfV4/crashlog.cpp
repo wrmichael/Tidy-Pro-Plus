@@ -68,6 +68,7 @@ void crashBegin()                    // first thing in setup(): keep the record,
   }
   s_rec.magic = 0;
 }
+const char* crashLastText() { return s_text; }   // for /log (empty = no crash last run)
 void crashReport()                   // once the USB console has had time to reconnect
 {
   if (s_text[0]) Serial.printf("[shelf] last run crashed: %s (The Shelf " FW_VERSION ")\n", s_text);

@@ -7,6 +7,7 @@
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 #include <mutex>
+#include <new>
 #include <Preferences.h>
 #include <math.h>
 
@@ -79,6 +80,22 @@ static int fetchToPsram(const String& url, BigBodySink& sink, int timeoutMs = 20
   http.end();
   return code;
 }
+template <typename T> struct PsAlloc {
+  using value_type = T;
+  PsAlloc() = default; template <typename U> PsAlloc(const PsAlloc<U>&) {}
+  T* allocate(size_t n) { T* p = (T*)heap_caps_malloc(n * sizeof(T), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!p) throw std::bad_alloc(); return p; }
+  void deallocate(T* p, size_t) { heap_caps_free(p); }
+  bool operator==(const PsAlloc&) const { return true; }
+  bool operator!=(const PsAlloc&) const { return false; }
+};
+using StationVec = std::vector<RadioStation, PsAlloc<RadioStation>>;
+static void setStation(RadioStation& r, const String& name, const String& url, const String& info) {
+  String n = name; n.trim(); String u = url; u.trim();
+  strlcpy(r.name, n.c_str(), sizeof r.name);
+  strlcpy(r.url, u.c_str(), sizeof r.url);
+  strlcpy(r.info, info.c_str(), sizeof r.info);
+}
 static bool getJson(const String& url, JsonDocument& doc, JsonDocument* filter = nullptr,
                     int* codeOut = nullptr, size_t* bytesOut = nullptr) {
   BigBodySink sink;
@@ -103,10 +120,14 @@ static String field(JsonVariantConst o, std::initializer_list<const char*> keys)
 static void fetchClock() {
   std::vector<String> L;
   double sfi = -1, kp = -1;
+  int codeF = 0, codeK = 0; size_t bytesF = 0, bytesK = 0;
+  Serial.printf("[ham] clock fetch: internal free %u largest %u\n",
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
   {
     JsonDocument f; f[0]["flux"] = true;
     JsonDocument j(&psAlloc);
-    if (getJson("https://services.swpc.noaa.gov/json/f107_cm_flux.json", j, &f) && j.size())
+    if (getJson("https://services.swpc.noaa.gov/json/f107_cm_flux.json", j, &f, &codeF, &bytesF) && j.size())
       sfi = j[j.size() - 1]["flux"] | -1.0;
   }
   {
@@ -114,7 +135,7 @@ static void fetchClock() {
     // less TLS/parse work while the radio streams. Field is "Kp".
     JsonDocument f; f[0]["Kp"] = true;
     JsonDocument j(&psAlloc);
-    if (getJson("https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json", j, &f) && j.size()) {
+    if (getJson("https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json", j, &f, &codeK, &bytesK) && j.size()) {
       kp = j[j.size() - 1]["Kp"] | -1.0;
     }
   }
@@ -128,8 +149,12 @@ static void fetchClock() {
     // Keep last-good outlook/lines (3.6.71): a failed refresh must not blank
     // a working Ham Clock card. Only publish the error if we have nothing.
     bool have; { std::lock_guard<std::mutex> lk(s_mx); have = !s_outlook.empty(); }
-    if (!have) publish(HAM_CLOCK, {"Could not reach NOAA SWPC.", "Check Wi-Fi and try Refresh."}, "fetch failed");
-    else { std::lock_guard<std::mutex> lk(s_mx); s_status[HAM_CLOCK] = "refresh failed - showing last good"; s_ver[HAM_CLOCK]++; }
+    String why = "fetch failed (flux HTTP " + String(codeF) + "/" + String((unsigned)bytesF) +
+                 "B, Kp HTTP " + String(codeK) + "/" + String((unsigned)bytesK) + "B)";
+    Serial.printf("[ham] clock %s\n", why.c_str());
+    if (!have) publish(HAM_CLOCK, {"Could not reach NOAA SWPC.", "Check Wi-Fi and try Refresh."}, why);
+    else { std::lock_guard<std::mutex> lk(s_mx); s_status[HAM_CLOCK] = why + " - showing last good"; s_ver[HAM_CLOCK]++; }
+    s_at[HAM_CLOCK] = 0;   // failed != fresh: card retries in ~10 s, not 60
     return;
   }
   // Rough HF outlook from SFI/Kp (rule of thumb, labelled as estimate).
@@ -155,6 +180,7 @@ static void fetchClock() {
   { std::lock_guard<std::mutex> lk(s_mx); s_outlook = outlook; }
   L.push_back("");
   L.push_back("Source: NOAA Space Weather Prediction Center");
+  Serial.printf("[ham] clock ok: SFI %.0f Kp %.1f\n", sfi, kp);
   publish(HAM_CLOCK, L, stamp());
 }
 
@@ -687,8 +713,14 @@ void hamStart(int kind, bool force) {
   bool expected = false;
   if (!__atomic_compare_exchange_n(&s_busy[kind], &expected, true, false,
                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
-  if (xTaskCreatePinnedToCore(hamTask, "ham", 24576, (void*)(intptr_t)kind, 1, nullptr, 1) != pdPASS)
+  if (xTaskCreatePinnedToCore(hamTask, "ham", 24576, (void*)(intptr_t)kind, 1, nullptr, 1) != pdPASS) {
     s_busy[kind] = false;
+    Serial.printf("[ham] kind %d task create FAILED (internal free %u largest %u)\n", kind,
+                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+    std::lock_guard<std::mutex> lk(s_mx);
+    s_status[kind] = "fetch couldn't start (low memory) - retrying"; s_ver[kind]++;
+  }
 }
 bool hamBusy(int kind) { return kind >= 0 && kind < HAM_KINDS && s_busy[kind]; }
 uint32_t hamVersion(int kind) { return kind >= 0 && kind < HAM_KINDS ? s_ver[kind] : 0; }
@@ -729,7 +761,7 @@ bool issMapTile(int i, const uint8_t** buf, size_t* len, int* tx, int* ty) {
 // ---- Internet radio directory: Radio Browser (radio-browser.info, keyless).
 // MP3 streams only (what the speaker decoder plays), most-clicked first,
 // up to 300 stations per category/search. Mirror fallback de1 -> de2 -> nl1.
-static std::vector<RadioStation> s_radio;
+static StationVec s_radio;
 static String s_radioStatus;
 static volatile bool s_radioBusy = false;
 static volatile uint32_t s_radioVer = 0;
@@ -743,15 +775,18 @@ static String urlEncode(const String& v) {
   }
   return out;
 }
-static std::vector<RadioStation> s_channels;   // defined with channels file below
+static StationVec s_channels;   // defined with channels file below
 static void radioTask(void*) {
   String q = s_radioQuery;
+  Serial.printf("[radio] fetch %s: internal free %u largest %u\n", q.c_str(),
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
   String path = "/json/stations/search?limit=300&order=clickcount&reverse=true&hidebroken=true&codec=MP3&bitrateMin=24";
   if (q.startsWith("tag:")) path += "&tag=" + urlEncode(q.substring(4));
   else if (q.startsWith("name:")) path += "&name=" + urlEncode(q.substring(5));
   else if (q.startsWith("state:")) path += "&state=" + urlEncode(q.substring(6)) + "&state_exact=true&countrycode=US";
   const char* mirrors[] = {"de1.api.radio-browser.info", "de2.api.radio-browser.info", "nl1.api.radio-browser.info"};
-  std::vector<RadioStation> out;
+  StationVec out;
   int lastCode = 0; size_t lastBytes = 0;
   for (auto host : mirrors) {
     JsonDocument f;
@@ -760,17 +795,16 @@ static void radioTask(void*) {
     JsonDocument j(&psAlloc);
     if (!getJson(String("https://") + host + path, j, &f, &lastCode, &lastBytes) || !j.is<JsonArray>()) continue;
     for (JsonVariantConst st : j.as<JsonArrayConst>()) {
-      RadioStation r;
-      r.name = field(st, {"name"});
-      r.url = field(st, {"url_resolved", "url"});
-      r.name.trim();
-      if (!r.name.length() || !r.url.startsWith("http")) continue;
+      String nm = field(st, {"name"}), ur = field(st, {"url_resolved", "url"});
+      nm.trim(); ur.trim();
+      if (!nm.length() || !ur.startsWith("http") || ur.length() >= sizeof(RadioStation::url)) continue;
       bool dup = false;
-      for (auto& e : out) if (e.name == r.name && e.url == r.url) { dup = true; break; }
+      for (auto& e : out) if (nm == e.name && ur == e.url) { dup = true; break; }
       if (dup) continue;
       int br = st["bitrate"] | 0;
-      r.info = field(st, {"country"});
-      if (br > 0) r.info += (r.info.length() ? "  " : "") + String(br) + "k";
+      String inf = field(st, {"country"});
+      if (br > 0) inf += (inf.length() ? "  " : "") + String(br) + "k";
+      RadioStation r; setStation(r, nm, ur, inf);
       out.push_back(r);
       if (out.size() >= 300) break;
     }
@@ -785,7 +819,7 @@ static void radioTask(void*) {
     if (want.length()) {
       std::lock_guard<std::mutex> lk(s_mx);
       for (auto& r : s_channels)
-        if (r.info.equalsIgnoreCase(want)) out.push_back(r);
+        if (want.equalsIgnoreCase(r.info)) out.push_back(r);
       localFallback = !out.empty();
     }
   }
@@ -806,38 +840,46 @@ static void radioStart(const String& q) {
   s_radioQuery = q;
   s_radioBusy = true;
   if (xTaskCreatePinnedToCore(radioTask, "radio", 24576, nullptr, 1, nullptr, 1) != pdPASS)
-    s_radioBusy = false;
+    { s_radioBusy = false;
+    Serial.printf("[radio] %s task create FAILED (internal free %u largest %u)\n", __func__,
+                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)); }
 }
 void radioFetchTag(const String& tag) { radioStart(tag.indexOf(':') > 0 ? tag : tag.length() ? "tag:" + tag : String("")); }
 void radioFetchSearch(const String& name) { radioStart("name:" + name); }
 bool radioBusy() { return s_radioBusy; }
 uint32_t radioVersion() { return s_radioVer; }
-std::vector<RadioStation> radioStations() { std::lock_guard<std::mutex> lk(s_mx); return s_radio; }
+int radioStationCount() { std::lock_guard<std::mutex> lk(s_mx); return (int)s_radio.size(); }
+bool radioStationAt(int i, RadioStation& out) { std::lock_guard<std::mutex> lk(s_mx);
+  if (i < 0 || i >= (int)s_radio.size()) return false; out = s_radio[i]; return true; }
+int radioChannelCount() { std::lock_guard<std::mutex> lk(s_mx); return (int)s_channels.size(); }
+bool radioChannelAt(int i, RadioStation& out) { std::lock_guard<std::mutex> lk(s_mx);
+  if (i < 0 || i >= (int)s_channels.size()) return false; out = s_channels[i]; return true; }
 String radioStatus() { std::lock_guard<std::mutex> lk(s_mx); return s_radioStatus; }
 
 // ---- Common channels file: radio/channels.json in the GitHub repo,
 // downloaded to SD /Radio/channels.json. Edit it on the card or in the repo
 // (Update list button re-downloads). Format: [{"name","url","info"},...]
-static bool parseChannelsText(const char* text, size_t len, std::vector<RadioStation>& out) {
+static bool parseChannelsText(const char* text, size_t len, StationVec& out) {
   JsonDocument f;
   f[0]["name"] = true; f[0]["url"] = true; f[0]["info"] = true;
   JsonDocument j(&psAlloc);
   if (deserializeJson(j, text, len, DeserializationOption::Filter(f)) || !j.is<JsonArray>()) return false;
   out.clear();
   for (JsonVariantConst st : j.as<JsonArrayConst>()) {
-    RadioStation r;
-    r.name = field(st, {"name"}); r.url = field(st, {"url"}); r.info = field(st, {"info"});
-    r.name.trim(); r.url.trim();
-    if (!r.name.length() || !r.url.startsWith("http")) continue;   // invalid entry
+    String nm = field(st, {"name"}), ur = field(st, {"url"}), inf = field(st, {"info"});
+    nm.trim(); ur.trim();
+    if (!nm.length() || !ur.startsWith("http") || ur.length() >= sizeof(RadioStation::url)) continue;
     bool dup = false;
-    for (auto& e : out) if (e.url == r.url) { dup = true; break; }
+    for (auto& e : out) if (ur == e.url) { dup = true; break; }
+    RadioStation r; setStation(r, nm, ur, inf);
     if (!dup) out.push_back(r);
     if (out.size() >= 1500) break;
   }
   return !out.empty();
 }
 static bool parseChannels(const char* text, size_t len) {
-  std::vector<RadioStation> out;
+  StationVec out;
   if (!parseChannelsText(text, len, out)) return false;
   std::lock_guard<std::mutex> lk(s_mx);
   s_channels = out;
@@ -889,43 +931,50 @@ static bool probeStream(const String& url) {
   c->stop();
   return false;
 }
-static String channelsJson(const std::vector<RadioStation>& v) {
-  auto esc = [](const String& t) {
-    String o;
-    for (size_t i = 0; i < t.length(); i++) {
-      char c = t[i];
-      if (c == '"' || c == '\\') { o += '\\'; o += c; }
-      else if ((uint8_t)c < 0x20) o += ' ';
-      else o += c;
+static void writeChannelsJson(File& cf, const StationVec& v) {
+  // Streamed entry by entry (3.6.85): building the whole ~157KB JSON as
+  // one internal-heap String realloc-doubled into exhaustion.
+  auto esc = [&cf](const char* t) {
+    for (const char* p = t; *p; ++p) {
+      if (*p == '"' || *p == '\\') { cf.write('\\'); cf.write((uint8_t)*p); }
+      else if ((uint8_t)*p < 0x20) cf.write(' ');
+      else cf.write((uint8_t)*p);
     }
-    return o;
   };
-  String out = "[\n";
+  cf.print("[\n");
   for (size_t i = 0; i < v.size(); i++) {
-    out += "  {\"name\": \"" + esc(v[i].name) + "\", \"url\": \"" + esc(v[i].url) +
-           "\", \"info\": \"" + esc(v[i].info) + "\"}";
-    out += i + 1 < v.size() ? ",\n" : "\n";
+    cf.print("  {\"name\": \""); esc(v[i].name);
+    cf.print("\", \"url\": \""); esc(v[i].url);
+    cf.print("\", \"info\": \""); esc(v[i].info);
+    cf.print(i + 1 < v.size() ? "\"},\n" : "\"}\n");
   }
-  return out + "]\n";
+  cf.print("]\n");
 }
 static void channelsTask(void*) {
   // Fetch the latest list from GitHub, delete inactive/invalid channels
   // (bad entries, duplicates, streams that don't answer), save the pruned
   // list to SD, and show it.
+  Serial.printf("[radio] channels update start: internal free %u largest %u, psram free %u\n",
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
   const char* url = "https://raw.githubusercontent.com/wrmichael/Tidy-Pro-Plus/main/radio/channels.json";
   BigBodySink sink;
   int httpCode = fetchToPsram(url, sink, 30000);
-  std::vector<RadioStation> fetched;
+  StationVec fetched;
+  Serial.printf("[radio] channels fetched HTTP %d %uB, parsing\n", httpCode, (unsigned)sink.len);
   bool ok = httpCode == 200 && sink.len > 2 && parseChannelsText(sink.buf, sink.len, fetched);
+  Serial.printf("[radio] channels parsed ok=%d n=%u internal free %u\n", (int)ok,
+                (unsigned)fetched.size(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
   int removed = 0;
   if (ok) {
-    std::vector<RadioStation> alive;
+    StationVec alive;
     bool probeAll = fetched.size() <= 400;
     if (!probeAll) alive = fetched;
     for (auto& r : fetched) {
       if (!probeAll) break;
       bool up = probeStream(r.url);
-      Serial.printf("[radio] channel %s %s\n", r.name.c_str(), up ? "active" : "INACTIVE - removed");
+      Serial.printf("[radio] channel %s %s\n", r.name, up ? "active" : "INACTIVE - removed");
       if (up) alive.push_back(r); else removed++;
     }
     if (!alive.empty()) {
@@ -933,7 +982,7 @@ static void channelsTask(void*) {
       if (store) {
         FsGuard g; mkdirs("/Radio");
         File cf = store->open("/Radio/channels.json", FILE_WRITE);
-        if (cf) { cf.print(channelsJson(fetched)); cf.close(); }
+        if (cf) { writeChannelsJson(cf, fetched); cf.close(); }
       }
       std::lock_guard<std::mutex> lk(s_mx);
       s_channels = fetched;
@@ -957,9 +1006,11 @@ void radioUpdateChannels() {
   if (s_radioBusy || !staOK) return;
   s_radioBusy = true;
   if (xTaskCreatePinnedToCore(channelsTask, "channels", 24576, nullptr, 1, nullptr, 1) != pdPASS)
-    s_radioBusy = false;
+    { s_radioBusy = false;
+    Serial.printf("[radio] %s task create FAILED (internal free %u largest %u)\n", __func__,
+                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)); }
 }
-std::vector<RadioStation> radioChannels() { std::lock_guard<std::mutex> lk(s_mx); return s_channels; }
 
 
 // ---- Local FM reference list (Clarksville IN / Louisville KY by default):
@@ -1021,7 +1072,10 @@ void localFmUpdate() {
   if (s_radioBusy || !staOK) return;
   s_radioBusy = true;
   if (xTaskCreatePinnedToCore(localFmTask, "localfm", 24576, nullptr, 1, nullptr, 1) != pdPASS)
-    s_radioBusy = false;
+    { s_radioBusy = false;
+    Serial.printf("[radio] %s task create FAILED (internal free %u largest %u)\n", __func__,
+                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)); }
 }
 std::vector<LocalFm> localFmStations() { std::lock_guard<std::mutex> lk(s_mx); return s_localFm; }
 String localFmArea() { std::lock_guard<std::mutex> lk(s_mx); return s_localArea; }

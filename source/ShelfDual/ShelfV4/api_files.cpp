@@ -1010,18 +1010,36 @@ bool handleFilesApi(AsyncWebServerRequest* r, const String& url, WebRequestMetho
   }
 #endif
   if ((url == "/log" || url == "/api/log") && m == HTTP_GET) {
-    // newest /Logs/shelf-*.txt (serial log on the card, kept 7 days), last 64 KB
+    // Newest /Logs/shelf-*.txt (serial+IDF log on SD, kept 7 days).
+    // Head (crash report / end of last run lives there) + tail, so a
+    // crash isn't scrolled off by a long current run (3.6.85).
+    // ?prev=1 = the run before this one.
     std::vector<DirEnt> v; listDir("/Logs", v);
-    String best; uint64_t bestMt = 0;
-    for (auto& e : v) if (!e.dir && e.name.startsWith("shelf-") && e.name.endsWith(".txt") && e.mtimeMs >= bestMt) { bestMt = e.mtimeMs; best = e.name; }
-    if (!best.length()) { r->send(404, "text/plain", "No log file yet (needs a microSD card)."); return true; }
+    std::vector<DirEnt> logs;
+    for (auto& e : v) if (!e.dir && e.name.startsWith("shelf-") && e.name.endsWith(".txt")) logs.push_back(e);
+    std::sort(logs.begin(), logs.end(), [](const DirEnt& a, const DirEnt& b){
+      return a.mtimeMs != b.mtimeMs ? a.mtimeMs > b.mtimeMs : a.name > b.name; });
+    int pick = (r->hasParam("prev") && logs.size() > 1) ? 1 : 0;
+    if (logs.empty()) { r->send(404, "text/plain", "No log file yet (needs a microSD card)."); return true; }
+    String best = logs[pick].name;
     File f = store->open("/Logs/" + best, FILE_READ);
     if (!f) { r->send(404, "text/plain", "Log file unreadable."); return true; }
-    size_t size = f.size(), from = size > 65536 ? size - 65536 : 0;
-    f.seek(from);
-    String body; body.reserve(size - from + 128);
-    body += "=== /Logs/" + best + " (" + String((unsigned)size) + " bytes, showing last " + String((unsigned)(size - from)) + ") ===\n";
+    size_t size = f.size();
+    const size_t HEAD = 8192, TAIL = 57344;
+    String body; body.reserve(HEAD + TAIL + 512);
+    extern const char* crashLastText();
+    const char* crash = crashLastText();
+    body += "=== The Shelf v" FW_VERSION " log: /Logs/" + best + " (" + String((unsigned)size) + " bytes";
+    if (logs.size() > 1) body += pick ? ", previous run" : ", newest; ?prev=1 for previous run";
+    body += ") ===\n";
+    if (crash && crash[0]) body += String("=== last run crashed: ") + crash + " ===\n";
     char buf[1024]; int got;
+    if (size > HEAD + TAIL) {
+      size_t left = HEAD;
+      while (left && (got = f.read((uint8_t*)buf, std::min<size_t>(sizeof buf, left))) > 0) { body.concat(buf, got); left -= got; }
+      body += "\n=== ... middle omitted ... ===\n";
+      f.seek(size - TAIL);
+    }
     while ((got = f.read((uint8_t*)buf, sizeof buf)) > 0) body.concat(buf, got);
     f.close();
     if (url == "/api/log") { r->send(200, "text/plain; charset=utf-8", body); return true; }
@@ -1031,7 +1049,8 @@ bool handleFilesApi(AsyncWebServerRequest* r, const String& url, WebRequestMetho
     r->send(200, "text/html; charset=utf-8",
       "<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'><title>The Shelf log</title>"
       "<body style='font:14px/1.45 monospace;background:#1b1426;color:#F0E9E3;margin:16px'>"
-      "<h2 style='font-family:Georgia,serif'>The Shelf log</h2><p><a style='color:#F2B441' href='/api/log'>raw text</a> - reload for newest</p><pre style='white-space:pre-wrap'>" + esc + "</pre></body>");
+      "<h2 style='font-family:Georgia,serif'>The Shelf log</h2><p><a style='color:#F2B441' href='/api/log'>raw text</a> - "
+      "<a style='color:#F2B441' href='/log?prev=1'>previous run</a> - reload for newest</p><pre style='white-space:pre-wrap'>" + esc + "</pre></body>");
     return true;
   }
   if (url == "/api/play-info" && m == HTTP_GET) { playInfo(r); return true; }

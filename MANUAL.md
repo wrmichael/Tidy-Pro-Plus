@@ -1,6 +1,6 @@
 # Tidy Pro Plus — ESP32-P4 7″ Touch Board Manual
 
-**Version covered: TidyOS Pro 3.6.84 / The Shelf 1.22.58**
+**Version covered: TidyOS Pro 3.6.85 / The Shelf 1.22.59**
 
 > **By Charles KD8WKY** — original Tidy Pro Plus / TidyOS Pro / The Shelf.
 > **Additional enhancements by AC9HP** — the P4 Shelf expansion described here
@@ -165,7 +165,7 @@ browser on the same network. From there you can:
   - **Music** uploads as-is (MP3/WAV/FLAC/Opus/MIDI). Damaged files get a
     ⚠ badge in listings — re-upload only those.
 - **Settings pages** for Wi-Fi, SMB shares, eQSL, DX cluster, visualizers
-  and more; a **log page** (`/log`) shows recent device log lines.
+  and more; a **log page** (`/log`, raw `/api/log`, `?prev=1` for the previous run) shows the SD serial/IDF log including the crash report and end of the last run.
 - **Update page** (`/update`) for firmware updates (see §16).
 
 Large libraries: give uploads time, and prefer folder upload over thousands
@@ -490,7 +490,7 @@ screen edges at boot.
 
 ## 18. Known limits
 
-Honest status as of 3.6.84 / Shelf 1.22.58:
+Honest status as of 3.6.85 / Shelf 1.22.59:
 
 - **SMB shares** are host-tested against Samba; **real Windows shares are
   not yet confirmed** on hardware. Read-only only.
@@ -518,6 +518,6 @@ Honest status as of 3.6.84 / Shelf 1.22.58:
   (Open-Meteo, NOAA SWPC, Radio Browser, RainViewer, LibriVox, Project
   Gutenberg, eQSL.cc, SomaFM and the stations themselves).
 
-*Manual for TidyOS Pro 3.6.84 / The Shelf 1.22.58 on the Waveshare
+*Manual for TidyOS Pro 3.6.85 / The Shelf 1.22.59 on the Waveshare
 ESP32-P4-WIFI6-Touch-LCD-7B. If the device disagrees with this manual,
 believe the device and file an issue.*

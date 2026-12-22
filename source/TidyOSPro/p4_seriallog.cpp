@@ -107,9 +107,11 @@ static void capture(const char * b, size_t n)
 }
 
 // ---- Serial, with a copy into the log
+static int idfLog(const char * fmt, va_list ap);
 void LogSerial::begin(unsigned long baud, uint32_t config, int8_t rx, int8_t tx, bool invert, unsigned long timeout, uint8_t rxfifo)
 {
   snapshot();
+  esp_log_set_vprintf(idfLog);   // IDF errors from the very start, not just after SD mount (3.6.85)
   Serial0.begin(baud, config, rx, tx, invert, timeout, rxfifo);
 }
 void LogSerial::end() { Serial0.end(); }
@@ -197,7 +199,7 @@ static void writerTask(void *)
   char * out = (char *)heap_caps_malloc(PEND_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   uint32_t lastPurge = millis();
   for (;;) {
-    vTaskDelay(pdMS_TO_TICKS(1000));
+    vTaskDelay(pdMS_TO_TICKS(250));   // flush often: less lost if it crashes
     if (!out) continue;
     size_t n = 0, dropped = 0;
     if (xSemaphoreTake(lock(), pdMS_TO_TICKS(500)) == pdTRUE) {

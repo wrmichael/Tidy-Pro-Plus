@@ -44,16 +44,19 @@ void dxCfgSetHost(const String& v); void dxCfgSetPort(int v); void dxCfgSetCall(
 
 // Internet radio directory (Radio Browser API, keyless): hundreds of MP3
 // stations by category tag or name search, fetched in a task.
-struct RadioStation { String name; String url; String info; };  // info: country/bitrate
+// Fixed-size, PSRAM-resident (3.6.85): 1,258 stations as Arduino Strings
+// (name+url+info each on internal heap, whole vector copied per draw)
+// exhausted internal heap and crashed Update Channels on 1.22.58.
+struct RadioStation { char name[80]; char url[448]; char info[40]; };  // info: category/country/bitrate
+int radioStationCount(); bool radioStationAt(int i, RadioStation& out);
+int radioChannelCount(); bool radioChannelAt(int i, RadioStation& out);
 void radioFetchTag(const String& tag);       // "" = most popular
 void radioFetchSearch(const String& name);
 bool radioBusy();
 uint32_t radioVersion();
-std::vector<RadioStation> radioStations();
 String radioStatus();
 // Common channels file: radio/channels.json in the GitHub repo, downloaded
 // to the SD card at /Radio/channels.json (editable there). Empty until loaded.
-std::vector<RadioStation> radioChannels();
 void radioLoadChannels();      // from SD if present (quick, no network)
 void radioUpdateChannels();    // download from GitHub to SD, then load (task)
 // Local FM reference list: radio/local-fm.json in the repo, downloaded to

@@ -409,10 +409,10 @@ static const Btn radioSearchBtn = {24, 516, 200, 64}, radioCatBtn = {240, 516, 3
                  radioUpdateBtn = {556, 516, 200, 64};
 static int radioCount() {
   if (radioCat == 0 && !radioSearchTerm.length()) {
-    int n = (int)radioChannels().size();
+    int n = radioChannelCount();
     return n ? n : NST;   // SD/GitHub channels file, else built-in list
   }
-  return (int)radioStations().size();
+  return radioStationCount();
 }
 static const Btn bStop2 = { 860, 384, 140, 70 }, bKiwi = { 860, 304, 140, 70 };
 static void vizLoadSettings();   // defined with the visualizer state below
@@ -507,11 +507,10 @@ static void drawRadio() {
   p4lcd::mirrorOn = false;
   p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK);
   p4lcd::text(24, 14, "Internet Radio", F_TITLE, INK, BLACK);
-  auto stations = radioStations();
-  auto channels = radioChannels();
-  bool builtin = radioCat == 0 && !radioSearchTerm.length() && channels.empty();
-  bool chanFile = radioCat == 0 && !radioSearchTerm.length() && !channels.empty();
-  int total = builtin ? NST : chanFile ? (int)channels.size() : (int)stations.size();
+  int nChan = radioChannelCount(), nSt = radioStationCount();
+  bool builtin = radioCat == 0 && !radioSearchTerm.length() && nChan == 0;
+  bool chanFile = radioCat == 0 && !radioSearchTerm.length() && nChan > 0;
+  int total = builtin ? NST : chanFile ? nChan : nSt;
   if (radioTop >= total && total > 0) radioTop = (total - 1) / 6 * 6;
   String sub = radioSearchTerm.length() ? "Search: " + radioSearchTerm
                                         : String(RADIO_CATS[radioCat].name);
@@ -525,8 +524,9 @@ static void drawRadio() {
     p4lcd::fill(b.x, b.y, b.w, b.h, EDGE, false);
     p4lcd::fill(b.x + 2, b.y + 2, b.w - 4, b.h - 4, FACE);
     if (idx < total) {
-      String name = builtin ? String(STATIONS[idx].name) : chanFile ? channels[idx].name : stations[idx].name;
-      String info = builtin ? String() : chanFile ? channels[idx].info : stations[idx].info;
+      RadioStation rs{}; if (!builtin) { if (chanFile) radioChannelAt(idx, rs); else radioStationAt(idx, rs); }
+      String name = builtin ? String(STATIONS[idx].name) : String(rs.name);
+      String info = builtin ? String() : String(rs.info);
       bool cur = spkActive() && name == spkTitle();
       if (cur) p4lcd::fill(b.x + 2, b.y + 2, b.w - 4, b.h - 4, ACCENT);
       p4lcd::text(b.x + 16, b.y + 12, name.c_str(), F_BTN, cur ? BLACK : INK, cur ? ACCENT : FACE, 1, b.w - 180);
@@ -4054,12 +4054,12 @@ static void act(int id) {
         } return; }
       if (id >= ID_ROW && id < ID_ROW + ROWS && radioOpen) { int idx = radioTop + id - ID_ROW;
         if (radioCat == 0 && !radioSearchTerm.length()) {
-          auto channels = radioChannels();
-          if (!channels.empty()) { if (idx < (int)channels.size()) spkPlayUrl(channels[idx].url, channels[idx].name); }
+          RadioStation rs{};
+          if (radioChannelCount() > 0) { if (radioChannelAt(idx, rs)) spkPlayUrl(rs.url, rs.name); }
           else if (idx < NST) spkPlayUrl(STATIONS[idx].url, STATIONS[idx].name);
         } else {
-          auto stations = radioStations();
-          if (idx < (int)stations.size()) spkPlayUrl(stations[idx].url, stations[idx].name);
+          RadioStation rs{};
+          if (radioStationAt(idx, rs)) spkPlayUrl(rs.url, rs.name);
         }
         drawRadio(); return; }   // stay in Radio; Close exits manually
       if (id >= ID_SONGCHIP && id < ID_SONGCHIP + 4) {
