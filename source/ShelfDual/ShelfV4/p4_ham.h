@@ -56,6 +56,13 @@ String radioStatus();
 std::vector<RadioStation> radioChannels();
 void radioLoadChannels();      // from SD if present (quick, no network)
 void radioUpdateChannels();    // download from GitHub to SD, then load (task)
+// Local FM reference list: radio/local-fm.json in the repo, downloaded to
+// SD /Radio/local-fm.json (editable there). Reference only, no playback.
+struct LocalFm { String freq; String call; String format; String city; };
+std::vector<LocalFm> localFmStations();
+String localFmArea();
+void localFmLoad();            // from SD if present (quick, no network)
+void localFmUpdate();          // download from GitHub to SD, then load (task)
 
 // Logbook: ADIF on the card at /Logbook/log.adi
 int logCount();

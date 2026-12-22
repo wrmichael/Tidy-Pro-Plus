@@ -905,6 +905,69 @@ void radioUpdateChannels() {
 }
 std::vector<RadioStation> radioChannels() { std::lock_guard<std::mutex> lk(s_mx); return s_channels; }
 
+
+// ---- Local FM reference list (Clarksville IN / Louisville KY by default):
+// radio/local-fm.json in the repo -> SD /Radio/local-fm.json. Reference
+// page only; an FM tuner board could tune these later.
+static std::vector<LocalFm> s_localFm;
+static String s_localArea;
+static bool parseLocalFmText(const String& text, std::vector<LocalFm>& out, String& area) {
+  JsonDocument j(&psAlloc);
+  if (deserializeJson(j, text) || !j["stations"].is<JsonArray>()) return false;
+  area = field(j, {"area"});
+  out.clear();
+  for (JsonVariantConst st : j["stations"].as<JsonArrayConst>()) {
+    LocalFm r; r.freq = field(st, {"freq"}); r.call = field(st, {"call"});
+    r.format = field(st, {"format"}); r.city = field(st, {"city"});
+    if (r.freq.length() && r.call.length()) out.push_back(r);
+    if (out.size() >= 200) break;
+  }
+  return !out.empty();
+}
+static bool parseLocalFm(const String& text) {
+  std::vector<LocalFm> out; String area;
+  if (!parseLocalFmText(text, out, area)) return false;
+  std::lock_guard<std::mutex> lk(s_mx);
+  s_localFm = out; s_localArea = area; s_radioVer++;
+  return true;
+}
+void localFmLoad() {
+  if (!store || !store->exists("/Radio/local-fm.json")) return;
+  FsGuard g;
+  File cf = store->open("/Radio/local-fm.json", FILE_READ);
+  if (!cf) return;
+  String text;
+  while (cf.available() && text.length() < 65536) text += (char)cf.read();
+  cf.close();
+  if (parseLocalFm(text)) Serial.printf("[radio] local FM loaded from SD (%u bytes)\n", (unsigned)text.length());
+}
+static void localFmTask(void*) {
+  const char* url = "https://raw.githubusercontent.com/wrmichael/Tidy-Pro-Plus/main/radio/local-fm.json";
+  HTTPClient http; http.setTimeout(15000);
+  http.setUserAgent("TheShelf/1.22 (personal board; AC9HP)");
+  WiFiClientSecure tls; tls.setInsecure(); tls.setHandshakeTimeout(10);
+  String text;
+  if (http.begin(tls, url) && http.GET() == 200) text = http.getString();
+  http.end();
+  std::vector<LocalFm> out; String area;
+  if (text.length() > 2 && parseLocalFmText(text, out, area)) {
+    if (store) { FsGuard g; mkdirs("/Radio");
+      File cf = store->open("/Radio/local-fm.json", FILE_WRITE);
+      if (cf) { cf.print(text); cf.close(); } }
+    parseLocalFm(text);
+  }
+  s_radioBusy = false;
+  vTaskDelete(nullptr);
+}
+void localFmUpdate() {
+  if (s_radioBusy || !staOK) return;
+  s_radioBusy = true;
+  if (xTaskCreatePinnedToCore(localFmTask, "localfm", 24576, nullptr, 1, nullptr, 1) != pdPASS)
+    s_radioBusy = false;
+}
+std::vector<LocalFm> localFmStations() { std::lock_guard<std::mutex> lk(s_mx); return s_localFm; }
+String localFmArea() { std::lock_guard<std::mutex> lk(s_mx); return s_localArea; }
+
 // ---- Logbook (ADIF on the card)
 static const char* LOG_PATH = "/Logbook/log.adi";
 static std::vector<String> logAll() {

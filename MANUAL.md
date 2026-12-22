@@ -1,6 +1,6 @@
 # Tidy Pro Plus — ESP32-P4 7″ Touch Board Manual
 
-**Version covered: TidyOS Pro 3.6.82 / The Shelf 1.22.56**
+**Version covered: TidyOS Pro 3.6.83 / The Shelf 1.22.57**
 
 > **By Charles KD8WKY** — original Tidy Pro Plus / TidyOS Pro / The Shelf.
 > **Additional enhancements by AC9HP** — the P4 Shelf expansion described here
@@ -231,7 +231,8 @@ repeated failures stop rather than skip forever.
 
 ### Internet Radio
 Apps → **Radio** → **Radio** (internet stations), **SWL** (shortwave
-stations), or **SDR** (KiwiSDR + digi decoder).
+stations), **SDR** (KiwiSDR + digi decoder), or **Local Stations**
+(FM reference list).
 Over 1,250 curated channels in `/Radio/channels.json`: Indiana FM/AM
 streams first, then news/talk, public radio/NPR, ham radio, shortwave,
 weather, sports and music by genre (classical, jazz, rock, country,
@@ -247,6 +248,16 @@ stations by name in the full 50,000+ station directory. Streams auto-retry with 
 (e.g. SomaFM ice1/ice2/ice3, with plain-http fallback); a stuck stream
 recovers by itself. The Radio screen has an old-style **analog signal
 meter** (styles in Settings → Display).
+
+### Local Stations (FM reference)
+Apps → **Radio** → **Local Stations** lists over-the-air FM stations for
+the Clarksville, IN / Louisville, KY area — frequency, callsign, format
+and city of license (28 stations, e.g. WTFX 93.1 Clarksville, WFPL 89.3
+NPR, WSFR 107.7 Corydon). Reference only: the Shelf has no FM tuner
+hardware, so tapping a station does not play it. The list lives in
+`/Radio/local-fm.json` on the SD card (edit it for another area);
+**Update list** downloads the current version from GitHub
+(`radio/local-fm.json` in the repo). A built-in copy shows until then.
 
 ### SWL / KiwiSDR
 Direct KiwiSDR client on the device: pick a receiver, tune frequency/mode
@@ -479,7 +490,7 @@ screen edges at boot.
 
 ## 18. Known limits
 
-Honest status as of 3.6.82 / Shelf 1.22.56:
+Honest status as of 3.6.83 / Shelf 1.22.57:
 
 - **SMB shares** are host-tested against Samba; **real Windows shares are
   not yet confirmed** on hardware. Read-only only.
@@ -507,6 +518,6 @@ Honest status as of 3.6.82 / Shelf 1.22.56:
   (Open-Meteo, NOAA SWPC, Radio Browser, RainViewer, LibriVox, Project
   Gutenberg, eQSL.cc, SomaFM and the stations themselves).
 
-*Manual for TidyOS Pro 3.6.82 / The Shelf 1.22.56 on the Waveshare
+*Manual for TidyOS Pro 3.6.83 / The Shelf 1.22.57 on the Waveshare
 ESP32-P4-WIFI6-Touch-LCD-7B. If the device disagrees with this manual,
 believe the device and file an issue.*

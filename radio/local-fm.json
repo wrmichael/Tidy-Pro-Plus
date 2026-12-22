@@ -1,0 +1,175 @@
+{
+ "area": "Clarksville IN / Louisville KY",
+ "zip": "47129",
+ "updated": "2026-12-22",
+ "stations": [
+  {
+   "freq": "88.1",
+   "call": "WNAS",
+   "format": "High school",
+   "city": "New Albany, IN"
+  },
+  {
+   "freq": "88.5",
+   "call": "WJIE",
+   "format": "Christian Contemporary",
+   "city": "Okolona, KY"
+  },
+  {
+   "freq": "89.3",
+   "call": "WFPL",
+   "format": "NPR / Public Radio",
+   "city": "Louisville, KY"
+  },
+  {
+   "freq": "90.5",
+   "call": "WUOL",
+   "format": "Classical",
+   "city": "Louisville, KY"
+  },
+  {
+   "freq": "90.9",
+   "call": "WKUE",
+   "format": "NPR / Public Radio",
+   "city": "Elizabethtown, KY"
+  },
+  {
+   "freq": "91.9",
+   "call": "WFPK",
+   "format": "Adult Album Alternative",
+   "city": "Louisville, KY"
+  },
+  {
+   "freq": "93.1",
+   "call": "WTFX",
+   "format": "Urban / Hip Hop (Real 93.1)",
+   "city": "Clarksville, IN"
+  },
+  {
+   "freq": "93.9",
+   "call": "WLCL",
+   "format": "Sports (93.9 The Ville)",
+   "city": "Sellersburg, IN"
+  },
+  {
+   "freq": "94.3",
+   "call": "WULF",
+   "format": "Country",
+   "city": "Hardinsburg, KY"
+  },
+  {
+   "freq": "94.7",
+   "call": "WLGK",
+   "format": "Worship",
+   "city": "New Albany, IN"
+  },
+  {
+   "freq": "95.7",
+   "call": "WQMF",
+   "format": "Rock",
+   "city": "Louisville, KY"
+  },
+  {
+   "freq": "96.5",
+   "call": "WGZB",
+   "format": "Urban / Hip Hop (B96.5)",
+   "city": "Lanesville, IN"
+  },
+  {
+   "freq": "97.5",
+   "call": "WAMZ",
+   "format": "Country",
+   "city": "Louisville, KY"
+  },
+  {
+   "freq": "98.3",
+   "call": "WQXE",
+   "format": "Hot Adult Contemporary",
+   "city": "Elizabethtown, KY"
+  },
+  {
+   "freq": "98.9",
+   "call": "WNRW",
+   "format": "CHR / Top 40 (98.9 Kiss FM)",
+   "city": "Prospect, KY"
+  },
+  {
+   "freq": "99.7",
+   "call": "WDJX",
+   "format": "CHR / Top 40",
+   "city": "Louisville, KY"
+  },
+  {
+   "freq": "100.5",
+   "call": "WSDF",
+   "format": "Adult Hits",
+   "city": "Louisville, KY"
+  },
+  {
+   "freq": "101.3",
+   "call": "WMJM",
+   "format": "Urban AC (Magic 101.3)",
+   "city": "Jeffersontown, KY"
+  },
+  {
+   "freq": "102.3",
+   "call": "WXMA",
+   "format": "Soft AC (102.3 The Rose)",
+   "city": "Louisville, KY"
+  },
+  {
+   "freq": "103.1",
+   "call": "WQNU",
+   "format": "Country (Q103.1)",
+   "city": "Lyndon, KY"
+  },
+  {
+   "freq": "103.5",
+   "call": "WAKY-FM",
+   "format": "Classic Hits",
+   "city": "Radcliff, KY"
+  },
+  {
+   "freq": "103.9",
+   "call": "WRKA",
+   "format": "Classic Country",
+   "city": "Louisville, KY"
+  },
+  {
+   "freq": "104.3",
+   "call": "WAYI",
+   "format": "Christian Contemporary (WAY-FM)",
+   "city": "Louisville, KY"
+  },
+  {
+   "freq": "105.1",
+   "call": "WGHL",
+   "format": "Alternative (Alt 105.1)",
+   "city": "Shepherdsville, KY"
+  },
+  {
+   "freq": "105.5",
+   "call": "WLVK",
+   "format": "Country",
+   "city": "Fort Knox, KY"
+  },
+  {
+   "freq": "105.9",
+   "call": "WAYK",
+   "format": "Christian Contemporary (WAY-FM)",
+   "city": "Valley Station, KY"
+  },
+  {
+   "freq": "106.9",
+   "call": "WVEZ",
+   "format": "Hot AC (Mix 106.9)",
+   "city": "St. Matthews, KY"
+  },
+  {
+   "freq": "107.7",
+   "call": "WSFR",
+   "format": "Classic Rock (107.7 The Eagle)",
+   "city": "Corydon, IN"
+  }
+ ]
+}

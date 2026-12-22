@@ -554,6 +554,78 @@ static void drawRadio() {
   radioShownVer = radioVersion();
 }
 
+
+// ---- Local Stations: FM reference page (no playback; data SD/GitHub,
+// built-in Clarksville IN / Louisville KY list until Update downloads).
+static bool localOpen = false;
+static int localTop = 0;
+struct LocalBuiltin { const char* freq; const char* call; const char* format; const char* city; };
+static const LocalBuiltin LOCAL_BUILTIN[] = {
+  {"88.1","WNAS","High school","New Albany, IN"},
+  {"88.5","WJIE","Christian Contemporary","Okolona, KY"},
+  {"89.3","WFPL","NPR / Public Radio","Louisville, KY"},
+  {"90.5","WUOL","Classical","Louisville, KY"},
+  {"90.9","WKUE","NPR / Public Radio","Elizabethtown, KY"},
+  {"91.9","WFPK","Adult Album Alternative","Louisville, KY"},
+  {"93.1","WTFX","Urban / Hip Hop (Real 93.1)","Clarksville, IN"},
+  {"93.9","WLCL","Sports (93.9 The Ville)","Sellersburg, IN"},
+  {"94.3","WULF","Country","Hardinsburg, KY"},
+  {"94.7","WLGK","Worship","New Albany, IN"},
+  {"95.7","WQMF","Rock","Louisville, KY"},
+  {"96.5","WGZB","Urban / Hip Hop (B96.5)","Lanesville, IN"},
+  {"97.5","WAMZ","Country","Louisville, KY"},
+  {"98.3","WQXE","Hot Adult Contemporary","Elizabethtown, KY"},
+  {"98.9","WNRW","CHR / Top 40 (98.9 Kiss FM)","Prospect, KY"},
+  {"99.7","WDJX","CHR / Top 40","Louisville, KY"},
+  {"100.5","WSDF","Adult Hits","Louisville, KY"},
+  {"101.3","WMJM","Urban AC (Magic 101.3)","Jeffersontown, KY"},
+  {"102.3","WXMA","Soft AC (102.3 The Rose)","Louisville, KY"},
+  {"103.1","WQNU","Country (Q103.1)","Lyndon, KY"},
+  {"103.5","WAKY-FM","Classic Hits","Radcliff, KY"},
+  {"103.9","WRKA","Classic Country","Louisville, KY"},
+  {"104.3","WAYI","Christian Contemporary (WAY-FM)","Louisville, KY"},
+  {"105.1","WGHL","Alternative (Alt 105.1)","Shepherdsville, KY"},
+  {"105.5","WLVK","Country","Fort Knox, KY"},
+  {"105.9","WAYK","Christian Contemporary (WAY-FM)","Valley Station, KY"},
+  {"106.9","WVEZ","Hot AC (Mix 106.9)","St. Matthews, KY"},
+  {"107.7","WSFR","Classic Rock (107.7 The Eagle)","Corydon, IN"},
+};
+static const int NLOCAL = sizeof(LOCAL_BUILTIN) / sizeof(LOCAL_BUILTIN[0]);
+static const Btn localUpdateBtn = {24, 516, 240, 64};
+static void drawLocal() {
+  p4lcd::Batch batch;
+  p4lcd::mirrorOn = false;
+  p4lcd::fill(0, 0, p4lcd::W, p4lcd::H, BLACK);
+  p4lcd::text(24, 14, "Local Stations - FM", F_TITLE, INK, BLACK);
+  auto st = localFmStations();
+  int total = st.empty() ? NLOCAL : (int)st.size();
+  if (localTop >= total && total > 0) localTop = (total - 1) / 10 * 10;
+  String sub = (st.empty() ? String("Clarksville IN / Louisville KY (built-in)") : localFmArea())
+             + "  -  " + String(total) + " stations  -  reference only";
+  if (radioBusy()) sub += "  -  fetching...";
+  p4lcd::text(24, 58, sub.c_str(), F_INFO, DIM, BLACK, 1, 976);
+  for (int i = 0; i < 10; i++) {
+    int idx = localTop + i; if (idx >= total) break;
+    int y = 92 + i * 42;
+    if (i % 2 == 0) p4lcd::fill(24, y - 4, 976, 40, FACE, false);
+    String freq = st.empty() ? LOCAL_BUILTIN[idx].freq : st[idx].freq;
+    String call = st.empty() ? LOCAL_BUILTIN[idx].call : st[idx].call;
+    String fmt  = st.empty() ? LOCAL_BUILTIN[idx].format : st[idx].format;
+    String city = st.empty() ? LOCAL_BUILTIN[idx].city : st[idx].city;
+    p4lcd::text(40, y, (freq + " FM").c_str(), F_BTN, ACCENT, i % 2 == 0 ? FACE : BLACK);
+    p4lcd::text(180, y, call.c_str(), F_BTN, INK, i % 2 == 0 ? FACE : BLACK, 1, 150);
+    p4lcd::text(340, y, fmt.c_str(), F_INFO, INK, i % 2 == 0 ? FACE : BLACK, 1, 400);
+    p4lcd::text(760, y, city.c_str(), F_INFO, DIM, i % 2 == 0 ? FACE : BLACK, 1, 230);
+  }
+  char pg[64]; snprintf(pg, sizeof pg, "Page %d of %d", total ? localTop / 10 + 1 : 1, total ? (total + 9) / 10 : 1);
+  p4lcd::text(860, 424, pg, u8g2_font_helvR14_tf, DIM, BLACK, 1, 140);
+  p4lcd::button(bUp, "Prev page", F_BTN, FACE, INK, EDGE);
+  p4lcd::button(bDown, "Next page", F_BTN, FACE, INK, EDGE);
+  p4lcd::button(localUpdateBtn, "Update list", F_BTN, ACCENT, BLACK, EDGE);
+  p4lcd::button(bClose, "Close", F_BTN, FACE, INK, EDGE);
+  radioShownVer = radioVersion();
+}
+
 // ---- KiwiSDR via PC relay (config at /websdr)
 static Preferences kiwiPref;
 String kiwiCfg(const char* k, const char* dflt) {
@@ -2475,7 +2547,7 @@ static const AppTile MENU_TOP[] = {
 };
 static const AppTile MENU_RADIO[] = {
   {"Radio", "Internet stations", 0xFFE0, 6, 6}, {"SWL", "Shortwave", 0x07E8, 5, 17},
-  {"SDR", "Kiwi + Digi", 0x07FF, 5, 5},
+  {"SDR", "Kiwi + Digi", 0x07FF, 5, 5}, {"Local Stations", "FM reference", 0xFD20, 6, 18},
 };
 static const AppTile MENU_GAMES[] = {
   {"Snake", "Eat and grow", 0x07E8, 30, 300}, {"Breakout", "Brick wall", 0xF800, 31, 301},
@@ -3397,7 +3469,7 @@ static bool fingerOnPage = false, swallow = false;
 //   New singletons: use 28-99. (ID_RADIO/ID_BOOKS keep their values even
 //   though Radio/Books left the front page: Books is still a Settings
 //   control, and renumbering the 100s would churn every ID after them.)
-enum { ID_SETCAT = 20, ID_SETBACK = 26, ID_PHOTOSLIDE = 27, ID_EQQTH = 28, ID_UPDCHECK = 29, ID_UPDINSTALL = 30, ID_EQREDL = 31, ID_WXZIP = 32, ID_HAMREF = 33, ID_LOGBAND = 34, ID_LOGMODE = 35, ID_LOGADD = 36, ID_MORSEMODE = 40, ID_MORSEPLAY = 41, ID_MORSENEXT = 42, ID_MORSEREVEAL = 43, ID_MORSEWPM = 44, ID_DXHOST = 45, ID_DXPORT = 46, ID_DXCALL = 47, ID_APRSMODE = 48, ID_RADIOSEARCH = 49, ID_RADIOCAT = 50, ID_RADIOUPDATE = 51, ID_VIZSTYLE = 52, ID_VIZROW = 53, ID_TEMPDN = 59, ID_TEMPUP = 60, ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_RADIO, ID_MUTE, ID_SAVER, ID_SET, ID_SSID, ID_PASS, ID_SAVE, ID_FORGET, ID_THEME, ID_FRAME, ID_HOT, ID_EQCALL, ID_EQPASS, ID_EQFRAME, ID_EQDL, ID_KIWI, ID_KSTATION, ID_KMODE, ID_KBW, ID_KPLAY, ID_BOOKS, ID_RPREV, ID_RNEXT, ID_RREAD, ID_APPS, ID_WXNOAA, ID_WXRADAR, ID_WXSTOP, ID_WXALERT, ID_NEWSCATS, ID_KCALL, ID_SAVERPICK, ID_RESET, ID_DIGI, ID_DIGIBAND, ID_DIGICLEAR, ID_KBAND, ID_MASTER, ID_MASTERYES, ID_MASTERNO, ID_REBOOT = 149, ID_DIGIMODE = 160, ID_KF = 150, ID_ROW = 200, ID_BROW = 300, ID_APP = 400, ID_MROW = 500, ID_SONGCHIP = 600, ID_AZ = 610, ID_GAME = 700 };
+enum { ID_SETCAT = 20, ID_SETBACK = 26, ID_PHOTOSLIDE = 27, ID_EQQTH = 28, ID_UPDCHECK = 29, ID_UPDINSTALL = 30, ID_EQREDL = 31, ID_WXZIP = 32, ID_HAMREF = 33, ID_LOGBAND = 34, ID_LOGMODE = 35, ID_LOGADD = 36, ID_MORSEMODE = 40, ID_MORSEPLAY = 41, ID_MORSENEXT = 42, ID_MORSEREVEAL = 43, ID_MORSEWPM = 44, ID_DXHOST = 45, ID_DXPORT = 46, ID_DXCALL = 47, ID_APRSMODE = 48, ID_RADIOSEARCH = 49, ID_RADIOCAT = 50, ID_RADIOUPDATE = 51, ID_LOCALUPDATE = 61, ID_VIZSTYLE = 52, ID_VIZROW = 53, ID_TEMPDN = 59, ID_TEMPUP = 60, ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_RADIO, ID_MUTE, ID_SAVER, ID_SET, ID_SSID, ID_PASS, ID_SAVE, ID_FORGET, ID_THEME, ID_FRAME, ID_HOT, ID_EQCALL, ID_EQPASS, ID_EQFRAME, ID_EQDL, ID_KIWI, ID_KSTATION, ID_KMODE, ID_KBW, ID_KPLAY, ID_BOOKS, ID_RPREV, ID_RNEXT, ID_RREAD, ID_APPS, ID_WXNOAA, ID_WXRADAR, ID_WXSTOP, ID_WXALERT, ID_NEWSCATS, ID_KCALL, ID_SAVERPICK, ID_RESET, ID_DIGI, ID_DIGIBAND, ID_DIGICLEAR, ID_KBAND, ID_MASTER, ID_MASTERYES, ID_MASTERNO, ID_REBOOT = 149, ID_DIGIMODE = 160, ID_KF = 150, ID_ROW = 200, ID_BROW = 300, ID_APP = 400, ID_MROW = 500, ID_SONGCHIP = 600, ID_AZ = 610, ID_GAME = 700 };
 // ID audit guards: every range must stay disjoint from its neighbours, so a
 // future ID inserted in the 100s (shifting the rest) fails the build instead
 // of silently aliasing another control (Download eQSL vs Master Reset).
@@ -3454,6 +3526,13 @@ static int hit(int x, int y) {
     if (p4lcd::inBtn(kbBand, x, y)) return ID_KBAND;
     if (p4lcd::inBtn(kbPlay, x, y)) return ID_KPLAY;
     if (p4lcd::inBtn(kbStop, x, y)) return M_STOP;
+    return -1;
+  }
+  if (localOpen) {
+    if (p4lcd::inBtn(bClose, x, y)) return ID_CLOSE;
+    if (p4lcd::inBtn(bUp, x, y)) return ID_UP;
+    if (p4lcd::inBtn(bDown, x, y)) return ID_DOWN;
+    if (p4lcd::inBtn(localUpdateBtn, x, y)) return ID_LOCALUPDATE;
     return -1;
   }
   if (radioOpen) {
@@ -3790,11 +3869,14 @@ static void act(int id) {
       else radioLoadChannels();
       drawRadio(); return;
     case ID_RADIOUPDATE: radioSearchTerm = ""; radioCat = 0; radioTop = 0; radioUpdateChannels(); drawRadio(); return;
+    case ID_LOCALUPDATE: localFmUpdate(); drawLocal(); return;
     case ID_MUTE: spkSetMuted(!spkMuted()); if (setOpen) drawSettings(); else drawViz(); return;
-    case ID_UP: if (mediaOpen) { mediaTop = std::max(0, mediaTop - 7); drawMedia(); return; }
+    case ID_UP: if (localOpen) { localTop = std::max(0, localTop - 10); drawLocal(); return; }
+                if (mediaOpen) { mediaTop = std::max(0, mediaTop - 7); drawMedia(); return; }
                 if (radioOpen) { radioTop = std::max(0, radioTop - 6); drawRadio(); return; }
                 if (listTop > 0) { listTop = std::max(0, listTop - ROWS); drawList(); return; } break;
-    case ID_DOWN: if (mediaOpen) { if (mediaTop + 7 < (int)mediaFiles.size()) mediaTop += 7; drawMedia(); return; }
+    case ID_DOWN: if (localOpen) { int t = localFmStations().empty() ? NLOCAL : (int)localFmStations().size(); if (localTop + 10 < t) localTop += 10; drawLocal(); return; }
+                  if (mediaOpen) { if (mediaTop + 7 < (int)mediaFiles.size()) mediaTop += 7; drawMedia(); return; }
                   if (radioOpen) { int t = radioCount(); if (radioTop + 6 < t) radioTop += 6; drawRadio(); return; }
                   { int total = (songView == 1 || songView == 2) ? (int)songCats.size() : (int)songs.size();
                     if (listTop + ROWS < total) { listTop += ROWS; drawList(); return; } } break;
@@ -3898,6 +3980,7 @@ static void act(int id) {
                    if (booksOpen) { booksOpen=false; if (setOpen) drawSettings(); else if (appsOpen) drawLauncher(); else { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn=true; drawMain(); } return; }
                    if (setOpen) { setOpen=false; setPage=0; rebootArmAt=resetArmAt=0; screenWake(); p4lcd::backlight(100); if (appsOpen) drawLauncher(); else { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn=true; drawMain(); } return; }
                    if (kiwiOpen) { kiwiOpen = false; if (radioOpen) drawRadio(); else if (appsOpen) drawLauncher(); else drawRadio(); return; }
+                   if (localOpen) { localOpen = false; if (appsOpen) drawLauncher(); else drawMain(); return; }
                    if (radioOpen) { radioOpen = false; screenWake(); p4lcd::backlight(100); if (appsOpen) drawLauncher(); else { std::lock_guard<std::recursive_mutex> lk(p4lcd::drawLock()); p4lcd::mirrorOn = true; drawMain(); } return; }
                    if (listOpen) { closeList(); return; }
                    if (appsOpen && appMenu) { appMenu = 0; drawLauncher(); return; }
@@ -3940,6 +4023,7 @@ static void act(int id) {
                   radioLoadChannels(); drawRadio(); return;             // Radio: internet stations
           case 17: radioOpen = true; radioSearchTerm = ""; radioCat = 8; radioTop = 0;
                    radioFetchTag(RADIO_CATS[radioCat].tag); drawRadio(); return;  // SWL: shortwave
+          case 18: localOpen = true; localTop = 0; localFmLoad(); drawLocal(); return;  // Local Stations FM reference
           case 7: frameStart(true); return;                             // eQSL frame
           case 8: frameStart(); return;                                 // Photo Frame
           case 9: openSaver(true); return;                              // Visualizer
@@ -4035,6 +4119,7 @@ static void drawTopScreen() {
   if (booksOpen) { drawBooks(); return; }
   if (digiOpen) { drawDigi(); return; }
   if (kiwiOpen) { drawKiwi(); return; }
+  if (localOpen) { drawLocal(); return; }
   if (radioOpen) { drawRadio(); return; }
   if (listOpen) { drawList(); return; }
   if (newsCatsOpen) { drawNewsCats(); return; }
@@ -4326,6 +4411,7 @@ bool p4UiTick() {
     }
   }
   if (hamOpen >= 0 && (hamVersion(hamOpen) != hamShownVer)) drawHam();
+  if (localOpen && radioVersion() != radioShownVer) drawLocal();
   if (radioOpen && radioVersion() != radioShownVer) drawRadio();
   if (hamOpen == HAM_DX || hamOpen == HAM_APRS || hamOpen == HAM_SAT) {   // auto-update while open
     static uint32_t lastHamAuto = 0;
