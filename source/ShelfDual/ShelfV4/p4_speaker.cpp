@@ -1352,6 +1352,15 @@ void spkGameMusicStart() {
   Serial.printf("[games] %s\n", s_gmStatus.c_str());
   spkPlayList(tunes, (int)(esp_random() % tunes.size()), false);
 }
+void spkGameMusicPlay(const char* file) {
+  if (!s_ok || s_muted || !gmEnabled()) return;
+  String path = String("/Games/music/") + file;
+  std::vector<String> tunes = gmScan();
+  bool have = false; for (auto& t : tunes) if (t == path) have = true;
+  if (!have) { spkGameMusicStart(); return; }   // downloads the set, plays something
+  s_loopList = true; s_gameMusic = true;
+  spkPlayList(std::vector<String>{path}, 0, false);
+}
 void spkGameMusicStop() { if (s_gameMusic) spkStop(); }
 void spkSfx(int kind) {
   if (!s_ok || s_muted) return;

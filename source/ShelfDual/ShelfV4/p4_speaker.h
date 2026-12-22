@@ -60,7 +60,8 @@ bool spkToneBusy();
 // Games music/SFX (3.6.76+): classical MIDI loops from SD /Games/music
 // (downloaded from repo games/music/ like visualizers), arcade SFX mixed
 // over the music; built-in beep fallback when no music is playing.
-void spkGameMusicStart();   // scan SD, download missing, play looped (random start)
+void spkGameMusicStart();
+void spkGameMusicPlay(const char* file);  // one tune looped (Delve splash: Greensleeves)   // scan SD, download missing, play looped (random start)
 void spkGameMusicStop();    // stop only if game music is what's playing
 bool spkGameMusicOn();      // enabled pref (default on)
 void spkGameMusicSetOn(bool on);

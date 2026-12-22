@@ -8,6 +8,7 @@
 #include "p4_lcd.h"
 #include "p4_speaker.h"
 #include "p4_cwtrain.h"
+#include "shelf.h"   // store/onSD/FsGuard for Delve saves+scores
 #include <Preferences.h>
 #include <math.h>
 #include <random>
@@ -387,25 +388,42 @@ static int dvX,dvY,dvHP,dvDepth,dvGold; static uint8_t dvMon[DV_W*DV_H],dvMonHP[
 static uint8_t dvSeen[DV_W*DV_H];
 static int dvDiff=-1;   // 0 Hobbit 1 Ranger 2 Balrog
 static const char* DV_DIFF[3]={"Hobbit","Ranger","Balrog"};
-static int dvMaxHP(){return dvDiff==0?36:dvDiff==1?26:20;}
+static const char* DV_MON[4]={"","Mouse","Orc","Troll"};
+// 3.6.78 overhaul (Wayne: a mouse killed him at 36 HP with no stats shown):
+// named monsters with visible HP/damage, combat log, stats/XP/level, MP +
+// spells, inventory, splash/end screens, SD saves + scoreboard.
+enum { DV_SPLASH=0, DV_PLAY, DV_BAG, DV_MAGIC, DV_SLOTS, DV_END, DV_SCORES };
+static int dvScreen=DV_SPLASH, dvSlotMode=0;   // slotMode 0 save 1 load
+static int dvLevel=1,dvXP=0,dvMP=6,dvPotions=1,dvWeapon=0,dvArmor=0,dvKills=0,dvTurns=0;
+static bool dvScored=false;
+static String dvLog[4];
+static void dvSay(const String& m){dvLog[3]=dvLog[2];dvLog[2]=dvLog[1];dvLog[1]=dvLog[0];dvLog[0]=m;gMsg=m;}
+static int dvMaxHP(){return (dvDiff==0?36:dvDiff==1?28:22)+(dvLevel-1)*4;}
+static int dvMaxMP(){return 6+(dvLevel-1)*2;}
+static int dvAtk(){return 3+dvWeapon*2+(dvLevel-1);}
+static int dvDef(){return dvArmor;}
+static int dvXPNext(){return dvLevel*30;}
+static const char* dvWeaponName(){return dvWeapon>=3?"Mithril blade":dvWeapon==2?"Steel sword":dvWeapon==1?"Iron dagger":"Fists";}
+static const char* dvArmorName(){return dvArmor>=3?"Mithril mail":dvArmor==2?"Chain mail":dvArmor==1?"Leather armor":"No armor";}
 static int dvTorches=0,dvLanterns=0,dvFuel=0,dvLightKind=0;   // kind 0 none 1 torch 2 lantern
-static int dvRadius(){return dvLightKind==2?7:dvLightKind==1?5:2;}   // 3.6.75: wider light for the 50px-tile viewport
+static int dvRadius(){return dvLightKind==2?7:dvLightKind==1?5:2;}
 static void dvAutoLight(bool announce){
   if(dvFuel>0&&dvLightKind)return;
-  if(dvLanterns>0){dvLanterns--;dvLightKind=2;dvFuel=140;if(announce)gMsg="Lantern lit (auto)";}
-  else if(dvTorches>0){dvTorches--;dvLightKind=1;dvFuel=70;if(announce)gMsg="Torch lit (auto)";}
-  else{dvLightKind=0;dvFuel=0;if(announce)gMsg="Your light died - darkness!";}
+  if(dvLanterns>0){dvLanterns--;dvLightKind=2;dvFuel=140;if(announce)dvSay("Lantern lit (auto)");}
+  else if(dvTorches>0){dvTorches--;dvLightKind=1;dvFuel=70;if(announce)dvSay("Torch lit (auto)");}
+  else{dvLightKind=0;dvFuel=0;if(announce)dvSay("Your light died - darkness!");}
 }
 static bool dvVisible(int x,int y){
   int dx=x-dvX,dy=y-dvY,r=dvRadius();
   if(dx*dx+dy*dy>r*r+2)return false;
   int steps=abs(dx)>abs(dy)?abs(dx):abs(dy); if(!steps)return true;
   for(int i=1;i<steps;i++){int cx=dvX+dx*i/steps,cy=dvY+dy*i/steps;
-    if(dvMap[cy][cx]=='#')return false;}   // walls block sight (the wall itself shows)
+    if(dvMap[cy][cx]=='#')return false;}
   return true;
 }
 static void dvMarkSeen(){for(int y=0;y<DV_H;y++)for(int x=0;x<DV_W;x++)
   if(dvVisible(x,y))dvSeen[y*DV_W+x]=1;}
+static int dvMonMaxHP(int kind){return kind==1?4+dvDepth/2:kind==2?9+dvDepth:16+dvDepth*2;}
 static void dvGen(){for(int y=0;y<DV_H;y++){for(int x=0;x<DV_W;x++)dvMap[y][x]='#';dvMap[y][DV_W]=0;}
   memset(dvMon,0,sizeof dvMon);memset(dvSeen,0,sizeof dvSeen);
   int x=2,y=2;dvX=x;dvY=y;
@@ -417,55 +435,206 @@ static void dvGen(){for(int y=0;y<DV_H;y++){for(int x=0;x<DV_W;x++)dvMap[y][x]='
   auto place=[&](char c,int n){int k=0,g=0;while(k<n&&g++<500){int px=1+rnd(DV_W-2),py=1+rnd(DV_H-2);
     if(dvMap[py][px]=='.'&&!(px==dvX&&py==dvY)){dvMap[py][px]=c;k++;}}};
   place('>',1);place('$',6+dvDepth);place('!',dvDiff==0?4:dvDiff==1?3:2);
-  place('t',2);place('L',1);place('+',3);   // torches, a lantern, doors
+  place('t',2);place('L',1);place('+',3);place('m',2);   // m = mana crystal
+  if(dvDepth%2==0)place('w',1);   // weapon upgrade every other depth
+  if(dvDepth%3==0)place('a',1);   // armor upgrade every third depth
   int nm=(dvDiff==0?3:dvDiff==1?5:7)+dvDepth*(dvDiff==0?1:dvDiff==1?2:3);
   for(int i=0,g=0;i<nm&&g<500;g++){int px=1+rnd(DV_W-2),py=1+rnd(DV_H-2);
     if(dvMap[py][px]=='.'&&abs(px-dvX)+abs(py-dvY)>6&&!dvMon[py*DV_W+px]){
-      dvMon[py*DV_W+px]=1+rnd(3);
-      dvMonHP[py*DV_W+px]=(dvDiff==0?2:3)+dvDepth+rnd(4);i++;}}
+      int roll=rnd(10);   // mostly mice early; trolls deeper
+      int kind=dvDepth<2?(roll<7?1:2):(roll<4?1:roll<8?2:3);
+      dvMon[py*DV_W+px]=kind;
+      dvMonHP[py*DV_W+px]=dvMonMaxHP(kind);i++;}}
   dvMarkSeen();
 }
-static void dvReset(){
-  if(dvDiff<0){Preferences pr;dvDiff=0;
+static void dvLoadDiff(){if(dvDiff<0){Preferences pr;dvDiff=0;
     if(pr.begin("games",true)){dvDiff=pr.getInt("delveDiff",0);pr.end();}
-    if(dvDiff<0||dvDiff>2)dvDiff=0;}
-  dvHP=dvMaxHP();dvDepth=1;dvGold=0;gScore=0;
+    if(dvDiff<0||dvDiff>2)dvDiff=0;}}
+static void dvReset(){
+  dvLoadDiff();
+  dvLevel=1;dvXP=0;dvMP=dvMaxMP();dvPotions=1;dvWeapon=0;dvArmor=0;dvKills=0;dvTurns=0;
+  dvHP=dvMaxHP();dvDepth=1;dvGold=0;gScore=0;dvScored=false;
   dvTorches=2;dvLanterns=0;dvFuel=0;dvLightKind=0;dvAutoLight(false);
-  gMsg=String(DV_DIFF[dvDiff])+" mode - find the stairs >";
+  for(auto&l:dvLog)l="";
+  dvScreen=DV_PLAY;
+  dvSay(String(DV_DIFF[dvDiff])+" mode - find the stairs >");
   dvGen();
 }
-static void dvCycleDiff(){dvDiff=(dvDiff+1)%3;
-  Preferences pr;if(pr.begin("games",false)){pr.putInt("delveDiff",dvDiff);pr.end();}
-  dvReset();}
+static void dvCycleDiff(){dvLoadDiff();dvDiff=(dvDiff+1)%3;
+  Preferences pr;if(pr.begin("games",false)){pr.putInt("delveDiff",dvDiff);pr.end();}}
 static void dvBurn(){if(dvLightKind&&--dvFuel<=0){dvLightKind=0;dvAutoLight(true);}}
-static void dvMove(int dx,int dy){int nx=dvX+dx,ny=dvY+dy;
-  if(nx<0||ny<0||nx>=DV_W||ny>=DV_H||dvMap[ny][nx]=='#'){gMsg="Solid rock.";return;}
-  int mi=ny*DV_W+nx;
-  if(dvMon[mi]){int dmg=(dvDiff==0?3:2)+rnd(dvDiff==2?4:5);dvMonHP[mi]-=dmg;
-    if(dvMonHP[mi]<=0){dvMon[mi]=0;int g=5+rnd(20)+dvDepth*3;dvGold+=g;gScore+=25+dvDepth*5;
-      gMsg="Slain! +"+String(g)+" gold";}
-    else gMsg="You hit for "+String(dmg);
-  } else {dvX=nx;dvY=ny;char c=dvMap[ny][nx];
-    if(c=='$'){int g=10+rnd(30);dvGold+=g;gScore+=10;dvMap[ny][nx]='.';gMsg="+"+String(g)+" gold";}
-    else if(c=='!'){int heal=dvDiff==0?12:dvDiff==1?9:7;dvHP+=heal;if(dvHP>dvMaxHP())dvHP=dvMaxHP();
-      dvMap[ny][nx]='.';gMsg="Potion! HP "+String(dvHP);}
-    else if(c=='t'){dvTorches++;dvMap[ny][nx]='.';gMsg="Picked up a torch ("+String(dvTorches)+" spare)";
-      if(!dvLightKind)dvAutoLight(true);}
-    else if(c=='L'){dvLanterns++;dvMap[ny][nx]='.';gMsg="Picked up a lantern!";
-      if(dvLightKind<2){if(dvLightKind==1)dvTorches++;dvFuel=0;dvLightKind=0;dvAutoLight(true);}}
-    else if(c=='>'){dvDepth++;gScore+=100;gMsg="Down to depth "+String(dvDepth);dvBurn();dvGen();return;}
-    else if(c=='+')gMsg="Through the door...";
-    else gMsg="";}
-  dvBurn();
+// ---- SD saves + scoreboard (skip entirely with no SD, per Wayne) ----
+static String dvDir(){return "/Games/delve";}
+static bool dvSD(){return onSD&&store;}
+static String dvSlotInfo(int slot){
+  if(!dvSD())return "no SD card";
+  FsGuard g;String path=dvDir()+"/save"+String(slot+1)+".txt";
+  if(!store->exists(path))return "empty";
+  File f=store->open(path);if(!f)return "empty";
+  String head=f.readStringUntil('\n');f.close();   // "DD1 diff depth level hp gold score"
+  int v[6]={0};int n=sscanf(head.c_str(),"DD1 %d %d %d %d %d %d",&v[0],&v[1],&v[2],&v[3],&v[4],&v[5]);
+  if(n<6)return "saved game";
+  return String(DV_DIFF[v[0]<0||v[0]>2?0:v[0]])+"  depth "+v[1]+"  lvl "+v[2]+"  HP "+v[3]+"  "+v[4]+"g";
+}
+static bool dvSave(int slot){
+  if(!dvSD()){dvSay("No SD card - cannot save");return false;}
+  String out="DD1 "+String(dvDiff)+" "+dvDepth+" "+dvLevel+" "+dvHP+" "+dvGold+" "+gScore+"\n";
+  out+=String(dvX)+" "+dvY+" "+dvXP+" "+dvMP+" "+dvPotions+" "+dvWeapon+" "+dvArmor+" "+dvKills+" "+dvTurns+" "+dvTorches+" "+dvLanterns+" "+dvFuel+" "+dvLightKind+"\n";
+  for(int y=0;y<DV_H;y++){out+=dvMap[y];out+="\n";}
+  for(int i=0;i<DV_W*DV_H;i++)out+=(char)('0'+dvMon[i]);out+="\n";
+  for(int i=0;i<DV_W*DV_H;i++){out+=String((int)dvMonHP[i]);out+=' ';}out+="\n";
+  for(int i=0;i<DV_W*DV_H;i+=4){int v=0;for(int k=0;k<4;k++)if(dvSeen[i+k])v|=1<<k;out+="0123456789abcdef"[v];}out+="\n";
+  FsGuard g;store->mkdir("/Games");store->mkdir(dvDir());
+  File f=store->open(dvDir()+"/save"+String(slot+1)+".txt",FILE_WRITE);
+  if(!f)return false;f.print(out);f.close();
+  dvSay("Saved to slot "+String(slot+1));return true;
+}
+static bool dvLoad(int slot){
+  if(!dvSD()){dvSay("No SD card - nothing to load");return false;}
+  String in;{FsGuard g;File f=store->open(dvDir()+"/save"+String(slot+1)+".txt");
+    if(!f){dvSay("Slot "+String(slot+1)+" is empty");return false;}in=f.readString();f.close();}
+  int pos=0;auto line=[&](){int nl=in.indexOf('\n',pos);if(nl<0)nl=in.length();
+    String l=in.substring(pos,nl);pos=nl+1;return l;};
+  int sc=0;
+  if(sscanf(line().c_str(),"DD1 %d %d %d %d %d %d",&dvDiff,&dvDepth,&dvLevel,&dvHP,&dvGold,&sc)<6)return false;
+  if(sscanf(line().c_str(),"%d %d %d %d %d %d %d %d %d %d %d %d %d",&dvX,&dvY,&dvXP,&dvMP,&dvPotions,&dvWeapon,&dvArmor,&dvKills,&dvTurns,&dvTorches,&dvLanterns,&dvFuel,&dvLightKind)<13)return false;
+  for(int y=0;y<DV_H;y++){String l=line();for(int x=0;x<DV_W;x++)dvMap[y][x]=x<(int)l.length()?l[x]:'#';dvMap[y][DV_W]=0;}
+  {String l=line();for(int i=0;i<DV_W*DV_H;i++)dvMon[i]=i<(int)l.length()?(l[i]-'0'):0;}
+  {String l=line();int at=0;for(int i=0;i<DV_W*DV_H;i++){int sp=l.indexOf(' ',at);
+     dvMonHP[i]=l.substring(at,sp<0?l.length():sp).toInt();at=sp<0?l.length():sp+1;}}
+  {String l=line();memset(dvSeen,0,sizeof dvSeen);
+   for(int i=0;i<DV_W*DV_H/4&&i<(int)l.length();i++){char c=l[i];
+     int v=c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:0;
+     for(int k=0;k<4;k++)dvSeen[i*4+k]=(v>>k)&1;}}
+  gScore=sc;gOver=false;gWon=false;dvScored=false;dvScreen=DV_PLAY;
+  for(auto&l:dvLog)l="";
+  dvSay("Loaded slot "+String(slot+1)+" - depth "+String(dvDepth));
+  dvMarkSeen();return true;
+}
+struct DvScore{int score,depth,level,gold,diff,kills;};
+static int dvScores(DvScore out[10]){
+  if(!dvSD())return 0;
+  String in;{FsGuard g;File f=store->open(dvDir()+"/scores.txt");
+    if(!f)return 0;in=f.readString();f.close();}
+  int n=0,pos=0;
+  while(n<10&&pos<(int)in.length()){int nl=in.indexOf('\n',pos);if(nl<0)nl=in.length();
+    DvScore d;if(sscanf(in.substring(pos,nl).c_str(),"%d %d %d %d %d %d",&d.score,&d.depth,&d.level,&d.gold,&d.diff,&d.kills)==6)out[n++]=d;
+    pos=nl+1;}
+  return n;
+}
+static void dvRecordScore(){
+  if(dvScored||!dvSD())return;dvScored=true;
+  DvScore list[11];int n=dvScores(list);
+  list[n++]={gScore,dvDepth,dvLevel,dvGold,dvDiff,dvKills};
+  for(int i=0;i<n;i++)for(int j=i+1;j<n;j++)if(list[j].score>list[i].score){DvScore t=list[i];list[i]=list[j];list[j]=t;}
+  if(n>10)n=10;
+  String out;for(int i=0;i<n;i++)out+=String(list[i].score)+" "+list[i].depth+" "+list[i].level+" "+list[i].gold+" "+list[i].diff+" "+list[i].kills+"\n";
+  FsGuard g;store->mkdir("/Games");store->mkdir(dvDir());
+  File f=store->open(dvDir()+"/scores.txt",FILE_WRITE);
+  if(f){f.print(out);f.close();}
+}
+static void dvGainXP(int xp){
+  dvXP+=xp;
+  while(dvXP>=dvXPNext()){dvXP-=dvXPNext();dvLevel++;
+    dvHP=dvMaxHP();dvMP=dvMaxMP();
+    dvSay("LEVEL UP! You are level "+String(dvLevel)+" - healed");
+    spkSfx(4);}
+}
+static void dvKill(int mi){
+  int kind=dvMon[mi];dvMon[mi]=0;dvKills++;
+  int g=(kind==1?2+rnd(6):kind==2?6+rnd(14):15+rnd(30))+dvDepth*2;
+  int xp=kind==1?6:kind==2?14:30;
+  dvGold+=g;gScore+=(kind*15)+dvDepth*5;
+  dvSay(String(DV_MON[kind])+" slain! +"+g+" gold, +"+xp+" XP");
+  dvGainXP(xp);
+}
+static void dvDie(const String& how){
+  gOver=true;gScore+=dvGold;dvScreen=DV_END;
+  dvSay(how);
+  dvRecordScore();saveBest();dvMarkSeen();
+}
+// Monsters act after the player's turn. Damage is by kind and shown in the
+// log: a Mouse does 0-1 (it can miss) - no more super mouse (Wayne 2026-12-22).
+static void dvMonsterTurn(){
   static uint8_t nm[DV_W*DV_H];memcpy(nm,dvMon,sizeof nm);
   for(int y=0;y<DV_H;y++)for(int x=0;x<DV_W;x++){int i=y*DV_W+x;if(!dvMon[i])continue;
-    if(abs(x-dvX)+abs(y-dvY)<=1){int dmg=(dvDiff==0?0:dvDiff==1?1:2)+rnd(3)+dvDepth/3;if(dmg<1)dmg=1;
-      dvHP-=dmg;gMsg="Monster hits you for "+String(dmg);
-      if(dvHP<=0){gOver=true;gScore+=dvGold;gMsg="You died at depth "+String(dvDepth)+" ("+DV_DIFF[dvDiff]+") - Restart";saveBest();dvMarkSeen();return;}}
+    int kind=dvMon[i];
+    if(abs(x-dvX)+abs(y-dvY)<=1){
+      int raw=kind==1?rnd(2):kind==2?1+rnd(3)+dvDepth/4:3+rnd(4)+dvDepth/3;
+      if(dvDiff==2)raw++; if(dvDiff==0&&kind>1)raw--;
+      int dmg=raw-dvDef();if(dmg<0)dmg=0;
+      if(dmg==0)dvSay(String(DV_MON[kind])+" bites - no damage (armor/miss)");
+      else{dvHP-=dmg;dvSay(String(DV_MON[kind])+" hits you for "+dmg+"  (HP "+max(0,dvHP)+"/"+dvMaxHP()+")");
+        spkSfx(7);}
+      if(dvHP<=0){dvDie("Slain by a "+String(DV_MON[kind])+" at depth "+dvDepth);return;}
+    }
     else if(abs(x-dvX)+abs(y-dvY)<7&&rnd(2)){int mx=x+(dvX>x?1:dvX<x?-1:0),my=y+(dvY>y?1:dvY<y?-1:0);
       if(dvMap[my][mx]!='#'&&!nm[my*DV_W+mx]&&!(mx==dvX&&my==dvY)){nm[my*DV_W+mx]=dvMon[i];dvMonHP[my*DV_W+mx]=dvMonHP[i];nm[i]=0;}}}
   memcpy(dvMon,nm,sizeof nm);
-  dvMarkSeen();
+}
+static void dvEndTurn(){dvTurns++;dvBurn();dvMonsterTurn();dvMarkSeen();}
+static void dvMove(int dx,int dy){int nx=dvX+dx,ny=dvY+dy;
+  if(nx<0||ny<0||nx>=DV_W||ny>=DV_H||dvMap[ny][nx]=='#'){dvSay("Solid rock.");return;}
+  int mi=ny*DV_W+nx;
+  if(dvMon[mi]){int kind=dvMon[mi];
+    if(rnd(10)==0)dvSay("You swing at the "+String(DV_MON[kind])+" - miss!");
+    else{int dmg=dvAtk()+rnd(3);dvMonHP[mi]-=dmg;
+      if(dvMonHP[mi]<=0)dvKill(mi);
+      else dvSay("You hit "+String(DV_MON[kind])+" for "+dmg+"  (its HP "+(int)dvMonHP[mi]+"/"+dvMonMaxHP(kind)+")");}
+  } else {dvX=nx;dvY=ny;char c=dvMap[ny][nx];
+    if(c=='$'){int g=10+rnd(30);dvGold+=g;gScore+=10;dvMap[ny][nx]='.';dvSay("+"+String(g)+" gold");}
+    else if(c=='!'){dvPotions++;dvMap[ny][nx]='.';
+      dvSay("Picked up a potion ("+String(dvPotions)+" in bag)");}
+    else if(c=='m'){dvMP=min(dvMaxMP(),dvMP+4);dvMap[ny][nx]='.';
+      dvSay("Mana crystal! MP "+String(dvMP)+"/"+dvMaxMP());}
+    else if(c=='w'){dvMap[ny][nx]='.';
+      if(dvWeapon<3){dvWeapon++;dvSay("Found a "+String(dvWeaponName())+"! ATK "+dvAtk());}
+      else{dvGold+=50;dvSay("Fine blade sold for 50 gold");}}
+    else if(c=='a'){dvMap[ny][nx]='.';
+      if(dvArmor<3){dvArmor++;dvSay("Found "+String(dvArmorName())+"! DEF "+dvDef());}
+      else{dvGold+=50;dvSay("Fine armor sold for 50 gold");}}
+    else if(c=='t'){dvTorches++;dvMap[ny][nx]='.';dvSay("Picked up a torch ("+String(dvTorches)+" spare)");
+      if(!dvLightKind)dvAutoLight(true);}
+    else if(c=='L'){dvLanterns++;dvMap[ny][nx]='.';dvSay("Picked up a lantern!");
+      if(dvLightKind<2){if(dvLightKind==1)dvTorches++;dvFuel=0;dvLightKind=0;dvAutoLight(true);}}
+    else if(c=='>'){dvDepth++;gScore+=100;dvSay("Down to depth "+String(dvDepth));dvBurn();dvGen();dvEndTurn();return;}
+    else if(c=='+')dvSay("Through the door...");
+    else gMsg="";}
+  dvEndTurn();
+}
+static void dvUsePotion(){
+  if(dvPotions<=0){dvSay("No potions in your bag");return;}
+  if(dvHP>=dvMaxHP()){dvSay("Already at full HP");return;}
+  dvPotions--;int heal=dvDiff==0?14:dvDiff==1?11:9;
+  dvHP=min(dvMaxHP(),dvHP+heal);
+  dvSay("Potion! HP "+String(dvHP)+"/"+dvMaxHP());
+  dvEndTurn();
+}
+// Spells: 0 Heal 3MP, 1 Fireball 4MP (nearest visible), 2 Lightning 6MP (all visible)
+static void dvCast(int spell){
+  static const int COST[3]={3,4,6};
+  if(spell==1&&dvLevel<2){dvSay("Fireball unlocks at level 2");return;}
+  if(spell==2&&dvLevel<3){dvSay("Lightning unlocks at level 3");return;}
+  if(dvMP<COST[spell]){dvSay("Not enough MP ("+String(dvMP)+"/"+COST[spell]+")");return;}
+  if(spell==0){if(dvHP>=dvMaxHP()){dvSay("Already at full HP");return;}
+    dvMP-=COST[0];dvHP=min(dvMaxHP(),dvHP+10+dvLevel*2);
+    dvSay("Heal! HP "+String(dvHP)+"/"+dvMaxHP());}
+  else if(spell==1){int best=-1,bd=999;
+    for(int y=0;y<DV_H;y++)for(int x=0;x<DV_W;x++){int i=y*DV_W+x;
+      if(dvMon[i]&&dvVisible(x,y)){int d=abs(x-dvX)+abs(y-dvY);if(d<bd){bd=d;best=i;}}}
+    if(best<0){dvSay("No monster in sight");return;}
+    dvMP-=COST[1];int dmg=6+dvLevel*2+rnd(4);dvMonHP[best]-=dmg;
+    if(dvMonHP[best]<=0)dvKill(best);
+    else dvSay("Fireball hits "+String(DV_MON[dvMon[best]])+" for "+dmg);
+    spkSfx(3);}
+  else{int hits=0;dvMP-=COST[2];
+    for(int y=0;y<DV_H;y++)for(int x=0;x<DV_W;x++){int i=y*DV_W+x;
+      if(dvMon[i]&&dvVisible(x,y)){hits++;dvMonHP[i]-=4+dvLevel;
+        if(dvMonHP[i]<=0)dvKill(i);}}
+    if(!hits){dvMP+=COST[2];dvSay("No monster in sight");return;}
+    dvSay("Lightning strikes "+String(hits)+" monster(s)!");spkSfx(2);}
+  dvScreen=DV_PLAY;
+  dvEndTurn();
 }
 // Original drawn tiles (Amiga-style stonework, no copied assets). dim=true
 // renders the explored-memory version.
@@ -501,6 +670,12 @@ static void dvTile(int px,int py,char c,bool dim,int x,int y){
     discAA(px+25,py+16,10,0xFD20);discAA(px+25,py+16,5,0xFFE0);}
   else if(c=='L'){roundRect(px+12,py+14,25,32,4,0x5A20);fill(px+17,py+20,15,20,0xFFE0,false);
     ringAA(px+25,py+10,6,0xC618,3);}
+  else if(c=='m'){triAA(px+25,py+6,px+38,py+26,px+25,py+46,0x07FF);
+    triAA(px+25,py+6,px+12,py+26,px+25,py+46,0x2D7F);discAA(px+25,py+24,4,0xFFFF);}
+  else if(c=='w'){lineAA(px+14,py+38,px+36,py+12,0xE7DF,6);
+    lineAA(px+12,py+30,px+20,py+38,0xFD20,5);discAA(px+12,py+40,4,0x8B45);}
+  else if(c=='a'){roundRect(px+12,py+8,26,32,8,0x8C71);
+    fill(px+22,py+8,6,32,0xC618,false);fill(px+12,py+20,26,5,0xC618,false);}
 }
 static void dvMonster(int px,int py,int kind){
   using namespace p4lcd;
@@ -1023,6 +1198,114 @@ static void dhStep(float steer){dhVY+=0.5f;dhY+=dhVY;
 }
 float dhPlayerX=380;
 
+
+// ---- Deep Delve screens (3.6.78): splash / bag / magic / slots / end / scores ----
+static const p4lcd::Btn dvBtnA={312,330,400,66},dvBtnB={312,412,400,66},
+  dvBtnC={312,494,400,58},dvBtnD={24,516,180,64},dvBtnE={820,516,180,64};
+static void dvGoldCenter(int y,const char* t,int scale){
+  int w=p4lcd::textW(t,F_TITLE,scale);
+  p4lcd::textGold((1024-w)/2,y,t,F_TITLE,BLACK,scale);
+}
+static void dvCenter(int y,const String& t,const uint8_t* f,uint16_t c){
+  p4lcd::text((1024-p4lcd::textW(t.c_str(),f))/2,y,t.c_str(),f,c,BLACK);
+}
+static void dvPanel(int x,int y,int w,int h){
+  p4lcd::roundRect(x,y,w,h,16,0x18C3);
+  p4lcd::roundRect(x+3,y+3,w-6,h-6,14,0x0841);
+}
+static void dvStatsLines(int x,int y){
+  char b[128];
+  snprintf(b,sizeof b,"Level %d    XP %d/%d    Depth %d",dvLevel,dvXP,dvXPNext(),dvDepth);
+  p4lcd::text(x,y,b,F_INFO,INK,BLACK);
+  snprintf(b,sizeof b,"HP %d/%d    MP %d/%d    Gold %d",dvHP,dvMaxHP(),dvMP,dvMaxMP(),dvGold);
+  p4lcd::text(x,y+36,b,F_INFO,dvHP<=dvMaxHP()/4?0xF800:INK,BLACK);
+  snprintf(b,sizeof b,"ATK %d (%s)",dvAtk(),dvWeaponName());
+  p4lcd::text(x,y+72,b,F_INFO,INK,BLACK);
+  snprintf(b,sizeof b,"DEF %d (%s)",dvDef(),dvArmorName());
+  p4lcd::text(x,y+108,b,F_INFO,INK,BLACK);
+  snprintf(b,sizeof b,"Kills %d    Turns %d    Score %d",dvKills,dvTurns,gScore);
+  p4lcd::text(x,y+144,b,F_INFO,DIM,BLACK);
+}
+static void dvDrawScores(int x,int y,int maxRows){
+  DvScore list[10];int n=dvScores(list);
+  p4lcd::text(x,y,"Scoreboard (SD card)",F_BTN,0xFD20,BLACK);
+  if(!dvSD()){p4lcd::text(x,y+36,"No SD card - no scoreboard",F_INFO,DIM,BLACK);return;}
+  if(!n){p4lcd::text(x,y+36,"No delvers yet. Be the first!",F_INFO,DIM,BLACK);return;}
+  for(int i=0;i<n&&i<maxRows;i++){char b[96];
+    snprintf(b,sizeof b,"%d. %d pts  depth %d  lvl %d  %dg  %s",i+1,list[i].score,
+      list[i].depth,list[i].level,list[i].gold,DV_DIFF[list[i].diff<0||list[i].diff>2?0:list[i].diff]);
+    p4lcd::text(x,y+36+i*30,b,F_INFO,i==0?0xFFE0:INK,BLACK);}
+}
+static void dvDrawScreen(){
+  using namespace p4lcd;
+  fill(0,0,W,H,BLACK,false);flush(0,0,W,H);
+  // stone border
+  for(int x=0;x<W;x+=64){fill(x,0,62,14,0x39E7,false);fill(x,H-14,62,14,0x39E7,false);}
+  for(int y=0;y<H;y+=64){fill(0,y,14,62,0x39E7,false);fill(W-14,y,14,62,0x39E7,false);}
+  if(dvScreen==DV_SPLASH){
+    dvGoldCenter(56,"DEEP DELVE",2);
+    dvGoldCenter(168,"by AC9HP",1);
+    dvCenter(232,"A dungeon crawl - find the stairs, mind the mice",F_INFO,DIM);
+    dvCenter(268,String("Mode: ")+DV_DIFF[dvDiff<0?0:dvDiff]+"  (tap to change)",F_INFO,WARN);
+    button(dvBtnA,"New Game",F_BTN,FACE,INK,EDGE);
+    button(dvBtnB,"Continue (load)",F_BTN,FACE,INK,EDGE);
+    // scores + quit share the bottom row
+    button({312,494,190,58},"Scores",F_BTN,FACE,INK,EDGE);
+    button({522,494,190,58},"Quit",F_BTN,FACE,INK,EDGE);
+    if(!dvSD())dvCenter(566,"No SD card: saves + scoreboard off",F_SMALL,DIM);
+  }else if(dvScreen==DV_END){
+    dvGoldCenter(40,"YOU DIED",2);
+    dvCenter(150,gMsg,F_INFO,0xF800);
+    dvPanel(232,196,560,196);dvStatsLines(272,222);
+    dvDrawScores(272,404,3);
+    button({212,516,280,64},"Try Again",F_BTN,ACCENT,BLACK,EDGE);
+    button({532,516,280,64},"Quit",F_BTN,FACE,INK,EDGE);
+  }else if(dvScreen==DV_SCORES){
+    dvGoldCenter(40,"SCOREBOARD",1);
+    dvPanel(212,120,600,330);dvDrawScores(252,150,8);
+    button(dvBtnC,"Back",F_BTN,FACE,INK,EDGE);
+  }else if(dvScreen==DV_BAG){
+    dvGoldCenter(36,"INVENTORY",1);
+    dvPanel(162,110,700,240);dvStatsLines(202,136);
+    char b[128];
+    snprintf(b,sizeof b,"Potions %d    Torches %d spare    Lanterns %d spare",dvPotions,dvTorches,dvLanterns);
+    text(202,316,b,F_INFO,INK,BLACK);
+    button({212,380,280,66},"Drink potion",F_BTN,FACE,INK,EDGE);
+    button({532,380,280,66},"Back",F_BTN,FACE,INK,EDGE);
+    dvCenter(466,"Potions heal. Torches/lanterns light themselves.",F_INFO,DIM);
+  }else if(dvScreen==DV_MAGIC){
+    dvGoldCenter(36,"MAGIC",1);
+    char b[96];snprintf(b,sizeof b,"MP %d/%d    Level %d",dvMP,dvMaxMP(),dvLevel);
+    dvCenter(104,b,F_INFO,0x07FF);
+    button({262,150,500,66},"Heal - 3 MP",F_BTN,FACE,INK,EDGE);
+    button({262,232,500,66},dvLevel<2?"Fireball - level 2":"Fireball - 4 MP",F_BTN,FACE,dvLevel<2?DIM:INK,EDGE);
+    button({262,314,500,66},dvLevel<3?"Lightning - level 3":"Lightning - 6 MP",F_BTN,FACE,dvLevel<3?DIM:INK,EDGE);
+    button({362,412,300,66},"Back",F_BTN,FACE,INK,EDGE);
+    dvCenter(500,"Casting takes a turn - monsters move after.",F_INFO,DIM);
+  }else if(dvScreen==DV_SLOTS){
+    dvGoldCenter(36,dvSlotMode?"LOAD GAME":"SAVE GAME",1);
+    if(!dvSD())dvCenter(130,"No SD card - saves are off",F_INFO,WARN);
+    for(int i=0;i<3;i++){Btn btn={212,150+i*96,600,80};
+      button(btn,"",F_BTN,FACE,INK,EDGE);
+      char b[96];snprintf(b,sizeof b,"Slot %d",i+1);
+      text(btn.x+24,btn.y+10,b,F_BTN,INK,FACE);
+      text(btn.x+24,btn.y+44,dvSlotInfo(i).c_str(),F_INFO,DIM,FACE);}
+    button({362,452,300,66},"Back",F_BTN,FACE,INK,EDGE);
+  }
+}
+static void dvDrawPlayExtras(){
+  // right-hand stats + combat log (under the pad)
+  char b[96];
+  snprintf(b,sizeof b,"Lvl %d  XP %d/%d",dvLevel,dvXP,dvXPNext());
+  p4lcd::text(748,392,b,F_INFO,INK,BG);
+  snprintf(b,sizeof b,"ATK %d  DEF %d  MP %d/%d",dvAtk(),dvDef(),dvMP,dvMaxMP());
+  p4lcd::text(748,420,b,F_INFO,0x07FF,BG);
+  snprintf(b,sizeof b,"%s  fuel %d  T%d L%d P%d",
+    dvLightKind==2?"Lantern":dvLightKind==1?"Torch":"Darkness!",
+    dvFuel,dvTorches,dvLanterns,dvPotions);
+  p4lcd::text(748,448,b,F_INFO,dvLightKind?WARN:0xF800,BG);
+  if(dvLog[0].length())p4lcd::text(24,478,dvLog[0].c_str(),F_INFO,WARN,BG,1,700);
+}
 static void drawPad();
 static void drawNewGame() {
   using namespace p4lcd;
@@ -1079,17 +1362,15 @@ static void drawNewGame() {
         if(!vis&&!dvSeen[y*DV_W+x]){fill(px,py,DV_T,DV_T,BLACK,false);continue;}
         dvTile(px,py,dvMap[y][x],!vis,x,y);
         int mi=y*DV_W+x;
-        if(vis&&dvMon[mi])dvMonster(px,py,dvMon[mi]);
+        if(vis&&dvMon[mi]){dvMonster(px,py,dvMon[mi]);
+          int mh=dvMonMaxHP(dvMon[mi]);fill(px+5,py+2,40,6,BLACK,false);
+          fill(px+6,py+3,38*max(0,(int)dvMonHP[mi])/max(1,mh),4,0xF800,false);}
       }
       {int px=DV_X+(dvX-camX)*DV_T,py=DV_Y+(dvY-camY)*DV_T;   // hooded delver + light glow
        discAA(px+25,py+25,24,p4lcd::blend565(0xFD20,BLACK,40));
        discAA(px+25,py+18,12,0x07FF);discAA(px+25,py+20,8,0xFDC0);
        roundRect(px+10,py+30,30,18,6,0x001F);}
-      drawPad();
-      text(748,420,dvLightKind==2?"Lantern lit":dvLightKind==1?"Torch lit":"Darkness!",F_INFO,
-           dvLightKind?WARN:0xF800,0x0841);
-      {char lb[64];snprintf(lb,sizeof lb,"fuel %d  T%d L%d",dvFuel,dvTorches,dvLanterns);
-       text(748,448,lb,F_INFO,DIM,0x0841);}
+      drawPad(); dvDrawPlayExtras();
       break; }
     case GAME_INVADERS: {
       const uint16_t AC[5]={0xF800,0xFD20,0xFFE0,0x07E0,0x07FF};
@@ -1510,9 +1791,13 @@ void gameOpen(int kind) {
   if (kind < 0 || kind >= GAME_KINDS) return;
   gKind = kind;
   if (kind == GAME_CALLSIGN || kind == GAME_SIMON) spkGameMusicStop();
+  else if (kind == GAME_DELVE) spkGameMusicPlay("greensleeves.mid");   // splash tune (Wayne)
   else spkGameMusicStart();
   loadBest();
-  resetGame();
+  if (kind == GAME_DELVE) {   // splash first: New Game / Continue / Scores / Quit
+    gOver = gWon = gPaused = false; gScore = 0; gMsg = "";
+    dvLoadDiff(); dvScreen = DV_SPLASH; dvLevel = 1; dvHP = dvMaxHP(); dvDepth = 1; dvGold = 0;
+  } else resetGame();
   Serial.printf("[games] open %s\n", GAME_NAMES[gKind]);
   gameDraw();
 }
@@ -1542,7 +1827,7 @@ static void drawHeader() {
   else if (gKind == GAME_MAZE)
     snprintf(b, sizeof b, "Score %d   Lives %d   Level %d   Best %d", gScore, mzLives, mzLevel, gBest[gKind]);
   else if (gKind == GAME_DELVE)
-    snprintf(b, sizeof b, "%s HP %d/%d Depth %d Gold %d", DV_DIFF[dvDiff<0?0:dvDiff], dvHP, dvMaxHP(), dvDepth, dvGold);
+    snprintf(b, sizeof b, "%s HP %d/%d Depth %d Gold %d Score %d", DV_DIFF[dvDiff<0?0:dvDiff], dvHP, dvMaxHP(), dvDepth, dvGold, gScore);
   else if (gKind == GAME_ASTEROIDS || gKind == GAME_INVADERS || gKind == GAME_GALAGA)
     snprintf(b, sizeof b, "Score %d   Lives %d   Best %d", gScore,
              gKind == GAME_ASTEROIDS ? asLives : gKind == GAME_INVADERS ? ivLives : gdLives, gBest[gKind]);
@@ -1553,9 +1838,9 @@ static void drawHeader() {
   else
     snprintf(b, sizeof b, "Score %d   Best %d", gScore, gBest[gKind]);
   p4lcd::text(1000 - p4lcd::textW(b, F_INFO), 16, b, F_INFO, ACCENT, BLACK);
-  if (gMsg.length())
+  if (gMsg.length() && gKind != GAME_DELVE)
     p4lcd::text(24, 478, gMsg.c_str(), F_INFO, gWon ? ACCENT : WARN, BLACK, 1, 700);
-  p4lcd::button(bRestart, "Restart", F_BTN, FACE, INK, EDGE);
+  p4lcd::button(bRestart, gKind==GAME_DELVE?"Save":"Restart", F_BTN, FACE, INK, EDGE);
   static char flyLbl[24]; snprintf(flyLbl, sizeof flyLbl, "Fly (%d)", phFlights);
   const char* aux = gKind == GAME_PIGHOP ? flyLbl
                   : gKind == GAME_MINES ? (msFlagMode ? "Flag: ON" : "Flag: OFF")
@@ -1565,20 +1850,21 @@ static void drawHeader() {
                   : gKind == GAME_BLACKJACK ? "Hit"
                   : gKind == GAME_YAHTZEE ? "Roll"
                   : gKind == GAME_FROGGER ? (fgAI ? "AI: ON" : "AI plays")
-                  : gKind == GAME_DELVE ? (dvDiff==2?"Mode: Balrog":dvDiff==1?"Mode: Ranger":"Mode: Hobbit")
+                  : gKind == GAME_DELVE ? "Bag"
                   : gKind == GAME_FLAPPY ? "Flap"
                   : gKind == GAME_BOMBER ? "Bomb"
                   : (gKind == GAME_SNAKE || gKind == GAME_BREAKOUT) ? (gPaused ? "Resume" : "Pause")
                   : "New game";
   p4lcd::button(bAux, aux, F_BTN, gKind == GAME_MINES && msFlagMode ? ACCENT : FACE,
                 gKind == GAME_MINES && msFlagMode ? BLACK : INK, EDGE);
+  if (gKind == GAME_DELVE) p4lcd::button(bAux2, "Magic", F_BTN, FACE, INK, EDGE);
   if (gKind == GAME_BLACKJACK) p4lcd::button(bAux2, "Stand", F_BTN, FACE, INK, EDGE);
   if (gKind == GAME_YAHTZEE) p4lcd::button(bAux2, "Score", F_BTN, FACE, INK, EDGE);
   if ((gKind == GAME_CALLSIGN || gKind == GAME_SIMON) && spkMuted())
     p4lcd::button(bAux2, "Unmute", F_BTN, WARN, BLACK, EDGE);
   p4lcd::button(bMusic, spkGameMusicOn() ? "Music: ON" : "Music: OFF", F_BTN,
                 spkGameMusicOn() ? ACCENT : FACE, spkGameMusicOn() ? BLACK : INK, EDGE);
-  p4lcd::button(bCloseG, "Close", F_BTN, FACE, INK, EDGE);
+  p4lcd::button(bCloseG, gKind==GAME_DELVE?"Quit":"Close", F_BTN, FACE, INK, EDGE);
 }
 
 void gameDraw() {
@@ -1590,6 +1876,7 @@ void gameDraw() {
       else if (gScore > lastScore && millis() - lastSfx > 140) { spkSfx(1); lastSfx = millis(); }
       lastScore = gScore; lastOver = gOver;
     } }
+  if (gKind == GAME_DELVE && dvScreen != DV_PLAY) { dvDrawScreen(); return; }
   p4lcd::skipVsyncUntil = millis() + 60;   // input latency over tearing (3.6.69)
   p4lcd::Batch batch;
   p4lcd::mirrorOn = false;
@@ -1731,7 +2018,8 @@ void gameTick() {
   uint32_t now = millis();
   if (!gOver) {
     switch (gKind) {   // swipe = same action as the direction pad
-      case GAME_SNAKE: case GAME_2048: case GAME_MAZE: case GAME_DELVE:
+      case GAME_SNAKE: case GAME_2048: case GAME_MAZE:
+      case GAME_DELVE: if (dvScreen == DV_PLAY) { int d = pollSwipe(); if (d >= 0) gameAct(10 + d); } break;
       case GAME_TETRIS: case GAME_FROGGER: case GAME_LANDER: case GAME_PIGHOP:
       case GAME_SOKOBAN: case GAME_BOMBER: {
         int d = pollSwipe(); if (d >= 0) gameAct(10 + d); } break;
@@ -1817,11 +2105,39 @@ void gameTick() {
 
 int gameHit(int x, int y) {
   if (gKind < 0) return -1;
-  if (p4lcd::inBtn(bCloseG, x, y)) return 1;
+  if (gKind == GAME_DELVE && dvScreen != DV_PLAY) {
+    using namespace p4lcd;
+    if (dvScreen == DV_SPLASH) {
+      if (y > 250 && y < 310) return 200;                    // mode cycle
+      if (inBtn(dvBtnA, x, y)) return 201;                   // new game
+      if (inBtn(dvBtnB, x, y)) return 202;                   // continue/load
+      if (inBtn({312,494,190,58}, x, y)) return 203;         // scores
+      if (inBtn({522,494,190,58}, x, y)) return 1;           // quit -> close game
+    } else if (dvScreen == DV_END) {
+      if (inBtn({212,516,280,64}, x, y)) return 201;         // try again
+      if (inBtn({532,516,280,64}, x, y)) return 204;         // quit -> splash
+    } else if (dvScreen == DV_SCORES) {
+      if (inBtn(dvBtnC, x, y)) return 204;
+    } else if (dvScreen == DV_BAG) {
+      if (inBtn({212,380,280,66}, x, y)) return 205;         // drink potion
+      if (inBtn({532,380,280,66}, x, y)) return 206;         // back to play
+    } else if (dvScreen == DV_MAGIC) {
+      if (inBtn({262,150,500,66}, x, y)) return 210;
+      if (inBtn({262,232,500,66}, x, y)) return 211;
+      if (inBtn({262,314,500,66}, x, y)) return 212;
+      if (inBtn({362,412,300,66}, x, y)) return 206;
+    } else if (dvScreen == DV_SLOTS) {
+      for (int i = 0; i < 3; i++)
+        if (inBtn({212,150+i*96,600,80}, x, y)) return 220 + i;
+      if (inBtn({362,452,300,66}, x, y)) return 206;
+    }
+    return -1;
+  }
+  if (p4lcd::inBtn(bCloseG, x, y)) return gKind == GAME_DELVE ? 204 : 1;
   if (p4lcd::inBtn(bRestart, x, y)) return 2;
   if (p4lcd::inBtn(bAux, x, y)) return 3;
   if (p4lcd::inBtn(bMusic, x, y)) return 21;
-  if ((gKind == GAME_BLACKJACK || gKind == GAME_YAHTZEE || ((gKind == GAME_CALLSIGN || gKind == GAME_SIMON) && spkMuted())) && p4lcd::inBtn(bAux2, x, y)) return 20;
+  if ((gKind == GAME_DELVE || gKind == GAME_BLACKJACK || gKind == GAME_YAHTZEE || ((gKind == GAME_CALLSIGN || gKind == GAME_SIMON) && spkMuted())) && p4lcd::inBtn(bAux2, x, y)) return 20;
   gTapX = x; gTapY = y;
   if (gKind == GAME_SNAKE || gKind == GAME_2048 || gKind == GAME_MAZE || gKind == GAME_ASTEROIDS ||
       gKind == GAME_DELVE || gKind == GAME_INVADERS || gKind == GAME_PONG || gKind == GAME_TETRIS ||
@@ -1863,6 +2179,28 @@ int gameHit(int x, int y) {
 
 void gameAct(int code) {
   if (gKind < 0) return;
+  if (gKind == GAME_DELVE && code >= 200) {
+    switch (code) {
+      case 200: dvCycleDiff(); break;
+      case 201: gOver = gWon = false; dvReset(); break;      // new game / try again
+      case 202: dvSlotMode = 1; dvScreen = DV_SLOTS; break;  // continue
+      case 203: dvScreen = DV_SCORES; break;
+      case 204: dvScreen = DV_SPLASH; gOver = false; break;  // back to splash
+      case 205: dvUsePotion(); if (dvScreen == DV_BAG && !gOver) dvScreen = DV_PLAY; break;
+      case 206: dvScreen = dvScreen == DV_SLOTS && dvSlotMode == 1 && gScore == 0 && dvDepth == 1 && dvTurns == 0 ? DV_SPLASH : DV_PLAY; break;
+      case 210: case 211: case 212: dvCast(code - 210); break;
+      case 220: case 221: case 222:
+        if (dvSlotMode == 0) { if (dvSave(code - 220)) dvScreen = DV_PLAY; }
+        else dvLoad(code - 220);
+        break;
+    }
+    gameDraw(); return;
+  }
+  if (gKind == GAME_DELVE && dvScreen == DV_PLAY) {
+    if (code == 2) { dvSlotMode = 0; dvScreen = DV_SLOTS; gameDraw(); return; }   // Save
+    if (code == 3) { dvScreen = DV_BAG; gameDraw(); return; }                     // Bag
+    if (code == 20) { dvScreen = DV_MAGIC; gameDraw(); return; }                  // Magic
+  }
   if (code == 21) { bool on = !spkGameMusicOn(); spkGameMusicSetOn(on);
     if (on && gKind != GAME_CALLSIGN && gKind != GAME_SIMON) spkGameMusicStart();
     gameDraw(); return; }

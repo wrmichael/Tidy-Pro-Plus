@@ -320,7 +320,13 @@ Apps → **Ham Tools**:
 Apps → **Games**: 31 games over two pages, each with drawn icons, score and
 best-score saved. Snake, Breakout, 2048, Minesweeper, Memory Pairs,
 Callsign Copy (Morse), Maze Muncher, Asteroids, Deep Delve (dungeon crawler
-with Hobbit/Ranger/Balrog difficulty, fog of war, torches/lanterns),
+by AC9HP: gold splash screen with Greensleeves, New Game/Continue/Scores/
+Quit, Hobbit/Ranger/Balrog difficulty, fog of war, torches/lanterns,
+stats/XP/levels, inventory with potions and weapon/armor upgrades, magic
+(Heal/Fireball/Lightning with MP), named monsters with HP bars and a
+combat log so you can see every hit, three save slots and a scoreboard
+on the SD card in `/Games/delve/` — both off if there's no card; death
+shows an end screen with Try Again/Quit),
 Invaders, Pong, Simon Says, Falling Blocks, Frog Hop (with an "AI plays"
 mode), Missile Cmd, Blackjack, Lunar Lander, Lights Out, Connect Four,
 Whack-a-Pig, Centipede, Star Defender, Sokoban, Reversi, Tic-Tac-Toe,
