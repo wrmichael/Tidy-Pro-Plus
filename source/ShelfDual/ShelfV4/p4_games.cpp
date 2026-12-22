@@ -1326,19 +1326,23 @@ static void bmBoom(){int bx=bmBombX,by=bmBombY;bmBombX=-1;
 static void bmMove(int dx,int dy){int nx=bmX+dx,ny=bmY+dy;
   if(nx>=0&&ny>=0&&nx<BM_W&&ny<BM_H&&!bmCell[ny*BM_W+nx]){bmX=nx;bmY=ny;}}
 // ---------- Doodle Hop ----------
+// 3.6.87 (Wayne: finger left, ball went right, repeatable): the left pad
+// button starts at x=748 but finger-steer accepted x<760, so tapping the
+// left edge of "<" steered toward x~750 = hard right. Also pad moves wrote
+// dhPlayerX while dhStep kept its own static px and overwrote it next frame.
+// One player-X source now; steer zone is play area only (x<740, like the
+// other games), capped and never overshooting the finger.
 static float dhY,dhVY,dhPX[8],dhPY[8]; static int dhCam; static uint32_t dhFrameAt=0;
-static void dhReset(){dhY=420;dhVY=-11;dhCam=0;
+float dhPlayerX=380;
+static void dhReset(){dhY=420;dhVY=-11;dhCam=0;dhPlayerX=380;
   for(int i=0;i<8;i++){dhPX[i]=60+rnd(620);dhPY[i]=500-i*62;}dhFrameAt=millis();}
 static void dhStep(float steer){dhVY+=0.5f;dhY+=dhVY;
-  static float px=380;px+=steer;if(px<40)px=40;if(px>720)px=720;
-  if(dhVY>0)for(int i=0;i<8;i++)if(fabsf(px-dhPX[i])<55&&fabsf(dhY-dhPY[i])<14){dhVY=-12.5f;break;}
+  dhPlayerX+=steer;if(dhPlayerX<40)dhPlayerX=40;if(dhPlayerX>720)dhPlayerX=720;
+  if(dhVY>0)for(int i=0;i<8;i++)if(fabsf(dhPlayerX-dhPX[i])<55&&fabsf(dhY-dhPY[i])<14){dhVY=-12.5f;break;}
   if(dhY<220){float up=220-dhY;dhY=220;dhCam+=(int)up;gScore=dhCam/10;
     for(int i=0;i<8;i++){dhPY[i]+=up;if(dhPY[i]>520){dhPY[i]-=496;dhPX[i]=60+rnd(620);}}}
   if(dhY>520){gOver=true;gMsg="Fell - Restart";saveBest();}
-  // stash px in dhPX unused slot via static trick: use global below
-  extern float dhPlayerX; dhPlayerX=px;
 }
-float dhPlayerX=380;
 
 
 // ---- Deep Delve screens (3.6.78): splash / bag / magic / slots / end / scores ----
@@ -2295,7 +2299,11 @@ void gameTick() {
             else { bmX = 0; bmY = 0; gMsg = String(bmLives) + " lives left"; } } }
         gameDraw(); } break;
     case GAME_DOODLE: if (now - dhFrameAt >= 16) { dhFrameAt = now; float steer = 0; int x, y;
-      if (p4lcd::touchPanel(x, y) && x < 760) steer = (x - dhPlayerX) * 0.12f;
+      if (p4lcd::touchPanel(x, y) && x < 740 && y > 56 && y < 505) {
+        float dx = x - dhPlayerX;
+        if (fabsf(dx) > 4) { steer = dx * 0.25f;
+          if (steer > 14) steer = 14; if (steer < -14) steer = -14;
+          if (fabsf(steer) > fabsf(dx)) steer = dx; } }
       dhStep(steer); gameDraw(); } break;
     default: break;
   }
@@ -2487,7 +2495,9 @@ void gameAct(int code) {
         if (dir == 0) gameAct(3); gameDraw(); break;
       case GAME_SOKOBAN: skMove(DX[dir], DY[dir]); gameDraw(); break;
       case GAME_BOMBER: bmMove(DX[dir], DY[dir]); gameDraw(); break;
-      case GAME_DOODLE: dhPlayerX += DX[dir] * 42; break;
+      case GAME_DOODLE: dhPlayerX += DX[dir] * 42;
+        if (dhPlayerX < 40) dhPlayerX = 40; if (dhPlayerX > 720) dhPlayerX = 720;
+        gameDraw(); break;
       default: break;
     }
     return;
