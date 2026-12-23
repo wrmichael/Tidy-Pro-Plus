@@ -67,16 +67,17 @@ struct BigBodySink : public Stream {
     return n;
   }
 };
-// TLS needs two ~16 KB record buffers plus handshake workspace in internal RAM. With less than this the
-// handshake can fail - or never return (2026-12-22, largest block 16.9 KB): don't start one, say why.
+// Last-ditch guard. TLS buffers come from PSRAM now (main.cpp: mbedtls_platform_set_calloc_free), but the
+// socket, lwIP and the hosted Wi-Fi link still need some internal RAM; with almost none left a handshake
+// can fail or never return (2026-12-22, largest block 16.9 KB): don't start one, say why.
 static bool tlsRoom(const String& url) {
   uint32_t big = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
   uint32_t fr = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-  if (big >= 20 * 1024 && fr >= 48 * 1024) return true;
+  if (big >= 8 * 1024 && fr >= 24 * 1024) return true;
   shelfReleaseHeapReserve("TLS fetch");               // the 16 KB reserve may be what makes it fit
   big = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
   fr = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-  if (big >= 20 * 1024 && fr >= 48 * 1024) return true;
+  if (big >= 8 * 1024 && fr >= 24 * 1024) return true;
   Serial.printf("[fetch] skipped %s: low memory (internal free %u largest %u)\n", url.c_str(), (unsigned)fr, (unsigned)big);
   return false;
 }
@@ -93,7 +94,7 @@ static int fetchOnce(const String& url, BigBodySink& sink, int timeoutMs, bool f
   bool https = url.startsWith("https://");
   if (https && !tlsRoom(url)) return -1002;
   WiFiClientSecure tls; WiFiClient plain;
-  if (https) { shelfReleaseHeapReserve("TLS fetch"); tls.setInsecure(); tls.setHandshakeTimeout(10); }
+  if (https) { tls.setInsecure(); tls.setHandshakeTimeout(10); }   // TLS memory is PSRAM now: keep the reserve
   if (!http.begin(https ? (WiFiClient&)tls : plain, url)) return -1000;
   int code = http.GET();
   if (code == 200) {
@@ -477,7 +478,7 @@ static bool downloadPng(const String& url, uint8_t** out, size_t* outLen) {
   http.setUserAgent("TheShelf/1.22 (personal ESP32-P4 board; AC9HP)");
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   if (!tlsRoom(url)) return false;
-  shelfReleaseHeapReserve("TLS fetch"); WiFiClientSecure tls; tls.setInsecure(); tls.setHandshakeTimeout(10);
+  WiFiClientSecure tls; tls.setInsecure(); tls.setHandshakeTimeout(10);
   if (!http.begin(tls, url)) { Serial.printf("[map] begin failed %s\n", url.c_str()); return false; }
   int code = http.GET();
   int total = http.getSize();   // -1 when the CDN answers chunked

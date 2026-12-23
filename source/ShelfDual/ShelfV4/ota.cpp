@@ -218,7 +218,10 @@ static bool devHttpBegin(HTTPClient& http, WiFiClientSecure& tls, const String& 
   http.addHeader("Cache-Control", "no-cache");
   http.setUserAgent("TheShelf/" FW_VERSION " (on-device update)");
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-  shelfReleaseHeapReserve("OTA TLS"); tls.setInsecure(); tls.setHandshakeTimeout(15);
+#if !defined(SHELF_P4)                                // P4: TLS memory comes from PSRAM, keep the reserve
+  shelfReleaseHeapReserve("OTA TLS");
+#endif
+  tls.setInsecure(); tls.setHandshakeTimeout(15);
   return http.begin(tls, url);
 }
 static bool devCheck() {

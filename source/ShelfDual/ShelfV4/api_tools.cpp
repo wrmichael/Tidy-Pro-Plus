@@ -456,7 +456,11 @@ static bool getJson(const String& url, JsonDocument& doc, JsonDocument& filter) 
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   WiFiClientSecure tls; WiFiClient plain;
   bool ok;
-  if (url.startsWith("https://")) { shelfReleaseHeapReserve("TLS fetch"); tls.setInsecure(); tls.setHandshakeTimeout(10); ok = http.begin(tls, url); } else ok = http.begin(plain, url);
+  if (url.startsWith("https://")) {
+#if !defined(SHELF_P4)                              // P4: TLS memory comes from PSRAM, keep the reserve
+    shelfReleaseHeapReserve("TLS fetch");
+#endif
+    tls.setInsecure(); tls.setHandshakeTimeout(10); ok = http.begin(tls, url); } else ok = http.begin(plain, url);
   if (!ok) { wxLastCode = -100; Serial.printf("[shelf] weather: begin failed %s\n", url.substring(0, 48).c_str()); return false; }
   int code = http.GET(); wxLastCode = code;
   if (code != 200) { char eb[64] = ""; if (url.startsWith("https://")) tls.lastError(eb, sizeof eb);

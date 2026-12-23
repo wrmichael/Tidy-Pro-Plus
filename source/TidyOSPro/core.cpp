@@ -2567,8 +2567,26 @@ SET_LOOP_TASK_STACK_SIZE(24 * 1024);   // Builder's BASIC runs in this task too
 SET_LOOP_TASK_STACK_SIZE(16 * 1024);   // the desktop and every app run in the loop task: 8 KB was the classic ESP32's size
 #endif
 
+#ifdef TIDYOS_P4
+// TLS (mbedTLS) memory in PSRAM: the core is built with CONFIG_MBEDTLS_INTERNAL_MEM_ALLOC, so every HTTPS
+// connection took its ~16 KB record buffers and handshake workspace from the P4's scarce internal RAM
+// (heap_caps_malloc_extmem_enable doesn't apply: that allocator asks for internal RAM explicitly). With
+// radio, game music and uploads running, internal RAM fragmented to a 16.9 KB largest block and HTTPS
+// fetches failed ("SSL - Memory allocation failed") or hung in the handshake (2026-12-22). PSRAM first,
+// internal only if PSRAM is full; the crypto drivers handle PSRAM buffers (IDF's EXTERNAL_MEM_ALLOC option).
+#include <mbedtls/platform.h>
+#include <esp_heap_caps.h>
+static void* tlsCallocPsram(size_t n, size_t size) {
+  void* p = heap_caps_calloc(n, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  return p ? p : heap_caps_calloc(n, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
+static void tlsFreeAny(void* p) { heap_caps_free(p); }
+#endif
 void setup()
 {
+#ifdef TIDYOS_P4
+  mbedtls_platform_set_calloc_free(tlsCallocPsram, tlsFreeAny);   // before anything opens a TLS connection
+#endif
   { extern bool loopTaskWDTEnabled; loopTaskWDTEnabled = false; esp_rom_printf("[tidyos] TidyOS Pro %s setup, loopTaskWDTEnabled=%d\n", TIDYOS_VERSION, (int)loopTaskWDTEnabled); }
 #if defined(TIDYOS_HTML5) && !defined(TIDYOS_XIAO)
 #ifndef TIDYOS_P4
