@@ -2785,14 +2785,15 @@ static void drawHam() {
   snprintf(clk, sizeof clk, "%02d:%02d %s   %02d:%02d UTC",
            lt.tm_hour, lt.tm_min, lt.tm_isdst > 0 ? "EDT" : "EST", ut.tm_hour, ut.tm_min);
   p4lcd::text(1000 - p4lcd::textW(clk, F_INFO), 14, clk, F_INFO, ACCENT, BLACK);
-  String st = hamBusy(hamOpen) ? "fetching..." : hamStatus(hamOpen);
+  String stuck = hamStuckNote(hamOpen);
+  String st = hamBusy(hamOpen) ? (stuck.length() ? "fetch overdue" : "fetching...") : hamStatus(hamOpen);
   if (hamOpen == HAM_DX && !hamBusy(hamOpen)) st += "  -  auto-updates every minute";
   if ((hamOpen == HAM_APRS || hamOpen == HAM_SAT) && !hamBusy(hamOpen)) st += "  -  auto-updates while open";
   p4lcd::text(24, 50, st.c_str(), HAM_SMALL, DIM, BLACK, 1, 976);
   auto lines = hamLines(hamOpen);
   String footer;
   if (hamOpen != HAM_CLOCK && lines.empty() && hamActivators().empty() && hamDxSpots().empty())
-    p4lcd::text(24, 100, hamBusy(hamOpen) ? "Fetching live data..." : "No data yet - tap Refresh.", F_INFO, WARN, BLACK, 1, 976);
+    p4lcd::text(24, 100, stuck.length() ? stuck.c_str() : hamBusy(hamOpen) ? "Fetching live data..." : "No data yet - tap Refresh.", F_INFO, WARN, BLACK, 1, 976);
   else if (hamOpen == HAM_CLOCK) {
     drawGreyline(24, 80, 640, 320);
     int y = 88;

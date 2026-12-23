@@ -11,6 +11,7 @@
 enum HamKind { HAM_CLOCK = 0, HAM_DX, HAM_POTA, HAM_APRS, HAM_SAT, HAM_KINDS };
 void hamStart(int kind, bool force = false);   // fetch (no-op if busy; fresh <60 s unless force)
 bool hamBusy(int kind);
+String hamStuckNote(int kind);   // "" unless the running fetch is overdue (90 s): what it is stuck on
 uint32_t hamVersion(int kind);                 // bumps when lines change
 std::vector<String> hamLines(int kind);        // copy of current lines
 String hamStatus(int kind);                    // "updated 12:03 UTC" / error

@@ -23,6 +23,7 @@
 #include <time.h>
 #include "src/ft8lib/common/monitor.h"   // ft8_lib (MIT) FT8/FT4 LDPC decode
 #ifndef DIGI_HOST_TEST
+#include "p4_seriallog.h"   // Serial -> LogSer: decoder messages reach /Logs on the SD card too
 #include <esp_heap_caps.h>
 #include <mutex>
 #endif

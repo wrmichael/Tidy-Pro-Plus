@@ -16,6 +16,14 @@ static String s_status[HAM_KINDS];
 static bool s_busy[HAM_KINDS] = {};   // claimed atomically in hamStart (3.6.71)
 static volatile uint32_t s_ver[HAM_KINDS] = {};
 static uint32_t s_at[HAM_KINDS] = {};
+// Stuck-fetch report: when the running fetch started and which step it is on, so a fetch that never
+// returns shows on screen and in the log instead of "Fetching live data..." forever (2026-12-22: a map
+// tile download hung in a TLS handshake with 16 KB of internal RAM left; every retry was then ignored).
+static volatile uint32_t s_startAt[HAM_KINDS] = {};
+static const char* volatile s_stage[HAM_KINDS] = {};
+static bool s_stuckLogged[HAM_KINDS] = {};
+static const uint32_t HAM_STUCK_MS = 90000;
+static void stage(int kind, const char* what) { s_stage[kind] = what; }
 static std::mutex s_mx;
 static std::vector<HamBand> s_outlook;
 static std::vector<HamSpot> s_spots;   // newest first, telnet spots kept between fetches
@@ -59,7 +67,20 @@ struct BigBodySink : public Stream {
     return n;
   }
 };
-// Fetch URL body into sink (PSRAM). Returns HTTP code (negative = transport).
+// TLS needs two ~16 KB record buffers plus handshake workspace in internal RAM. With less than this the
+// handshake can fail - or never return (2026-12-22, largest block 16.9 KB): don't start one, say why.
+static bool tlsRoom(const String& url) {
+  uint32_t big = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+  uint32_t fr = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+  if (big >= 20 * 1024 && fr >= 48 * 1024) return true;
+  shelfReleaseHeapReserve("TLS fetch");               // the 16 KB reserve may be what makes it fit
+  big = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+  fr = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+  if (big >= 20 * 1024 && fr >= 48 * 1024) return true;
+  Serial.printf("[fetch] skipped %s: low memory (internal free %u largest %u)\n", url.c_str(), (unsigned)fr, (unsigned)big);
+  return false;
+}
+// Fetch URL body into sink (PSRAM). Returns HTTP code (negative = transport; -1002 = not enough memory for TLS).
 // 3.6.86: HTTPS was dying "SSL - Memory allocation failed" on every fetch
 // (Wayne log: free 69KB, largest block 26KB; TLS wants 16+16KB buffers +
 // cert workspace). Radio Browser answers plain http - use it, no TLS at
@@ -70,6 +91,7 @@ static int fetchOnce(const String& url, BigBodySink& sink, int timeoutMs, bool f
   http.setUserAgent("TheShelf/1.22 (personal board; AC9HP)");
   http.setFollowRedirects(follow ? HTTPC_STRICT_FOLLOW_REDIRECTS : HTTPC_DISABLE_FOLLOW_REDIRECTS);
   bool https = url.startsWith("https://");
+  if (https && !tlsRoom(url)) return -1002;
   WiFiClientSecure tls; WiFiClient plain;
   if (https) { shelfReleaseHeapReserve("TLS fetch"); tls.setInsecure(); tls.setHandshakeTimeout(10); }
   if (!http.begin(https ? (WiFiClient&)tls : plain, url)) return -1000;
@@ -454,6 +476,7 @@ static bool downloadPng(const String& url, uint8_t** out, size_t* outLen) {
   // OSM tile policy: identify the app; personal, occasional, SD-cached.
   http.setUserAgent("TheShelf/1.22 (personal ESP32-P4 board; AC9HP)");
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  if (!tlsRoom(url)) return false;
   shelfReleaseHeapReserve("TLS fetch"); WiFiClientSecure tls; tls.setInsecure(); tls.setHandshakeTimeout(10);
   if (!http.begin(tls, url)) { Serial.printf("[map] begin failed %s\n", url.c_str()); return false; }
   int code = http.GET();
@@ -504,6 +527,7 @@ static int loadTiles(int z, double ox, double oy, uint8_t** png, size_t* len, in
       // OpenStreetMap standard tiles first (keyless; CARTO now wants an
       // API key and watermarks keyless tiles), CARTO as fallback.
       snprintf(url, sizeof url, "https://tile.openstreetmap.org/%d/%d/%d.png", z, tx, ty);
+      if (!tlsRoom(url)) break;                      // not enough memory now: the next fetch tries again
       bool dl = downloadPng(url, &b, &n);
       if (!dl) {
         snprintf(url, sizeof url, "https://basemaps.cartocdn.com/rastertiles/light_all/%d/%d/%d.png", z, tx, ty);
@@ -526,7 +550,7 @@ static void aprsLoadMap(float lat, float lon) {
   if (s_mapReady && fabs(ox - s_mapOriginX) < 1 && fabs(oy - s_mapOriginY) < 1) return;
   s_mapOriginX = ox; s_mapOriginY = oy;
   int got = loadTiles(APRS_MAP_Z, ox, oy, s_mapPng, s_mapLen, s_mapTx, s_mapTy);
-  s_mapReady = got > 0;
+  s_mapReady = got == 8;                          // partial: the next fetch loads the missing tiles
   Serial.printf("[aprs] map tiles %d/8 (zoom %d, SD cache /Maps)\n", got, APRS_MAP_Z);
 }
 // Uncompressed position at info[at]: DDMM.mmN<tbl>DDDMM.mmW<sym>comment
@@ -573,12 +597,16 @@ static void fetchAprs() {
   float lat, lon;
   bool haveLoc = wxLocation(lat, lon);
   if (!haveLoc) { lat = 39.77f; lon = -86.16f; }   // Indianapolis fallback, like radar
-  aprsLoadMap(lat, lon);
+  // (before aprsLoadMap, which moves s_aprsLat/Lon to the new map centre and hid the move)
   if (s_aprsClient.connected() && (fabs(lat - s_aprsLat) > 0.5f || fabs(lon - s_aprsLon) > 0.5f)) {
     s_aprsClient.stop();   // filter centre moved: reconnect with the new filter
+    Serial.printf("[aprs] location moved to %.2f, %.2f: reconnecting\n", lat, lon);
   }
+  stage(HAM_APRS, "downloading map tiles");
+  aprsLoadMap(lat, lon);
   if (!s_aprsClient.connected()) {
     s_aprsPartial = "";
+    stage(HAM_APRS, "connecting to APRS-IS");
     if (!s_aprsClient.connect("rotate.aprs2.net", 14580, 10000)) {
       publish(HAM_APRS, {"Could not connect to APRS-IS.", "Check Wi-Fi and try Refresh."}, "connect failed");
       return;
@@ -590,6 +618,7 @@ static void fetchAprs() {
     s_aprsLat = lat; s_aprsLon = lon;
     Serial.printf("[aprs] connected, filter r/%.2f/%.2f/150%s\n", lat, lon, haveLoc ? "" : " (fallback location)");
   }
+  stage(HAM_APRS, "listening");
   aprsPublish(lat, lon, "listening...");
   int raw = 0, added = 0;
   uint32_t until = millis() + 30000, lastPub = millis();
@@ -617,6 +646,9 @@ static void fetchAprs() {
             if (p > 1) { call = info.substring(1, p); at = p + 1; }
           }
           if (at >= 0 && parseAprsPos(info, at, la, lo, comment)) {
+            call.trim();                             // object/item names pad with spaces: "W9TTN  B" = W9TTN-B
+            for (int k = 0; k < (int)call.length(); k++)
+              if (call[k] == ' ') { int e = k; while (e < (int)call.length() && call[e] == ' ') e++; call = call.substring(0, k) + "-" + call.substring(e); }
             comment.trim();
             if (comment.length() > 60) comment = comment.substring(0, 60);
             double dLat = (la - lat) * M_PI / 180.0, dLon = (lo - lon) * M_PI / 180.0;
@@ -716,6 +748,7 @@ static void fetchSat() {
 
 static void hamTask(void* arg) {
   int kind = (int)(intptr_t)arg;
+  s_stage[kind] = "fetching"; s_stuckLogged[kind] = false; s_startAt[kind] = millis() | 1;
   switch (kind) {
     case HAM_CLOCK: fetchClock(); break;
     case HAM_DX: fetchDx(); break;
@@ -723,6 +756,9 @@ static void hamTask(void* arg) {
     case HAM_APRS: fetchAprs(); break;
     case HAM_SAT: fetchSat(); break;
   }
+  uint32_t took = millis() - s_startAt[kind];
+  if (s_stuckLogged[kind]) Serial.printf("[ham] kind %d fetch finished after %u s\n", kind, (unsigned)(took / 1000));
+  s_startAt[kind] = 0; s_stage[kind] = nullptr;
   s_busy[kind] = false;
   vTaskDelete(nullptr);
 }
@@ -735,7 +771,18 @@ void hamStart(int kind, bool force) {
   // Wayne paged home cards rapidly (duplicate TLS/JSON, heap pressure).
   bool expected = false;
   if (!__atomic_compare_exchange_n(&s_busy[kind], &expected, true, false,
-                                   __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
+                                   __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+    uint32_t t0 = s_startAt[kind];                  // still running: say so once if it's overdue
+    if (t0 && millis() - t0 > HAM_STUCK_MS && !s_stuckLogged[kind]) {
+      s_stuckLogged[kind] = true; s_ver[kind]++;      // redraw: the screen shows the stuck note
+      const char* st = s_stage[kind];
+      Serial.printf("[ham] kind %d fetch STUCK %u s while %s (internal free %u largest %u)\n", kind,
+                    (unsigned)((millis() - t0) / 1000), st ? st : "?",
+                    (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                    (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+    }
+    return;
+  }
   if (xTaskCreatePinnedToCore(hamTask, "ham", 16384, (void*)(intptr_t)kind, 1, nullptr, 1) != pdPASS) {
     s_busy[kind] = false;
     Serial.printf("[ham] kind %d task create FAILED (internal free %u largest %u)\n", kind,
@@ -746,6 +793,16 @@ void hamStart(int kind, bool force) {
   }
 }
 bool hamBusy(int kind) { return kind >= 0 && kind < HAM_KINDS && s_busy[kind]; }
+String hamStuckNote(int kind) {
+  if (kind < 0 || kind >= HAM_KINDS || !s_busy[kind]) return String();
+  uint32_t t0 = s_startAt[kind];
+  if (!t0 || millis() - t0 < HAM_STUCK_MS) return String();
+  const char* st = s_stage[kind];
+  char b[140];
+  snprintf(b, sizeof b, "Still %s after %u s - restart the board if it stays like this.",
+           st ? st : "working", (unsigned)((millis() - t0) / 1000));
+  return b;
+}
 uint32_t hamVersion(int kind) { return kind >= 0 && kind < HAM_KINDS ? s_ver[kind] : 0; }
 std::vector<String> hamLines(int kind) {
   std::lock_guard<std::mutex> lk(s_mx);
