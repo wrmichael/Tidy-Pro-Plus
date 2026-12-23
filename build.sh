@@ -35,6 +35,12 @@ if [ -d "$CORE/tools/xtensa-esp32s3-elf" ]; then      # core installed by hand r
       --build-property "runtime.tools.xtensa-esp32-elf-gcc.path=$CORE/tools/xtensa-esp32-elf")
   command -v ctags >/dev/null && TP+=(--build-property "runtime.tools.ctags.path=$(dirname "$(command -v ctags)")")
 fi
+# Each sketch keeps its own copy of these shared P4 files (arduino-cli builds a sketch from its own folder): make sure
+# the copies haven't drifted apart before building anything with them
+for f in TidyBoot/p4_font.h TidyBoot/p4_lcd.h TidyOSPro/p4_es8311.c TidyOSPro/p4_es8311.h TidyOSPro/p4_es8311_reg.h \
+         TidyOSPro/p4_seriallog.cpp TidyOSPro/p4_seriallog.h; do
+  cmp -s "source/$f" "source/ShelfDual/ShelfV4/$(basename "$f")" || { echo "source/$f and source/ShelfDual/ShelfV4/$(basename "$f") differ: copy the newer one over the other"; exit 1; }
+done
 cp source/TidyOSPro/partitions.csv source/TidyBoot/partitions.csv
 cp source/TidyOSPro/partitions.csv source/ShelfDual/ShelfV4/partitions.csv
 

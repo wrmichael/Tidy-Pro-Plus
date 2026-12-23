@@ -59,13 +59,13 @@ static int httpsGet(String url, String& body, size_t cap) {
     uint8_t buf[4096]; uint32_t lastData = millis();
     if (chunked) {   // de-chunk (some catalog CDNs chunk even for HTTP/1.0)
       for (;;) {
-        if (millis() > deadline) return -3;
+        if ((int32_t)(millis() - deadline) > 0) return -3;
         String sz = c->readStringUntil('\n'); sz.trim();
         long chunk = strtol(sz.c_str(), nullptr, 16);
         if (chunk <= 0) break;
         long left = chunk;
         while (left > 0) {
-          if (millis() > deadline) return -3;
+          if ((int32_t)(millis() - deadline) > 0) return -3;
           int n = c->read(buf, std::min<long>(sizeof buf, left));
           if (n > 0) { if (body.length() + n > cap) return -2; body.concat((char*)buf, n); left -= n; lastData = millis(); }
           else if (!c->connected() && !c->available()) return -3; else delay(5);
@@ -75,7 +75,7 @@ static int httpsGet(String url, String& body, size_t cap) {
       return code;
     }
     while (c->connected() || c->available()) {
-      if (millis() > deadline || millis() - lastData > 12000) return -3;
+      if ((int32_t)(millis() - deadline) > 0 || millis() - lastData > 12000) return -3;
       int n = c->read(buf, sizeof buf);
       if (n > 0) { if (body.length() + n > cap) return -2; body.concat((char*)buf, n); lastData = millis(); }
       else if (!c->connected()) break; else delay(5);

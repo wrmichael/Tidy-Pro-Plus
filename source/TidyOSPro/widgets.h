@@ -1,6 +1,6 @@
 // TidyOS custom widgets: multi-line TextArea and spreadsheet grid
 #pragma once
-#include "stream.h"
+#include "tidy_stream.h"
 #include <map>
 #include "core.h"
 

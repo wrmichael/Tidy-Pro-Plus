@@ -606,7 +606,7 @@ static void asStep(){asX+=asVX;asY+=asVY;asVX*=0.995f;asVY*=0.995f;
   int alive=0;
   for(auto&r:asRock){if(!r.on)continue;alive++;r.x+=r.vx;r.y+=r.vy;r.rot+=r.spin;
     if(r.x<0)r.x=760;if(r.x>760)r.x=0;if(r.y<50)r.y=510;if(r.y>510)r.y=50;
-    if(millis()>asInvuln&&fabsf(r.x-asX)<r.r&&fabsf(r.y-asY)<r.r){
+    if((int32_t)(millis()-asInvuln)>0&&fabsf(r.x-asX)<r.r&&fabsf(r.y-asY)<r.r){
       if(--asLives<=0){gOver=true;gMsg="Ship lost - tap Restart";saveBest();return;}
       gMsg=String(asLives)+" ships left";asX=380;asY=280;asVX=asVY=0;asInvuln=millis()+2500;break;}}
   for(auto&s:asShot){if(!s.on)continue;s.x+=s.vx;s.y+=s.vy;if(--s.life<=0){s.on=false;continue;}
@@ -1316,7 +1316,7 @@ static int mcCity[6],mcWave; static uint32_t mcFrameAt=0,mcSpawnAt=0;
 static void mcReset(){for(int i=0;i<6;i++)mcCity[i]=1;mcWave=1;
   for(auto&b:mcBoom)b.on=false;for(auto&m:mcMsl)m.on=false;mcFrameAt=millis();mcSpawnAt=millis()+600;}
 static void mcLaunch(int tx,int ty){for(auto&m:mcMsl)if(!m.on){m={380,486,(float)tx,(float)ty,true,false};break;}}
-static void mcStep(){if(millis()>mcSpawnAt){mcSpawnAt=millis()+900-mcWave*60;if(mcSpawnAt<millis()+250)mcSpawnAt=millis()+250;
+static void mcStep(){if((int32_t)(millis()-mcSpawnAt)>0){int gap=900-mcWave*60;mcSpawnAt=millis()+(gap<250?250:gap);
     for(auto&m:mcMsl)if(!m.on){m={(float)(40+rnd(680)),64,(float)(40+rnd(680)),486,true,true};break;}}
   for(auto&m:mcMsl){if(!m.on)continue;float dx=m.tx-m.x,dy=m.ty-m.y,d=sqrtf(dx*dx+dy*dy);
     float sp=m.foe?1.1f+mcWave*0.15f:11;
@@ -1780,7 +1780,7 @@ static void drawNewGame() {
         for(int k=0;k<11;k++)lineAA(px[k],py[k],px[(k+1)%11],py[(k+1)%11],INK,3);
         discAA(r.x-r.r/4,r.y-r.r/5,3,DIM);discAA(r.x+r.r/3,r.y+r.r/4,2.5f,DIM);}
       for(auto&s:asShot)if(s.on)discAA(s.x,s.y,3,0xFFE0);
-      if(millis()%400<300||millis()>asInvuln){
+      if(millis()%400<300||(int32_t)(millis()-asInvuln)>0){
         float c=cosf(asAng),sn=sinf(asAng);
         lineAA(asX+c*22,asY+sn*22,asX-sn*13-c*14,asY+c*13-sn*14,ACCENT,4);
         lineAA(asX+c*22,asY+sn*22,asX+sn*13-c*14,asY-c*13-sn*14,ACCENT,4);

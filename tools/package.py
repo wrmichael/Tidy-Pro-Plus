@@ -16,14 +16,17 @@ partitions-v3.csv) or xiao (Seeed XIAO ESP32S3: ESP32-S3R8, 8 MB flash; TidyOS P
 manifest-pro-v3.json. The settings area (0x9000-0xE000: Wi-Fi etc.) is
 never written by an install, so reinstalling keeps them.
 
-usage: package.py VERSION BUILD_DIR SHELF_WWW_V4 SHELF_WWW_R8
+usage: package.py VERSION BUILD_DIR [SHELF_WWW_V4 [SHELF_WWW_R8 [SHELF_WWW_MMC]]]
   BUILD_DIR holds b-s3, b-boot, b-shelf (V4), b-s3r8, b-bootr8, b-shelfr8 (V4-R8) and b-s3v3, b-bootv3 (V3), b-s3xiao, b-bootxiao (XIAO),
   plus b-s3full / b-s3r8full (built with -DTIDY_ALL_APPS=1)
 """
 import sys, os, json, gzip, hashlib, re
 
-ver, bd, www_v4, www_r8 = sys.argv[1:5]
-www_mmc = sys.argv[5] if len(sys.argv) > 5 else ''
+if len(sys.argv) < 3: sys.exit('usage: package.py VERSION BUILD_DIR [SHELF_WWW_V4 [SHELF_WWW_R8 [SHELF_WWW_MMC]]]')
+# the web app images are optional (PowerShell drops "" arguments): without one, the P4 reuses its published
+# P4-patched web app (shelf/ota/shelf-p4-dual-www.bin.gz)
+ver, bd = sys.argv[1:3]
+www_v4, www_r8, www_mmc = (sys.argv[3:6] + ['', '', ''])[:3]
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 fw = os.path.join(root, 'firmware'); os.makedirs(fw, exist_ok=True)
 ota = os.path.join(root, 'shelf', 'ota'); os.makedirs(ota, exist_ok=True)
@@ -37,6 +40,20 @@ def place(img, off, data, base):
 def shelf_version():
     s = open(os.path.join(root, 'source', 'ShelfDual', 'ShelfV4', 'board.h')).read()
     return re.search(r'#define FW_VERSION "([^"]+)"', s).group(1)
+
+def sync_p4_versions(tidy, shelf):
+    """The flasher page names the P4's versions in a few places of plain text: keep them in step with the build."""
+    p = os.path.join(root, 'index.html')
+    s = open(p, encoding='utf-8', newline='').read()
+    V = r'\d+\.\d+\.\d+'
+    pats = [(r'(TidyOS Pro )' + V + r'( \+ The Shelf )' + V, r'\g<1>' + tidy + r'\g<2>' + shelf),
+            (r'(touch &middot; )' + V + r'( / Shelf )' + V, r'\g<1>' + tidy + r'\g<2>' + shelf),
+            (r'(installs <b>TidyOS Pro )' + V + r'(</b> and <b>The Shelf )' + V, r'\g<1>' + tidy + r'\g<2>' + shelf)]
+    n = 0
+    for a, b in pats:
+        s, k = re.subn(a, b, s); n += k
+    open(p, 'w', encoding='utf-8', newline='').write(s)
+    print(f'index.html: {n} P4 version mentions set to {tidy} / Shelf {shelf}')
 
 NAMES = {'v4': 'Heltec V4', 'v4-r8': 'Heltec V4-R8', 'v4-mmc': 'Heltec V4 MMC', 'v3': 'Heltec V3', 'xiao': 'Seeed XIAO ESP32S3'}
 ONLY_TIDY = ('v3', 'xiao')                         # 8 MB boards: TidyOS Pro only, no Shelf
@@ -130,11 +147,16 @@ if os.path.exists(os.path.join(s3, 'TidyOSPro.ino.bin')) and os.path.exists(os.p
               open(os.path.join(root, 'manifest-pro-p4.json'), 'w'), indent=2)
     print(f'p4: menu {len(menu)//1024} KB, TidyOS Pro {len(app)//1024} KB of {(P4_SHELF-P4_TIDY)//1024} KB')
     # dual boot: + The Shelf (its P4 build) and its web app (the V4's, taken from the V4 dual-boot image)
+    # The P4's web app is the V4's patched for this board (tools/patch_p4_www.py: JPEG photos, resumable uploads,
+    # video conversion, the board's name). With no image given, keep the patched one already published
+    # (shelf/ota/shelf-p4-dual-www.bin.gz); only fall back to the V4's unpatched one if there is none.
     sp, v4dual = os.path.join(shelf, 'ShelfV4.ino.bin'), os.path.join(fw, 'pro-v4-dual-main.bin')
-    if os.path.exists(sp) and (os.path.exists(v4dual) or (www_v4 and os.path.exists(www_v4))):
+    p4www = os.path.join(ota, 'shelf-p4-dual-www.bin.gz')
+    if os.path.exists(sp) and (os.path.exists(p4www) or os.path.exists(v4dual) or (www_v4 and os.path.exists(www_v4))):
         sapp = rd(sp)
         if www_v4 and os.path.exists(www_v4): www = gzip.open(www_v4).read() if www_v4.endswith('.gz') else rd(www_v4)
-        else: www = rd(v4dual)[WWW - 0xE000:END_DUAL - 0xE000]
+        elif os.path.exists(p4www): www = gzip.open(p4www).read(); print('p4: The Shelf web app reused from', os.path.relpath(p4www, root))
+        else: www = rd(v4dual)[WWW - 0xE000:END_DUAL - 0xE000]; print('p4: WARNING: The Shelf web app is the V4 one, not patched for the P4 (tools/patch_p4_www.py)')
         assert len(sapp) <= P4_SHELF_SIZE and len(www) <= P4_END - P4_WWW
         dual = bytearray(b'\xff' * (P4_END - 0xE000))
         place(dual, P4_MENU, menu, 0xE000); place(dual, P4_TIDY, app, 0xE000); place(dual, P4_SHELF, sapp, 0xE000); place(dual, P4_WWW, www, 0xE000)
@@ -150,5 +172,6 @@ if os.path.exists(os.path.join(s3, 'TidyOSPro.ino.bin')) and os.path.exists(os.p
         json.dump({'version': shelf_version(), 'app': sid + '-app.bin.gz', 'appSize': len(sapp), 'www': sid + '-www.bin.gz', 'wwwSize': len(www)},
                   open(os.path.join(ota, sid + '.json'), 'w'))
         print(f'p4 dual boot: The Shelf {len(sapp)//1024} KB of {P4_SHELF_SIZE//1024} KB, web app {len(www)//1024} KB')
+    sync_p4_versions(ver, shelf_version())
 else:
     print('skipping p4 (not built)')

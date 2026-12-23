@@ -20,7 +20,7 @@
 #include <map>
 #include <algorithm>
 #include <time.h>
-#include "stream.h"
+#include "tidy_stream.h"
 #include "shelfmsg.h"
 #include "rf_engine.h"
 #include "core.h"

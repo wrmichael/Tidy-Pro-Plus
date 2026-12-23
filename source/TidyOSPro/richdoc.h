@@ -5,7 +5,7 @@
 #include <vector>
 #include <functional>
 #include <stdint.h>
-#include "stream.h"
+#include "tidy_stream.h"
 
 enum { RS_BOLD = 1, RS_UNDER = 2 };
 

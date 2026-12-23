@@ -593,7 +593,7 @@ static void fetchAprs() {
   aprsPublish(lat, lon, "listening...");
   int raw = 0, added = 0;
   uint32_t until = millis() + 30000, lastPub = millis();
-  while (millis() < until && s_aprsClient.connected()) {
+  while ((int32_t)(millis() - until) < 0 && s_aprsClient.connected()) {
     bool any = false;
     while (s_aprsClient.available()) {
       any = true;

@@ -4490,7 +4490,7 @@ bool p4UiTick() {
     else { char ti[8]; waiting = !sundayComicReady(ti, sizeof ti); }
     if (waiting) drawDaily(); else dailyDrawnAt = millis();
   }
-  if (wxOpen && radarCount() > 1 && millis() > radarNextAt) {
+  if (wxOpen && radarCount() > 1 && (int32_t)(millis() - radarNextAt) > 0) {
     radarNextAt = millis() + 800; radarIdx++; drawWeather();
   }
   if (alertNew()) {

@@ -24,7 +24,7 @@
 #endif
 #include "esp_freertos_hooks.h"
 #include "core.h"
-#include "stream.h"
+#include "tidy_stream.h"
 #include "input.h"
 #include "net.h"
 #include "style.h"

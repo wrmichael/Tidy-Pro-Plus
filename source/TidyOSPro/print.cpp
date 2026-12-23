@@ -3,7 +3,7 @@
 #include <ESPmDNS.h>
 #include <stdio.h>
 #include <sys/stat.h>
-#include "print.h"
+#include "tidy_print.h"
 #include "core.h"
 #include "style.h"
 #include "net.h"
