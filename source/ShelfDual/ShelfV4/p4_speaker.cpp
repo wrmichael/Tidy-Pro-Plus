@@ -762,6 +762,8 @@ static void codecRate(int rate) {
   if (s_codec) { p4lcd::I2CGuard g; es8311_sample_frequency_config(s_codec, rate * 256, rate); }
 }
 
+static volatile uint32_t s_listEnds = 0;           // playlists that played to their end (not stopped)
+static volatile bool s_finiteUrls = false;          // spkPlayUrls: whole files (TTS chunks) - an end is the end, not a drop
 static int s_streamRetries = 0;                     // consecutive HTTP radio restarts (3.6.69)
 static uint32_t s_streamGoodSince = 0;
 static String altStreamUrl(const String& path, int attempt) {
@@ -885,7 +887,9 @@ static void playerTask(void*) {
                   (s_list[s_order[s_at]].startsWith("http://") || s_list[s_order[s_at]].startsWith("https://")); }
       delete src; src = nullptr; s_kiwiGoodSince = 0; s_streamGoodSince = 0;
       if (s_cmd) continue;                           // a stop/switch is queued: let it win
-      if (wasHttp && s_streamRetries < 8) {          // radio stream dropped/underran: reconnect w/ backoff
+      if (wasHttp && !s_finiteUrls && s_streamRetries < 8) {   // radio stream dropped/underran: reconnect w/ backoff
+                                                     // (not Read aloud: each chunk ends normally, and >10 s of play
+                                                     // reset the retry count, so chunk 1 replayed forever)
         int waitS = s_streamRetries < 1 ? 2 : s_streamRetries < 2 ? 3 : s_streamRetries < 3 ? 6 : s_streamRetries < 5 ? 12 : 20;
         s_streamRetries++;
         { std::lock_guard<std::mutex> lk(s_mx); s_lastErr = "stream dropped - retry " + String(s_streamRetries) + "/8"; }
@@ -904,7 +908,7 @@ static void playerTask(void*) {
       std::lock_guard<std::mutex> lk(s_mx);
       if (s_at + 1 < (int)s_order.size()) { s_at++; queueStartLocked(); }
       else if (s_loopList && !s_order.empty()) { s_at = 0; queueStartLocked(); }
-      else { s_at = -1; s_opening = false; s_changed++; }
+      else { s_at = -1; s_opening = false; s_changed++; s_listEnds++; }
       continue;
     }
     vizUpdate(buf, n);
@@ -1199,7 +1203,7 @@ static void makeOrder(int first) {                  // (s_mx held)
   int n = s_list.size();
   s_order.resize(n);
   for (int i = 0; i < n; i++) s_order[i] = i;
-  if (s_shuffle && n > 1) {
+  if (s_shuffle && !s_finiteUrls && n > 1) {         // (Read aloud chunks always play in order)
     for (int i = n - 1; i > 0; i--) std::swap(s_order[i], s_order[esp_random() % (i + 1)]);
     if (first >= 0) { auto it = std::find(s_order.begin(), s_order.end(), first); std::iter_swap(s_order.begin(), it); }
     s_at = 0;
@@ -1210,7 +1214,7 @@ void spkPlayList(const std::vector<String>& paths, int index, bool shuffle) {
   spkAbort();
   {
     std::lock_guard<std::mutex> lk(s_mx);
-    s_list = paths; s_titleOverride = "";
+    s_list = paths; s_titleOverride = ""; s_finiteUrls = false;
     if (shuffle != s_shuffle) { s_shuffle = shuffle; s_pref.putBool("shuf", s_shuffle); }
     makeOrder(index < 0 || index >= (int)paths.size() ? (shuffle ? -1 : 0) : index);
     s_paused = false; queueStartLocked();
@@ -1244,17 +1248,20 @@ void spkSetMuted(bool m) { if (m) spkToneStop(); s_muted = m; s_pref.putBool("mu
 void spkPlayUrls(const std::vector<String>& urls, const String& title) {
   if (!s_ok || urls.empty()) return;
   spkToneStop(); spkAbort();
+  s_finiteUrls = true;
   { std::lock_guard<std::mutex> lk(s_mx); s_list = urls; s_titleOverride = title; makeOrder(0); s_paused = false; queueStartLocked(); }
 }
 void spkPlayUrl(const String& url, const String& title) {
   if (!s_ok) return;
-  s_kiwiRetries = 0; s_kiwiGoodSince = 0;
+  s_kiwiRetries = 0; s_kiwiGoodSince = 0; s_finiteUrls = false;
   spkAbort();
   { std::lock_guard<std::mutex> lk(s_mx); s_list = {url}; s_titleOverride = title; makeOrder(0); s_paused = false; queueStartLocked(); }
 }
 void spkSetVol(int pct) { s_vol = pct < 0 ? 0 : pct > 100 ? 100 : pct; codecVolume(); s_pref.putInt("vol", s_vol); s_changed++; }
 int spkVol() { return s_vol; }
 bool spkActive() { return s_at >= 0; }
+int spkListIndex() { std::lock_guard<std::mutex> lk(s_mx); return s_at >= 0 && s_at < (int)s_order.size() ? s_order[s_at] : -1; }
+uint32_t spkListEnds() { return s_listEnds; }
 bool spkOpening() { return s_opening; }
 bool spkPaused() { return s_paused; }
 bool spkShuffle() { return s_shuffle; }

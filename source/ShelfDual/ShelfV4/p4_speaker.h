@@ -48,6 +48,8 @@ void spkKiwiTune(double freqKhz, int mode, int bw);  // direct KiwiSDR retune
 bool spkIsKiwi();                                    // current source is the direct KiwiSDR stream
 void spkPlayUrl(const String& url, const String& title);
 void spkPlayUrls(const std::vector<String>& urls, const String& title);  // e.g. TTS chunks, in order
+int spkListIndex();                                 // index in the list given to spkPlayUrls/List of what plays, -1 none
+uint32_t spkListEnds();                             // counts lists that played to the end (not stopped)
 bool spkMicBegin();                                 // ES7210 dual-mic ADC (I2C 0x40, DIN GPIO11)
 int spkMicLevel();
 int spkMicSamples(int16_t* out, int maxFrames, int* peakPct);  // latest mono frames, drains RX; -1 mic down

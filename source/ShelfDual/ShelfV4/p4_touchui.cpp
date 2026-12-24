@@ -2072,7 +2072,8 @@ static const Btn sbTempDn={24,384,476,64}, sbTempUp={524,384,476,64};
 static const Btn sbVizRow[6] = {{24,64,476,64},{524,64,476,64},{24,144,476,64},
                                 {524,144,476,64},{24,224,476,64},{524,224,476,64}};
 // Audio
-static const Btn sbMute={24,64,476,64}, sbVolDn={524,64,228,64}, sbVolUp={768,64,232,64};
+static const Btn sbMute={24,64,476,64}, sbVolDn={524,64,228,64}, sbVolUp={768,64,232,64}, sbTtsAcc={24,320,600,64};
+static const char* const TTS_ACC[][2] = {{"en","US English"},{"en-GB","British English"},{"en-AU","Australian English"},{"en-IN","Indian English"}};
 // Accounts
 static const Btn sbEqCall={24,64,476,64}, sbEqPass={524,64,476,64},
                  sbEqQth={24,144,476,64}, sbKiwiCall={524,144,476,64},
@@ -2153,6 +2154,10 @@ static void drawSettings() {
       p4lcd::text(24,168,(String("Volume ")+spkVol()+"%").c_str(),F_TITLE,INK,BLACK);
       p4lcd::text(24,228,spkStatus().c_str(),F_INFO,DIM,BLACK,1,976);
       p4lcd::text(24,268,"Same speaker controls as the main screen; remembered across restarts.",F_INFO,DIM,BLACK,1,976);
+      { String acc = "en"; Preferences pr; if (pr.begin("shelfui", true)) { acc = pr.getString("ttsacc", "en"); pr.end(); }
+        const char* nm = TTS_ACC[0][1]; for (auto& a : TTS_ACC) if (acc == a[0]) nm = a[1];
+        p4lcd::button(sbTtsAcc,(String("Read aloud voice: ")+nm).c_str(),F_BTN,FACE,INK,EDGE);
+        p4lcd::text(24,396,"Books > Read aloud. Tap to change the accent (online voice; no speed setting).",F_INFO,DIM,BLACK,1,976); }
       break; }
     case 4: {                                           // Accounts
       row(sbEqCall,"eQSL call: "+(setEqCall.length()?setEqCall:String("(tap to set)")));
@@ -2443,7 +2448,7 @@ static void drawBooks() {
   }
   p4lcd::button(bClose,"Close",F_BTN,FACE,INK,EDGE);
 }
-static const Btn rbPrev={24,516,180,64}, rbNext={220,516,180,64}, rbRead={416,516,300,64}, rbClose={824,516,176,64};
+static const Btn rbPrev={24,516,180,64}, rbNext={220,516,180,64}, rbRead={416,516,236,64}, rbStart={668,516,140,64}, rbClose={824,516,176,64};
 static String readerMsg;              // banner in the reserved strip, never over text/buttons
 static uint32_t readerNextOff = 0;    // byte offset just past the page shown
 static std::vector<uint32_t> readerHistory;
@@ -2494,6 +2499,15 @@ static std::vector<ReaderLine> readerWrap(const String& chunk, int maxW) {
   flush();
   return out;
 }
+// ---- Read aloud (2026-12-24): reads the page shown, highlights the piece being spoken, turns pages by
+// itself, and remembers where it got to in each book (Stop / Continue / Restart).
+struct RaChunk { uint32_t s, e; };            // byte range in the book of one spoken piece
+static std::vector<RaChunk> raChunks;          // the pieces queued for the page being read
+static bool raOn = false;                      // reading aloud now
+static int raShown = -2;                       // piece highlighted at the last draw
+static uint32_t raEndsSeen = 0, raStartedAt = 0, raStartArmAt = 0;
+static uint32_t raPos = UINT32_MAX;            // where reading aloud got to in this book (UINT32_MAX: nowhere yet)
+static int raCur() { if (!raOn) return -1; int i = spkListIndex(); return i >= 0 && i < (int)raChunks.size() ? i : -1; }
 static void drawReader() {
   String chunk = readerChunk(readerOff, 6000);
   auto lines = readerWrap(chunk, 976);
@@ -2505,9 +2519,14 @@ static void drawReader() {
   const int LINES = 15;   // y 52..457; banner strip 464..508; buttons 516..
   int shown = 0;
   readerNextOff = readerOff + chunk.length();
+  int cur = raCur(); raShown = cur;
+  uint32_t hs = cur >= 0 ? raChunks[cur].s : 0, he = cur >= 0 ? raChunks[cur].e : 0, prevEnd = 0;
   for (auto& l : lines) {
     if (shown >= LINES) { readerNextOff = readerOff + l.endOff - (uint32_t)l.text.length(); break; }
-    if (l.text.length()) p4lcd::text(24, 52 + shown * 27, l.text.c_str(), F_INFO, INK, BLACK, 1, 976);
+    uint32_t ls = readerOff + prevEnd, le = readerOff + l.endOff; prevEnd = l.endOff;
+    bool hl = cur >= 0 && l.text.length() && ls < he && le > hs;   // a line of the piece being spoken
+    if (hl) p4lcd::fill(8, 52 + shown * 27 + 2, 8, 22, ACCENT);
+    if (l.text.length()) p4lcd::text(24, 52 + shown * 27, l.text.c_str(), F_INFO, hl ? ACCENT : INK, BLACK, 1, 976);
     shown++;
     readerNextOff = readerOff + l.endOff;
   }
@@ -2520,10 +2539,104 @@ static void drawReader() {
   }
   p4lcd::button(rbPrev,"Prev page",F_BTN,FACE,INK,EDGE);
   p4lcd::button(rbNext,"Next page",F_BTN,FACE,INK,EDGE);
-  p4lcd::button(rbRead,"Read aloud",F_BTN,FACE,INK,EDGE);
+  bool canContinue = raPos != UINT32_MAX && raPos >= readerOff && raPos < readerNextOff;
+  p4lcd::button(rbRead, raOn ? "Stop reading" : canContinue ? "Continue" : "Read aloud", F_BTN, raOn ? ACCENT : FACE, raOn ? BLACK : INK, EDGE);
+  p4lcd::button(rbStart, raStartArmAt ? "Sure?" : "Restart", F_BTN, raStartArmAt ? WARN : FACE, raStartArmAt ? BLACK : INK, EDGE);
   p4lcd::button(rbClose,"Close",F_BTN,FACE,INK,EDGE);
 }
-static void readerSave() { Preferences pr; if (pr.begin("reader",false)) { pr.putString("file",readerFile); pr.putUInt("off",readerOff); pr.end(); } }
+// Each book keeps its own page and read-aloud spot (NVS keys <= 15 chars: 'o'/'a' + 8 hex of a hash of
+// the path); "file"/"off" stay for the last book, as before.
+static String readerKey(char kind) {
+  uint32_t h = 2166136261u; for (size_t i = 0; i < readerFile.length(); i++) { h ^= (uint8_t)readerFile[i]; h *= 16777619u; }
+  char k[12]; snprintf(k, sizeof k, "%c%08x", kind, (unsigned)h); return k;
+}
+static void readerSave() { Preferences pr; if (pr.begin("reader",false)) { pr.putString("file",readerFile); pr.putUInt("off",readerOff);
+  pr.putUInt(readerKey('o').c_str(), readerOff); pr.putUInt(readerKey('a').c_str(), raPos); pr.end(); } }
+static void readerLoad() {
+  readerOff = 0; raPos = UINT32_MAX;
+  Preferences pr; if (!pr.begin("reader", true)) return;
+  String ko = readerKey('o'), ka = readerKey('a');
+  if (pr.isKey(ko.c_str())) readerOff = pr.getUInt(ko.c_str(), 0);
+  else if (pr.getString("file","") == readerFile) readerOff = pr.getUInt("off",0);
+  if (pr.isKey(ka.c_str())) raPos = pr.getUInt(ka.c_str(), UINT32_MAX);
+  pr.end();
+}
+static String raAccent() { String v = "en"; Preferences pr; if (pr.begin("shelfui", true)) { v = pr.getString("ttsacc", "en"); pr.end(); } return v; }
+// Speak the page shown from byte 'from': pieces of up to ~170 spoken characters (the TTS limit is 200),
+// cut after a sentence where there is one, else at a space. Google Translate's public translate_tts
+// endpoint returns MP3; tl picks the accent (en, en-GB, en-AU, en-IN). It has no speed control.
+static bool raStart(uint32_t from) {
+  if (from < readerOff || from >= readerNextOff) from = readerOff;
+  String raw = readerChunk(from, (int)(readerNextOff - from));
+  raChunks.clear(); std::vector<String> urls;
+  String tl = raAccent();
+  const char* hex = "0123456789ABCDEF";
+  size_t i = 0;
+  while (i < raw.length() && urls.size() < 40) {
+    String clean; bool lastSpace = true; size_t j = i, cutRaw = 0, cutClean = 0, spRaw = 0, spClean = 0;
+    while (j < raw.length() && clean.length() < 170) {
+      char c = raw[j++];
+      if (c == '_' || c == '*' || c == '#') continue;
+      if ((uint8_t)c < 32 || c == '\t') c = ' ';
+      if (c == ' ' && lastSpace) continue;
+      clean += c; lastSpace = c == ' ';
+      if (c == ' ') {
+        spRaw = j; spClean = clean.length();
+        if (clean.length() >= 2 && strchr(".!?", clean[clean.length() - 2])) { cutRaw = j; cutClean = clean.length(); }
+      }
+    }
+    if (j < raw.length()) {                      // more on this page: cut at a good place
+      if (cutRaw && cutClean >= 60) { j = cutRaw; clean.remove(cutClean); }
+      else if (spRaw) { j = spRaw; clean.remove(spClean); }
+    }
+    clean.trim();
+    if (clean.length()) {
+      String enc;
+      for (size_t k = 0; k < clean.length(); k++) {
+        uint8_t c = clean[k];
+        if (isalnum(c) || c == '.' || c == ',' || c == '\'' || c == '-' || c == '!' || c == '?') enc += (char)c;
+        else { enc += '%'; enc += hex[c >> 4]; enc += hex[c & 15]; }
+      }
+      urls.push_back("https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=" + tl + "&q=" + enc);
+      raChunks.push_back({from + (uint32_t)i, from + (uint32_t)j});
+    }
+    i = j;
+  }
+  if (urls.empty()) return false;
+  spkPlayUrls(urls, "Read aloud");
+  raOn = true; raEndsSeen = spkListEnds(); raStartedAt = millis() | 1;
+  raPos = raChunks[0].s; readerSave();
+  return true;
+}
+static void raStop(const char* msg) {           // remember the piece being spoken, stop the speech
+  int cur = raCur(); if (cur >= 0) raPos = raChunks[cur].s;
+  bool was = raOn; raOn = false; raStartedAt = 0;
+  if (was && spkActive() && spkTitle() == "Read aloud") spkStop();
+  if (was) readerSave();
+  if (msg) readerMsg = msg;
+}
+static bool raResumeAfter = false;               // page turned by hand while reading: carry on reading there
+static void raTick() {                           // loop: highlight, turn pages, notice a stop from elsewhere
+  if (!raOn) return;
+  if (spkListEnds() != raEndsSeen) {             // the page has been read
+    raEndsSeen = spkListEnds(); raOn = false;
+    if (!readerOpen) { readerSave(); return; }
+    if (readerNextOff > readerOff) {
+      readerHistory.push_back(readerOff); readerOff = readerNextOff;
+      drawReader();                              // lays out the new page (readerNextOff)
+      if (!raStart(readerOff)) { raPos = UINT32_MAX; readerMsg = "End of the book."; readerSave(); }
+    } else { raPos = UINT32_MAX; readerMsg = "End of the book."; readerSave(); }
+    drawReader();
+    return;
+  }
+  if (millis() - raStartedAt > 4000 && (!spkActive() || spkTitle() != "Read aloud")) {   // stopped elsewhere
+    raOn = false; readerSave(); readerMsg = "Read aloud stopped - tap Continue to carry on.";
+    if (readerOpen) drawReader();
+    return;
+  }
+  int cur = raCur();
+  if (cur >= 0 && cur != raShown) { raPos = raChunks[cur].s; if (readerOpen) drawReader(); }
+}
 static void booksPlayLv(const String& dir) {
   std::vector<DirEnt> v; std::vector<String> paths;
   if (listDir(dir, v)) { std::sort(v.begin(), v.end(), [](const DirEnt& a, const DirEnt& b){ return a.name < b.name; });
@@ -3531,7 +3644,7 @@ static bool fingerOnPage = false, swallow = false;
 //   New singletons: use 28-99. (ID_RADIO/ID_BOOKS keep their values even
 //   though Radio/Books left the front page: Books is still a Settings
 //   control, and renumbering the 100s would churn every ID after them.)
-enum { ID_SETCAT = 20, ID_SETBACK = 26, ID_PHOTOSLIDE = 27, ID_EQQTH = 28, ID_UPDCHECK = 29, ID_UPDINSTALL = 30, ID_EQREDL = 31, ID_WXZIP = 32, ID_HAMREF = 33, ID_LOGBAND = 34, ID_LOGMODE = 35, ID_LOGADD = 36, ID_MORSEMODE = 40, ID_MORSEPLAY = 41, ID_MORSENEXT = 42, ID_MORSEREVEAL = 43, ID_MORSEWPM = 44, ID_DXHOST = 45, ID_DXPORT = 46, ID_DXCALL = 47, ID_APRSMODE = 48, ID_RADIOSEARCH = 49, ID_RADIOCAT = 50, ID_RADIOUPDATE = 51, ID_LOCALUPDATE = 61, ID_VIZSTYLE = 52, ID_VIZROW = 53, ID_TEMPDN = 59, ID_TEMPUP = 60, ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_RADIO, ID_MUTE, ID_SAVER, ID_SET, ID_SSID, ID_PASS, ID_SAVE, ID_FORGET, ID_THEME, ID_FRAME, ID_HOT, ID_EQCALL, ID_EQPASS, ID_EQFRAME, ID_EQDL, ID_KIWI, ID_KSTATION, ID_KMODE, ID_KBW, ID_KPLAY, ID_BOOKS, ID_RPREV, ID_RNEXT, ID_RREAD, ID_APPS, ID_WXNOAA, ID_WXRADAR, ID_WXSTOP, ID_WXALERT, ID_NEWSCATS, ID_KCALL, ID_SAVERPICK, ID_RESET, ID_DIGI, ID_DIGIBAND, ID_DIGICLEAR, ID_KBAND, ID_MASTER, ID_MASTERYES, ID_MASTERNO, ID_REBOOT = 149, ID_DIGIMODE = 160, ID_KF = 150, ID_ROW = 200, ID_BROW = 300, ID_APP = 400, ID_MROW = 500, ID_SONGCHIP = 600, ID_AZ = 610, ID_GAME = 700 };
+enum { ID_SETCAT = 20, ID_SETBACK = 26, ID_PHOTOSLIDE = 27, ID_EQQTH = 28, ID_UPDCHECK = 29, ID_UPDINSTALL = 30, ID_EQREDL = 31, ID_WXZIP = 32, ID_HAMREF = 33, ID_LOGBAND = 34, ID_LOGMODE = 35, ID_LOGADD = 36, ID_RSTART = 37, ID_TTSACC = 38, ID_MORSEMODE = 40, ID_MORSEPLAY = 41, ID_MORSENEXT = 42, ID_MORSEREVEAL = 43, ID_MORSEWPM = 44, ID_DXHOST = 45, ID_DXPORT = 46, ID_DXCALL = 47, ID_APRSMODE = 48, ID_RADIOSEARCH = 49, ID_RADIOCAT = 50, ID_RADIOUPDATE = 51, ID_LOCALUPDATE = 61, ID_VIZSTYLE = 52, ID_VIZROW = 53, ID_TEMPDN = 59, ID_TEMPUP = 60, ID_NEXT = 100, ID_HOLD, ID_WEB, ID_OFF, ID_UP, ID_DOWN, ID_ALL, ID_SHUFALL, ID_CLOSE, ID_RADIO, ID_MUTE, ID_SAVER, ID_SET, ID_SSID, ID_PASS, ID_SAVE, ID_FORGET, ID_THEME, ID_FRAME, ID_HOT, ID_EQCALL, ID_EQPASS, ID_EQFRAME, ID_EQDL, ID_KIWI, ID_KSTATION, ID_KMODE, ID_KBW, ID_KPLAY, ID_BOOKS, ID_RPREV, ID_RNEXT, ID_RREAD, ID_APPS, ID_WXNOAA, ID_WXRADAR, ID_WXSTOP, ID_WXALERT, ID_NEWSCATS, ID_KCALL, ID_SAVERPICK, ID_RESET, ID_DIGI, ID_DIGIBAND, ID_DIGICLEAR, ID_KBAND, ID_MASTER, ID_MASTERYES, ID_MASTERNO, ID_REBOOT = 149, ID_DIGIMODE = 160, ID_KF = 150, ID_ROW = 200, ID_BROW = 300, ID_APP = 400, ID_MROW = 500, ID_SONGCHIP = 600, ID_AZ = 610, ID_GAME = 700 };
 // ID audit guards: every range must stay disjoint from its neighbours, so a
 // future ID inserted in the 100s (shifting the rest) fails the build instead
 // of silently aliasing another control (Download eQSL vs Master Reset).
@@ -3553,6 +3666,7 @@ static int hit(int x, int y) {
     if (p4lcd::inBtn(rbPrev,x,y)) return ID_RPREV;
     if (p4lcd::inBtn(rbNext,x,y)) return ID_RNEXT;
     if (p4lcd::inBtn(rbRead,x,y)) return ID_RREAD;
+    if (p4lcd::inBtn(rbStart,x,y)) return ID_RSTART;
     return -1;
   }
   if (booksOpen) {
@@ -3725,6 +3839,7 @@ static int hit(int x, int y) {
         if (p4lcd::inBtn(sbMute,x,y)) return ID_MUTE;
         if (p4lcd::inBtn(sbVolDn,x,y)) return M_VDN;
         if (p4lcd::inBtn(sbVolUp,x,y)) return M_VUP;
+        if (p4lcd::inBtn(sbTtsAcc,x,y)) return ID_TTSACC;
         break;
       case 4:
         if (p4lcd::inBtn(sbEqCall,x,y)) return ID_EQCALL;
@@ -3814,7 +3929,7 @@ static const char* idName(int id) {
     case ID_WEB: return "Web address"; case ID_OFF: return "Screen off";
     case ID_RADIO: return "Radio"; case ID_SAVER: return "Visualizer";
     case ID_PHOTOSLIDE: return "Photo Slide";
-    case ID_RPREV: return "Reader prev"; case ID_RNEXT: return "Reader next"; case ID_RREAD: return "Read aloud";
+    case ID_RPREV: return "Reader prev"; case ID_RNEXT: return "Reader next"; case ID_RREAD: return "Read aloud"; case ID_RSTART: return "Read aloud restart"; case ID_TTSACC: return "Read aloud voice";
     case ID_WXNOAA: return "NOAA radio"; case ID_WXRADAR: return "Radar"; case ID_WXSTOP: return "Wx stop audio";
     case ID_SET: return "Settings"; case ID_THEME: return "Theme"; case ID_FRAME: return "Photo Frame";
     case ID_SSID: return "Wi-Fi name"; case ID_PASS: return "Wi-Fi pass"; case ID_SAVE: return "Save Wi-Fi"; case ID_FORGET: return "Forget Wi-Fi"; case ID_HOT: return "Hotspot"; case ID_EQCALL: return "eQSL call"; case ID_EQPASS: return "eQSL pass"; case ID_EQQTH: return "eQSL QTH nickname"; case ID_EQFRAME: return "eQSL Frame"; case ID_EQDL: return "Download eQSL"; case ID_EQREDL: return "Re-download eQSL"; case ID_BOOKS: return "Books"; case ID_KIWI: return "KiwiSDR"; case ID_KSTATION: return "Kiwi station"; case ID_KMODE: return "Kiwi mode"; case ID_KBW: return "Kiwi BW"; case ID_KPLAY: return "Kiwi play"; case ID_MUTE: return "Speaker on/off";
@@ -3932,6 +4047,9 @@ static void act(int id) {
       drawRadio(); return;
     case ID_RADIOUPDATE: radioSearchTerm = ""; radioCat = 0; radioTop = 0; radioUpdateChannels(); drawRadio(); return;
     case ID_LOCALUPDATE: localFmUpdate(); drawLocal(); return;
+    case ID_TTSACC: { Preferences pr; if (pr.begin("shelfui", false)) { String acc = pr.getString("ttsacc", "en"); int k = 0;
+        for (int i = 0; i < 4; i++) if (acc == TTS_ACC[i][0]) k = i;
+        pr.putString("ttsacc", TTS_ACC[(k + 1) % 4][0]); pr.end(); } drawSettings(); return; }
     case ID_MUTE: spkSetMuted(!spkMuted()); if (setOpen) drawSettings(); else drawViz(); return;
     case ID_UP: if (localOpen) { localTop = std::max(0, localTop - 10); drawLocal(); return; }
                 if (mediaOpen) { mediaTop = std::max(0, mediaTop - 7); drawMedia(); return; }
@@ -3967,53 +4085,32 @@ static void act(int id) {
                     eqslStartDownload(true); drawSettings(); return; }
     case ID_BOOKS: booksOpen = true; drawBooks(); return;
     case ID_RPREV:
+      raResumeAfter = raOn; raStop(nullptr); raStartArmAt = 0;
       if (!readerHistory.empty()) { readerOff = readerHistory.back(); readerHistory.pop_back(); }
       else readerOff = readerOff > 1600 ? readerOff - 1600 : 0;
-      readerMsg = ""; readerSave(); drawReader(); return;
+      readerMsg = ""; readerSave(); drawReader();
+      if (raResumeAfter && raStart(readerOff)) drawReader();
+      return;
     case ID_RNEXT:
+      raResumeAfter = raOn; raStop(nullptr); raStartArmAt = 0;
       if (readerNextOff > readerOff) { readerHistory.push_back(readerOff); readerOff = readerNextOff; }
-      readerMsg = ""; readerSave(); drawReader(); return;
+      readerMsg = ""; readerSave(); drawReader();
+      if (raResumeAfter && raStart(readerOff)) drawReader();
+      return;
     case ID_RREAD: {
-      // Direct online TTS, no PC relay: Google Translate's public
-      // translate_tts endpoint returns MP3 (<=200 chars per request), so
-      // the page is split into sentence chunks and queued as a playlist.
-      if (spkActive() && spkTitle() == "Read aloud") {
-        spkStop(); readerMsg = "Read aloud stopped."; drawReader(); return;
-      }
-      String t = readerChunk(readerOff, 2400);
-      String clean; bool lastSpace = true;
-      for (size_t i = 0; i < t.length(); i++) {
-        char c = t[i];
-        if (c == '_' || c == '*' || c == '#') continue;
-        if ((uint8_t)c < 32 || c == '\t') c = ' ';
-        if (c == ' ' && lastSpace) continue;
-        clean += c; lastSpace = c == ' ';
-      }
-      clean.trim();
-      std::vector<String> urls;
-      const char* hex = "0123456789ABCDEF";
-      size_t at = 0;
-      while (at < clean.length() && urls.size() < 14) {
-        size_t end = std::min(clean.length(), at + 170);
-        if (end < clean.length()) {
-          int cut = clean.lastIndexOf(". ", (unsigned int)end);
-          if (cut < (int)at + 60) cut = clean.lastIndexOf(' ', (unsigned int)end);
-          if (cut > (int)at) end = (size_t)cut + 1;
-        }
-        String part = clean.substring(at, end); part.trim(); at = end;
-        if (!part.length()) continue;
-        String enc;
-        for (size_t i = 0; i < part.length(); i++) {
-          uint8_t c = part[i];
-          if (isalnum(c) || c == '.' || c == ',' || c == '\'' || c == '-' || c == '!' || c == '?') enc += (char)c;
-          else { enc += '%'; enc += hex[c >> 4]; enc += hex[c & 15]; }
-        }
-        urls.push_back("https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=en&q=" + enc);
-      }
-      if (urls.empty()) { readerMsg = "Nothing to read on this page."; drawReader(); return; }
-      spkPlayUrls(urls, "Read aloud");
-      readerMsg = "Reading aloud (online TTS) - tap Read aloud again to stop.";
+      if (raOn) { raStop("Stopped - tap Continue to carry on from here."); drawReader(); return; }
+      raStartArmAt = 0;
+      bool cont = raPos != UINT32_MAX && raPos >= readerOff && raPos < readerNextOff;
+      if (!raStart(cont ? raPos : readerOff)) { readerMsg = "Nothing to read on this page."; drawReader(); return; }
+      readerMsg = cont ? "Carrying on - pages turn by themselves." : "Reading aloud - pages turn by themselves.";
       drawReader(); return; }
+    case ID_RSTART:
+      if (!raStartArmAt || millis() - raStartArmAt > 5000) {
+        raStartArmAt = millis() | 1; readerMsg = "Tap Sure? to go back to the start of the book and read it aloud."; drawReader(); return; }
+      raStartArmAt = 0; raStop(nullptr); readerOff = 0; readerHistory.clear(); raPos = UINT32_MAX; readerMsg = "";
+      drawReader();                               // lays out page 1
+      readerMsg = raStart(0) ? "Reading from the start." : "Nothing to read.";
+      drawReader(); return;
     case ID_SAVER: openSaver(true); return;   // Visualizer (front page)
     case ID_PHOTOSLIDE: frameStart(false, true); return;   // Photo Slide (front page)
     case ID_KIWI: kiwiOpen = true; drawKiwi(); return;
@@ -4029,7 +4126,7 @@ static void act(int id) {
     case ID_SHUFALL: if (songView == 1 || songView == 2) { songView = 0; songFilter = ""; songSearch = ""; applySongView(); } playSongs(-1, true); return;
     case ID_CLOSE: if (gameIsOpen()) { gameClose(); drawLauncher(); return; }
                    if (digiOpen) { digiOpen=false; digiSetActive(false); drawKiwi(); return; }
-                   if (readerOpen) { readerOpen=false; readerMsg=""; spkStop(); readerSave(); drawBooks(); return; }
+                   if (readerOpen) { raStop(nullptr); raStartArmAt=0; readerOpen=false; readerMsg=""; readerSave(); drawBooks(); return; }
                    if (newsCatsOpen) { newsCatsOpen=false; drawSettings(); return; }
                    if (hamOpen >= 0) { hamOpen = -1; if (appsOpen) drawLauncher(); else drawMain(); return; }
                    if (logOpen) { logOpen = false; if (appsOpen) drawLauncher(); else drawMain(); return; }
@@ -4110,8 +4207,7 @@ static void act(int id) {
           drawBooks(); return; }
         if (i < (int)bookPaths.size()) {
           if (bookIsLv[i]) { drawWait("Starting audiobook..."); booksPlayLv(bookPaths[i]); drawBooks(); }   // stay in Books
-          else { readerFile = bookPaths[i]; readerOff = 0;
-            Preferences pr; if (pr.begin("reader",true)) { if (pr.getString("file","") == readerFile) readerOff = pr.getUInt("off",0); pr.end(); }
+          else { raStop(nullptr); raStartArmAt = 0; readerFile = bookPaths[i]; readerLoad();
             readerOpen = true; readerMsg = ""; readerHistory.clear(); drawReader(); }
         } return; }
       if (id >= ID_ROW && id < ID_ROW + ROWS && radioOpen) { int idx = radioTop + id - ID_ROW;
@@ -4382,7 +4478,8 @@ static void autoVizSuppressCurrent() {
 static bool autoVizEligible() {
   if (saverOpen || frameOpen || mediaView || !screenIsOn()) return false;
   if (masterStep || kbOpen || digiOpen) return false;          // never digi
-  if (readerOpen || booksOpen || kiwiOpen || radioOpen || listOpen || wxOpen) return true;
+  if (readerOpen) return false;                                 // a page being read along with (Read aloud highlights it)
+  if (booksOpen || kiwiOpen || radioOpen || listOpen || wxOpen) return true;
   if (setOpen || newsCatsOpen || newsOpen || voiceOpen || mediaOpen || appsOpen) return false;
   if (hamOpen >= 0 || logOpen || morseOpen || dailyOpen || gameIsOpen()) return false;   // reading/training/entry screens, not audio apps
   return true;                                                  // main screen
@@ -4473,6 +4570,7 @@ bool p4UiTick() {
     }
   }
   if (hamOpen >= 0 && (hamVersion(hamOpen) != hamShownVer)) drawHam();
+  raTick();
   if (localOpen && radioVersion() != radioShownVer) drawLocal();
   if (radioOpen && radioVersion() != radioShownVer) drawRadio();
   if (hamOpen == HAM_DX || hamOpen == HAM_APRS || hamOpen == HAM_SAT) {   // auto-update while open
