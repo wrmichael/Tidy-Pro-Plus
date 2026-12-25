@@ -1,6 +1,6 @@
 # Tidy Pro Plus — ESP32-P4 7″ Touch Board Manual
 
-**Version covered: TidyOS Pro 3.6.88 / The Shelf 1.22.62**
+**Version covered: TidyOS Pro 3.6.89 / The Shelf 1.22.63**
 
 > **By Charles KD8WKY** — original Tidy Pro Plus / TidyOS Pro / The Shelf.
 > **Additional enhancements by AC9HP** — the P4 Shelf expansion described here
@@ -525,7 +525,7 @@ screen edges at boot.
 
 ## 18. Known limits
 
-Honest status as of 3.6.88 / Shelf 1.22.62:
+Honest status as of 3.6.89 / Shelf 1.22.63:
 
 - **SMB shares** are host-tested against Samba; **real Windows shares are
   not yet confirmed** on hardware. Read-only only.
@@ -553,6 +553,6 @@ Honest status as of 3.6.88 / Shelf 1.22.62:
   (Open-Meteo, NOAA SWPC, Radio Browser, RainViewer, LibriVox, Project
   Gutenberg, eQSL.cc, SomaFM and the stations themselves).
 
-*Manual for TidyOS Pro 3.6.88 / The Shelf 1.22.62 on the Waveshare
+*Manual for TidyOS Pro 3.6.89 / The Shelf 1.22.63 on the Waveshare
 ESP32-P4-WIFI6-Touch-LCD-7B. If the device disagrees with this manual,
 believe the device and file an issue.*

@@ -1,5 +1,8 @@
 # Merging this fork back into Charles's repo
 
+> **Decision (2026-12-25): not planned.** The fork moves forward on its own.
+> This note is kept as a record of where the two stood, in case that changes.
+
 This fork is wrmichael/Tidy-Pro-Plus (AC9HP). The original is
 hardwaremack-prog/Tidy-Pro-Plus (Charles, KD8WKY). This note says where the
 two stand and what a merge would take. Status as of 2026-12-25.

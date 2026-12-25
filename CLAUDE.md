@@ -10,12 +10,18 @@
     them.
 - **The owner works only on the Waveshare ESP32-P4 7" board.**
   - It runs TidyOS Pro, The Shelf and the boot menu (dual boot).
-  - The other boards (Heltec V3/V4/V4-R8/V4-MMC, Seeed XIAO) must keep
-    building. Never delete or restructure their code.
-  - Put P4 work in `p4_*` files or inside `#if defined(SHELF_P4)` /
-    `#ifdef TIDYOS_P4`.
-  - See `docs/MERGING-UPSTREAM.md` for where the fork stands against Charles's
-    repo and how to merge.
+- **The fork goes its own way** (owner's decision, 2026-12-25). Merging back
+  into Charles's repo is not planned, so don't spend effort on keeping
+  changes mergeable or splitting them for cherry-picking.
+  `docs/MERGING-UPSTREAM.md` records where the two stood, in case that
+  changes.
+- **The other boards** (Heltec V3/V4/V4-R8/V4-MMC, Seeed XIAO) still have
+  their code in shared files.
+  - Keep P4 work in `p4_*` files or behind `#if defined(SHELF_P4)` /
+    `#ifdef TIDYOS_P4` so those files still compile.
+  - Ask the owner before removing other boards' code.
+  - Releases are P4-only. The other boards' firmware in `firmware/` was last
+    rebuilt at 3.6.8.
 - **User manual:** the P4 manual is `MANUAL.md` at the root. Update it, don't
   write a new one.
 
@@ -26,7 +32,7 @@
     "firmware bins", then "OTA bins".
   - A stale clone cost a whole session once.
 - Work on a branch. `p4-fixes` is the current one.
-- `upstream` is Charles's repo. Add it as a remote if it's missing.
+- `upstream` is Charles's repo (for reference only).
 
 ## Layout
 
@@ -140,8 +146,6 @@ ARDUINO_CLI=<arduino-cli> ARDUINO_CONFIG=<arduino-cli.yaml> bash tools/build-p4.
 ## Commits and releases
 
 - Commit or push only when asked. Branch first if you're on `main`.
-- Shared fixes (ones that help every board) go in their own commit, so
-  Charles can cherry-pick them.
 - A release:
   1. Bump `TIDYOS_VERSION` and/or `FW_VERSION`.
   2. Build.
