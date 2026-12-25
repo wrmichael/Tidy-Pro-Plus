@@ -261,7 +261,7 @@ String wxPlaceName() { return wxPlace; }   // cached by wxInit(); never opens NV
 // ZIP code setting: geocode via Open-Meteo (name=ZIP matches postcodes),
 // save lat/lon as the manual weather location. Runs in its own task.
 static String zipPending; static volatile bool zipBusy = false;
-static void zipTask(void*) {
+static void zipTaskRun(void* arg) {
   String zip = zipPending;
   String u = "http://geocoding-api.open-meteo.com/v1/search?count=6&language=en&format=json&name=" + zip;
   HTTPClient http; http.setTimeout(10000);
@@ -302,8 +302,9 @@ static void zipTask(void*) {
     Serial.printf("[shelf] weather ZIP %s not found\n", zip.c_str());
   }
   zipBusy = false;
-  vTaskDelete(nullptr);
 }
+// Task entry: zipTaskRun's locals are destroyed before the task deletes itself (deleting inside leaked them).
+static void zipTask(void* arg) { zipTaskRun(arg); vTaskDelete(nullptr); }
 bool wxSetZip(const String& in) {
   wxOpen();
   String d;
@@ -491,10 +492,10 @@ static bool tlsRoom(const char* what) {
 #endif
   return true;
 }
-static void wxTask(void*) {
+static void wxTaskRun(void* arg) {
   if (isnan(wxLat) && !ipLocate()) {
     wxErr = "Couldn't work out where the board is. Set its location below.";
-    histAt = millis() - 3000000; histBusy = false; vTaskDelete(nullptr); return;
+    histAt = millis() - 3000000; histBusy = false; return;
   }
   // Plain http FIRST (3.6.72): api.open-meteo.com answers http directly
   // (verified 200, no redirect), so no TLS handshake competes with the
@@ -519,8 +520,9 @@ static void wxTask(void*) {
   else { char eb[80]; snprintf(eb, sizeof eb, "Couldn't get weather (code %d) - retry 1 min", wxLastCode); wxErr = eb; }
   histAt = ok ? millis() | 1 : millis() - 1740000;                  // didn't work: try again in 1 minute (3.6.71)
   histBusy = false;
-  vTaskDelete(nullptr);
 }
+// Task entry: wxTaskRun's locals are destroyed before the task deletes itself (deleting inside leaked them).
+static void wxTask(void* arg) { wxTaskRun(arg); vTaskDelete(nullptr); }
 void wxHistoryTick() {
   if (shelfSafeMode() || !mem.wx || !staOK || histBusy || newsBusy || time(nullptr) < 1700000000) return;   // one secure fetch at a time
   wxOpen();
@@ -556,7 +558,7 @@ static void plainCopy(char* out, size_t max, const char* in) {
   String t = out; t.replace("&amp;", "&"); t.replace("&#39;", "'"); t.replace("&quot;", "\""); t.trim();
   snprintf(out, max, "%s", t.c_str());
 }
-static void newsTask(void*) {
+static void newsTaskRun(void* arg) {
   static const char* const FEEDS[][2] = {{"https://flipboard.com/@associatedpress/top-stories-u7govdf1z.rss", "AP News"},
                                          {"https://feeds.npr.org/1001/rss.xml", "NPR"}, {"https://feeds.bbci.co.uk/news/rss.xml", "BBC News"}};
   bool ok = false;
@@ -592,8 +594,9 @@ static void newsTask(void*) {
   }
   newsAt = ok ? millis() | 1 : millis() - 1500000;                 // didn't work: again in 5 minutes
   newsBusy = false;
-  vTaskDelete(nullptr);
 }
+// Task entry: newsTaskRun's locals are destroyed before the task deletes itself (deleting inside leaked them).
+static void newsTask(void* arg) { newsTaskRun(arg); vTaskDelete(nullptr); }
 void newsTick() {
   if (shelfSafeMode() || !mem.news || !staOK || newsBusy || histBusy || (newsAt && millis() - newsAt < 1800000)) return;   // (one secure fetch at a time)
   if (!tlsRoom("news")) { newsAt = millis() - 1500000; return; }                            // try again in 5 minutes
@@ -630,7 +633,7 @@ static bool pgClean(const String& t) {   // xkcd is mostly PG; skip the rare sal
     if (l.indexOf(w) >= 0) return false;
   return true;
 }
-static void dailyTask(void*) {
+static void dailyTaskRun(void* arg) {
   time_t lt = time(nullptr) + (time_t)shelfTzMin() * 60;
   struct tm tmv; gmtime_r(&lt, &tmv);
   char url[160];
@@ -665,8 +668,9 @@ static void dailyTask(void*) {
   dailyAt = (okH || okC) ? millis() | 1 : millis() - 3300000;   // retry in 30 min on failure
   if (okH && okC) dailyDay = tmv.tm_yday;
   dailyBusy = false;
-  vTaskDelete(nullptr);
 }
+// Task entry: dailyTaskRun's locals are destroyed before the task deletes itself (deleting inside leaked them).
+static void dailyTask(void* arg) { dailyTaskRun(arg); vTaskDelete(nullptr); }
 
 // ------------------------------------------------------------ Sunday comic
 // A real Sunday cartoon page: Winsor McCay's Little Nemo in Slumberland
@@ -695,7 +699,7 @@ bool sundayComicReady(char* title, size_t tMax) {
   }
   return ok;
 }
-static void sundayTask(void*) {
+static void sundayTaskRun(void* arg) {
   int week = sundayWeekKey();
   JsonDocument f;
   f["query"]["pages"][0]["title"] = true;
@@ -742,8 +746,9 @@ static void sundayTask(void*) {
   }
   if (!ok) Serial.println("[comic] Sunday page fetch failed (cached page, if any, stays)");
   sundayBusy = false;
-  vTaskDelete(nullptr);
 }
+// Task entry: sundayTaskRun's locals are destroyed before the task deletes itself (deleting inside leaked them).
+static void sundayTask(void* arg) { sundayTaskRun(arg); vTaskDelete(nullptr); }
 void sundayComicStart() {
   if (sundayBusy || !staOK || time(nullptr) < 1700000000) return;
   Preferences pr; int have = 0;
@@ -794,7 +799,7 @@ bool alertCopy(char* e, size_t eMax, char* h, size_t hMax, char* sev, size_t sMa
 }
 bool alertNew() { return alertIsNew; }
 void alertAck() { alertIsNew = false; }
-static void alertTask(void*) {
+static void alertTaskRun(void* arg) {
   float lat, lon;
   if (!wxLocation(lat, lon)) { lat = 39.77f; lon = -86.16f; }   // Indianapolis fallback
   char url[200];
@@ -825,8 +830,9 @@ static void alertTask(void*) {
     portENTER_CRITICAL(&newsMux); alertEvent[0] = 0; alertId[0] = 0; portEXIT_CRITICAL(&newsMux);
   }
   alertAt = millis() | 1; alertBusy = false;
-  vTaskDelete(nullptr);
 }
+// Task entry: alertTaskRun's locals are destroyed before the task deletes itself (deleting inside leaked them).
+static void alertTask(void* arg) { alertTaskRun(arg); vTaskDelete(nullptr); }
 void alertTick() {
   if (!staOK || alertBusy || histBusy || newsBusy || dailyBusy) return;
   if (alertAt && millis() - alertAt < 600000) return;            // every 10 min
@@ -882,7 +888,7 @@ static bool downloadBytes(const String& url, uint8_t** out, size_t* outLen) {
   if (sink.oom || wrote <= 0 || sink.len != (size_t)wrote) { free(sink.b); return false; }
   *out = sink.b; *outLen = sink.len; return true;
 }
-static void radarTask(void*) {
+static void radarTaskRun(void* arg) {
   float lat, lon;
   if (!wxLocation(lat, lon)) { lat = 39.77f; lon = -86.16f; }
   JsonDocument f; f["host"] = true; f["radar"]["past"][0]["time"] = true; f["radar"]["past"][0]["path"] = true;
@@ -954,8 +960,9 @@ static void radarTask(void*) {
   radarN = got;
   Serial.printf("[radar] %d frames\n", got);
   radarBusy = false;
-  vTaskDelete(nullptr);
 }
+// Task entry: radarTaskRun's locals are destroyed before the task deletes itself (deleting inside leaked them).
+static void radarTask(void* arg) { radarTaskRun(arg); vTaskDelete(nullptr); }
 void radarStart() {
   if (radarBusy || !staOK) return;
   radarBusy = true;

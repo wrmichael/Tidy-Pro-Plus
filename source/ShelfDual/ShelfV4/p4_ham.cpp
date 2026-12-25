@@ -747,7 +747,7 @@ static void fetchSat() {
   publish(HAM_SAT, L, ok ? stamp() : "fetch failed");
 }
 
-static void hamTask(void* arg) {
+static void hamTaskRun(void* arg) {
   int kind = (int)(intptr_t)arg;
   s_stage[kind] = "fetching"; s_stuckLogged[kind] = false; s_startAt[kind] = millis() | 1;
   switch (kind) {
@@ -761,8 +761,9 @@ static void hamTask(void* arg) {
   if (s_stuckLogged[kind]) Serial.printf("[ham] kind %d fetch finished after %u s\n", kind, (unsigned)(took / 1000));
   s_startAt[kind] = 0; s_stage[kind] = nullptr;
   s_busy[kind] = false;
-  vTaskDelete(nullptr);
 }
+// Task entry: hamTaskRun's locals are destroyed before the task deletes itself (deleting inside leaked them).
+static void hamTask(void* arg) { hamTaskRun(arg); vTaskDelete(nullptr); }
 void hamStart(int kind, bool force) {
   if (kind < 0 || kind >= HAM_KINDS || !staOK) return;
   if (!force && s_at[kind] && millis() - s_at[kind] < 60000) return;   // fresh enough
@@ -857,7 +858,7 @@ static String urlEncode(const String& v) {
   return out;
 }
 static StationVec s_channels;   // defined with channels file below
-static void radioTask(void*) {
+static void radioTaskRun(void* arg) {
   String q = s_radioQuery;
   Serial.printf("[radio] fetch %s: internal free %u largest %u\n", q.c_str(),
                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
@@ -914,8 +915,9 @@ static void radioTask(void*) {
   }
   Serial.printf("[radio] %s -> %u stations\n", q.c_str(), (unsigned)out.size());
   s_radioBusy = false;
-  vTaskDelete(nullptr);
 }
+// Task entry: radioTaskRun's locals are destroyed before the task deletes itself (deleting inside leaked them).
+static void radioTask(void* arg) { radioTaskRun(arg); vTaskDelete(nullptr); }
 static void radioStart(const String& q) {
   if (s_radioBusy || !staOK) return;
   s_radioQuery = q;
@@ -1031,7 +1033,7 @@ static void writeChannelsJson(File& cf, const StationVec& v) {
   }
   cf.print("]\n");
 }
-static void channelsTask(void*) {
+static void channelsTaskRun(void* arg) {
   // Fetch the latest list from GitHub, delete inactive/invalid channels
   // (bad entries, duplicates, streams that don't answer), save the pruned
   // list to SD, and show it.
@@ -1081,8 +1083,9 @@ static void channelsTask(void*) {
   Serial.printf("[radio] channels update %s (HTTP %d, %u bytes), %d removed\n",
                 ok ? "ok" : "FAILED", httpCode, (unsigned)sink.len, removed);
   s_radioBusy = false;
-  vTaskDelete(nullptr);
 }
+// Task entry: channelsTaskRun's locals are destroyed before the task deletes itself (deleting inside leaked them).
+static void channelsTask(void* arg) { channelsTaskRun(arg); vTaskDelete(nullptr); }
 void radioUpdateChannels() {
   if (s_radioBusy || !staOK) return;
   s_radioBusy = true;
@@ -1130,7 +1133,7 @@ void localFmLoad() {
   if (parseLocalFm(sink.buf ? sink.buf : "", sink.len))
     Serial.printf("[radio] local FM loaded from SD (%u bytes)\n", (unsigned)sink.len);
 }
-static void localFmTask(void*) {
+static void localFmTaskRun(void* arg) {
   const char* url = "https://raw.githubusercontent.com/wrmichael/Tidy-Pro-Plus/main/radio/local-fm.json";
   BigBodySink sink;
   int httpCode = fetchToPsram(url, sink, 20000);
@@ -1147,8 +1150,9 @@ static void localFmTask(void*) {
     s_radioVer++;
   }
   s_radioBusy = false;
-  vTaskDelete(nullptr);
 }
+// Task entry: localFmTaskRun's locals are destroyed before the task deletes itself (deleting inside leaked them).
+static void localFmTask(void* arg) { localFmTaskRun(arg); vTaskDelete(nullptr); }
 void localFmUpdate() {
   if (s_radioBusy || !staOK) return;
   s_radioBusy = true;

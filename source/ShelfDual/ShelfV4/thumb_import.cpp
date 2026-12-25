@@ -84,13 +84,14 @@ static void importShelf(const char* cat) {
   }
 }
 
-static void importTask(void*) {
+static void importTaskRun(void* arg) {
   for (int i = 0; CATS[i] && !errorMsg[0]; i++) importShelf(CATS[i]);
   setStatus(errorMsg[0] ? "" : "Done");
   if (copied) bumpArtGen();
   running = false;
-  vTaskDelete(nullptr);
 }
+// Task entry: importTaskRun's locals are destroyed before the task deletes itself (deleting inside leaked them).
+static void importTask(void* arg) { importTaskRun(arg); vTaskDelete(nullptr); }
 
 static String stateJson() {
   return String("{\"running\":") + (running ? "true" : "false") + ",\"status\":\"" + jsonEsc(status) + "\",\"error\":\"" + jsonEsc(errorMsg) +

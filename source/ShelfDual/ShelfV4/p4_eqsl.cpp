@@ -783,7 +783,7 @@ static bool processAdifCards(const String& adif, const String& user,
   }
   return true;
 }
-static void eqslTask(void*) {
+static void eqslTaskRun(void* arg) {
   s_run = true; s_stop = false;
   Preferences pr; String user, pass, qth;
   if (pr.begin("eqsl", true)) {
@@ -791,13 +791,13 @@ static void eqslTask(void*) {
     qth = pr.getString("qth", ""); pr.end();
   }
   user.trim(); qth.trim();   // password untouched: spaces/case may matter
-  if (!user.length() || !pass.length()) { s_status = "eQSL: set callsign + password in Settings"; s_run = false; vTaskDelete(nullptr); return; }
+  if (!user.length() || !pass.length()) { s_status = "eQSL: set callsign + password in Settings"; s_run = false; return; }
   mkdirs("/eQSL");
   int total = 0, got = 0, skipped = 0, failed = 0, repaired = 0;
   s_status = "eQSL: fetching inbox list...";
   String adif;
   int r = fetchInboxAdif(user, pass, qth, "", "all", adif);
-  if (r < 0) { s_run = false; vTaskDelete(nullptr); return; }
+  if (r < 0) { s_run = false; return; }
   if (r == 1) {
     processAdifCards(adif, user, pass, total, got, skipped, failed, repaired);
   } else {
@@ -821,10 +821,10 @@ static void eqslTask(void*) {
         s_status = "eQSL: fetching inbox " + String(label) + "...";
         String chunk;
         int rr = fetchInboxAdif(user, pass, qth, extra, label, chunk);
-        if (rr < 0) { s_run = false; vTaskDelete(nullptr); return; }
+        if (rr < 0) { s_run = false; return; }
         if (rr == 1) {
           if (!processAdifCards(chunk, user, pass, total, got, skipped, failed, repaired)) {
-            s_run = false; vTaskDelete(nullptr); return;
+            s_run = false; return;
           }
           if (sp == 0 || sp == 2) yearDone = true;
         }
@@ -836,8 +836,9 @@ static void eqslTask(void*) {
              String(repaired) + " repaired, " + String(failed) + " failed of " + String(total);
   Serial.printf("[eqsl] %s\n", s_status.c_str());
   s_run = false;
-  vTaskDelete(nullptr);
 }
+// Task entry: eqslTaskRun's locals are destroyed before the task deletes itself (deleting inside leaked them).
+static void eqslTask(void* arg) { eqslTaskRun(arg); vTaskDelete(nullptr); }
 void eqslStartDownload(bool force) {
   if (s_run) { eqslStopDownload(); return; }
   s_force = force;

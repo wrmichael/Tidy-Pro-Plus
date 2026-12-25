@@ -1125,7 +1125,7 @@ bool spkToneBusy() { return s_keyTone; }
 // s_keyTone was already false, so played Morse kept going after leaving.
 void spkToneStop() { s_keyTone = false; s_toneActive = false; s_toneGen++; }
 struct ToneJob { std::vector<int> segs; int freq; uint32_t gen; };
-static void toneTask(void* arg) {
+static void toneTaskRun(void* arg) {
   auto* job = (ToneJob*)arg;
   uint32_t gen = job->gen;   // captured at start: reading s_toneGen here races a later stop/start
   vTaskDelay(pdMS_TO_TICKS(50));   // let the player process the stop (codec rate back to 44.1k, src dropped)
@@ -1150,8 +1150,9 @@ static void toneTask(void* arg) {
   if (gen == s_toneGen) { s_toneActive = false; digitalWrite(PIN_AMP, LOW); }
   Serial.printf("[speaker] cw tone done gen %lu cur %lu\n", (unsigned long)gen, (unsigned long)s_toneGen);
   delete job;
-  vTaskDelete(nullptr);
 }
+// Task entry: toneTaskRun's locals are destroyed before the task deletes itself (deleting inside leaked them).
+static void toneTask(void* arg) { toneTaskRun(arg); vTaskDelete(nullptr); }
 void spkToneSegments(const std::vector<int>& segs, int freqHz) {
   Serial.printf("[speaker] cw tone segs %d freq %d ok %d muted %d vol %d\n",
                 (int)segs.size(), freqHz, (int)s_ok, (int)s_muted, s_vol);
@@ -1321,7 +1322,7 @@ static bool gmFetch(const String& fn, String& body) {   // binary-safe
   }
   return body.length() > 64;
 }
-static void gmDlTask(void*) {
+static void gmDlTaskRun(void* arg) {
   s_gmDlBusy = true; s_gmStatus = "downloading game music...";
   String idx; int got = 0;
   if (gmFetch("index.txt", idx)) {
@@ -1343,8 +1344,9 @@ static void gmDlTask(void*) {
   Serial.printf("[games] %s\n", s_gmStatus.c_str());
   s_gmDlBusy = false;
   if (got && gmEnabled() && !s_gameMusic) spkGameMusicStart();
-  vTaskDelete(nullptr);
 }
+// Task entry: gmDlTaskRun's locals are destroyed before the task deletes itself (deleting inside leaked them).
+static void gmDlTask(void* arg) { gmDlTaskRun(arg); vTaskDelete(nullptr); }
 void spkGameMusicStart() {
   if (!s_ok || s_muted || !gmEnabled() || s_gameMusic) return;
   std::vector<String> tunes = gmScan();

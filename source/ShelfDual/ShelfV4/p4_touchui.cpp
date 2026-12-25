@@ -899,7 +899,7 @@ static String vizFetch(const String& path) {
   }
   return body;
 }
-static void vizDlTask(void*) {
+static void vizDlTaskRun(void* arg) {
   vizDlBusy = true; vizDlStatus = "downloading visualizers...";
   String idx = vizFetch("index.txt");
   int got = 0;
@@ -919,8 +919,10 @@ static void vizDlTask(void*) {
   }
   vizDlStatus = got ? String("downloaded ") + got + " visualizers" : "visualizer download failed";
   Serial.printf("[viz] %s\n", vizDlStatus.c_str());
-  vizScan(); vizDlBusy = false; vTaskDelete(nullptr);
+  vizScan(); vizDlBusy = false;
 }
+// Task entry: vizDlTaskRun's locals are destroyed before the task deletes itself (deleting inside leaked them).
+static void vizDlTask(void* arg) { vizDlTaskRun(arg); vTaskDelete(nullptr); }
 static void vizMaybeDownload() {
   if (!vizPresets.empty() || vizDlBusy || WiFi.status() != WL_CONNECTED) return;
   xTaskCreatePinnedToCore(vizDlTask, "vizdl", 12288, nullptr, 1, nullptr, 0);

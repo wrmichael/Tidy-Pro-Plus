@@ -394,7 +394,7 @@ void otaReserveStack() {
   if (!otaStack) otaStack = (StackType_t*)heap_caps_malloc(16384, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   Serial.printf("[ota] stack reserve %s\n", otaStack ? "held (16 KB internal)" : "FAILED");
 }
-static void devTask(void* arg) {
+static void devTaskRun(void* arg) {
   bool install = arg != nullptr;
   if (install) devInstall(); else devCheck();
   Serial.printf("[ota] done, stack high-water free %u, internal free %u largest %u\n",
@@ -403,8 +403,9 @@ static void devTask(void* arg) {
                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
   devEndedAt = millis();
   devBusy = false;
-  vTaskDelete(nullptr);
 }
+// Task entry: devTaskRun's locals are destroyed before the task deletes itself (deleting inside leaked them).
+static void devTask(void* arg) { devTaskRun(arg); vTaskDelete(nullptr); }
 static void devStart(bool install) {
   if (devBusy) return;
   // static TCB/stack are reused: give the previous task a beat to finish deleting

@@ -168,15 +168,15 @@ static int opdsSearch(const String& q, std::vector<BookHit>& hits, int maxHits) 
 
 // ---- download task (kind: 0 LibriVox id, 1 Gutenberg id)
 static String s_dlId; static int s_dlKind = 0;
-static void dlTask(void*) {
+static void dlTaskRun(void* arg) {
   s_busy = true;
   if (s_dlKind == 0) {
     s_status = "LibriVox: fetching chapter list...";
     String body;
     String url = "https://librivox.org/api/feed/audiobooks/?id=" + s_dlId + "&extended=1&format=json";
-    if (httpsGet(url, body, 2 * 1024 * 1024) != 200) { s_status = "LibriVox: catalog fetch failed"; s_busy = false; vTaskDelete(nullptr); return; }
+    if (httpsGet(url, body, 2 * 1024 * 1024) != 200) { s_status = "LibriVox: catalog fetch failed"; s_busy = false; return; }
     JsonDocument doc(&psAlloc);
-    if (deserializeJson(doc, body)) { s_status = "LibriVox: bad catalog data"; s_busy = false; vTaskDelete(nullptr); return; }
+    if (deserializeJson(doc, body)) { s_status = "LibriVox: bad catalog data"; s_busy = false; return; }
     JsonObject book = doc["books"][0];
     String title = safeName(book["title"] | "audiobook");
     String dir = "/Books/LibriVox/" + title;
@@ -236,8 +236,10 @@ static void dlTask(void*) {
     }
   }
   Serial.printf("[books] %s\n", s_status.c_str());
-  s_busy = false; vTaskDelete(nullptr);
+  s_busy = false;
 }
+// Task entry: dlTaskRun's locals are destroyed before the task deletes itself (deleting inside leaked them).
+static void dlTask(void* arg) { dlTaskRun(arg); vTaskDelete(nullptr); }
 static bool startDl(int kind, const String& id) {
   if (s_busy || !id.length()) return false;
   s_dlKind = kind; s_dlId = id;
@@ -285,7 +287,7 @@ bool booksSearchResult(int i, String& id, String& title, String& author, String&
   if (i < 0 || i >= (int)s_hits.size()) return false;
   id = s_hits[i].id; title = s_hits[i].title; author = s_hits[i].author; extra = s_hits[i].extra; return true;
 }
-static void searchTask(void*) {
+static void searchTaskRun(void* arg) {
   s_hits.clear();
   String body;
   if (s_searchKind == 0) {
@@ -330,7 +332,7 @@ static void searchTask(void*) {
         s_status = String("Gutenberg search failed (") +
                    (code == -3 ? "timed out" : code == -2 ? "result too big" : code == -1 ? "no connection" : "HTTP " + String(code)) +
                    ") - tap Search Gutenberg to retry";
-        s_searchBusy = false; vTaskDelete(nullptr); return;
+        s_searchBusy = false; return;
       }
     }
   }
@@ -338,8 +340,9 @@ static void searchTask(void*) {
   else s_status = String(s_searchKind ? "Gutenberg" : "LibriVox") + ": " + String(s_hits.size()) + " results for " + s_searchQ;
   Serial.printf("[books] %s\n", s_status.c_str());
   s_searchBusy = false;
-  vTaskDelete(nullptr);
 }
+// Task entry: searchTaskRun's locals are destroyed before the task deletes itself (deleting inside leaked them).
+static void searchTask(void* arg) { searchTaskRun(arg); vTaskDelete(nullptr); }
 void booksSearchStart(int kind, const String& q) {
   if (s_searchBusy) return;
   s_searchKind = kind; s_searchQ = q; s_searchBusy = true;
