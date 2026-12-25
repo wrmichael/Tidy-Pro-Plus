@@ -167,6 +167,26 @@ browser on the same network. From there you can:
 - **Settings pages** for Wi-Fi, SMB shares, eQSL, DX cluster, visualizers
   and more; a **log page** (`/log`, raw `/api/log`, `?prev=1` for the previous run) shows the SD serial/IDF log including the crash report and end of the last run.
 - **Update page** (`/update`) for firmware updates (see §16).
+- **Radio, books and reading** (links under *Tools* in the side menu):
+  - **`/radio`:** the same lists as the Radio/SWL screen (Channels from the
+    SD card, Shortwave, Popular, News, … and name search). Each station
+    plays **on the board** speaker or **here** in your browser. Pause/play,
+    Stop and the volume control work the board speaker. *Update channels*
+    downloads the latest channels list to the SD card.
+  - **`/books`:** search LibriVox and Project Gutenberg, download to the
+    SD card, play audiobooks on the board (they resume), and *Read*
+    Gutenberg texts.
+  - **`/read`:** reads Gutenberg books in the browser, page by page. The
+    page is shared with the board's reader. *Read aloud* has two modes:
+    - **On the board speaker:** the same voice as the touch screen, with a
+      choice of US, British, Australian or Indian English. The spoken line
+      is highlighted and pages turn by themselves.
+    - **In this browser:** your device's own voices, with a speed control.
+
+    Stop reading remembers the sentence; *Read aloud* continues from it.
+    *Restart* (tap twice) goes back to the start of the book.
+  - **`/speaker`** (speaker on/off, volume) and **`/websdr`** (KiwiSDR
+    relay setup).
 
 Large libraries: give uploads time, and prefer folder upload over thousands
 of single files. If the web page seems stuck, wait — the device reaps idle
@@ -289,8 +309,16 @@ Premium account and is being considered; nothing to configure today.)
 
 - **LibriVox** audiobooks and **Project Gutenberg** ebooks: search and
   download on-device (Gutenberg via its OPDS catalogue).
-- **Read-aloud:** direct online text-to-speech reads book text through the
-  speaker; no PC relay needed.
+- **Read aloud** (Gutenberg texts in the reader). Online text-to-speech reads
+  the page through the speaker; no PC relay is needed.
+  - The line being spoken is highlighted, and pages turn by themselves.
+  - **Stop reading** remembers the sentence; **Continue** carries on from it.
+  - **Restart** (tap twice: *Sure?*) reads from the beginning.
+  - Each book keeps its own place, also across restarts.
+  - **Settings → Audio → Read aloud voice:** US, British, Australian or
+    Indian English. The online voice has no speed setting; the web page's
+    browser mode does (see §5, `/read`).
+- **On the web:** `/books` and `/read` (§5) do the same from a phone or PC.
 
 ## 11. Weather, news and daily cards
 

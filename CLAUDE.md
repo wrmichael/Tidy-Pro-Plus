@@ -125,11 +125,17 @@ ARDUINO_CLI=<arduino-cli> ARDUINO_CONFIG=<arduino-cli.yaml> bash tools/build-p4.
     order, with no retries or shuffle.
 - **The P4 has no H.264 or AVIF decoding.** The web app is patched to send
   JPEG photos and MJPEG video (`tools/patch_p4_www.py`).
-- **The Shelf's web pages** (the prebuilt app) cover files, uploads, PDFs and
-  settings.
-  - Internet radio, shortwave channels, LibriVox and Read aloud are
-    touch-screen only.
-  - `/speaker` is a small page that shows mute, volume and what's playing.
+- **The Shelf's web pages.** The prebuilt app covers files, uploads, PDFs and
+  settings. The firmware serves its own P4 pages:
+  - `/radio` and `/read` (`p4_webmedia.cpp`), `/books` (`p4_books.cpp`),
+    `/speaker` and `/websdr` (`api_files.cpp`).
+  - New page routes must also be added to `ShelfHandler::canHandle` in
+    `main.cpp`.
+  - The side-menu links come from an `app.js` patch in
+    `tools/patch_p4_www.py`. The published image
+    `shelf/ota/shelf-p4-dual-www.bin.gz` already has it, and is flashed to
+    the `www` partition at `0xE00000`.
+  - `mklittlefs` needs forward-slash paths.
 
 ## Commits and releases
 

@@ -2548,10 +2548,7 @@ static void drawReader() {
 }
 // Each book keeps its own page and read-aloud spot (NVS keys <= 15 chars: 'o'/'a' + 8 hex of a hash of
 // the path); "file"/"off" stay for the last book, as before.
-static String readerKey(char kind) {
-  uint32_t h = 2166136261u; for (size_t i = 0; i < readerFile.length(); i++) { h ^= (uint8_t)readerFile[i]; h *= 16777619u; }
-  char k[12]; snprintf(k, sizeof k, "%c%08x", kind, (unsigned)h); return k;
-}
+static String readerKey(char kind) { return readerPosKey(kind, readerFile); }
 static void readerSave() { Preferences pr; if (pr.begin("reader",false)) { pr.putString("file",readerFile); pr.putUInt("off",readerOff);
   pr.putUInt(readerKey('o').c_str(), readerOff); pr.putUInt(readerKey('a').c_str(), raPos); pr.end(); } }
 static void readerLoad() {
@@ -2563,47 +2560,14 @@ static void readerLoad() {
   if (pr.isKey(ka.c_str())) raPos = pr.getUInt(ka.c_str(), UINT32_MAX);
   pr.end();
 }
-static String raAccent() { String v = "en"; Preferences pr; if (pr.begin("shelfui", true)) { v = pr.getString("ttsacc", "en"); pr.end(); } return v; }
-// Speak the page shown from byte 'from': pieces of up to ~170 spoken characters (the TTS limit is 200),
-// cut after a sentence where there is one, else at a space. Google Translate's public translate_tts
-// endpoint returns MP3; tl picks the accent (en, en-GB, en-AU, en-IN). It has no speed control.
+static String raAccent() { return ttsAccent(); }
+// Speak the page shown from byte 'from' (pieces built by ttsBuild in p4_books.cpp, shared with the web reader).
 static bool raStart(uint32_t from) {
   if (from < readerOff || from >= readerNextOff) from = readerOff;
   String raw = readerChunk(from, (int)(readerNextOff - from));
-  raChunks.clear(); std::vector<String> urls;
-  String tl = raAccent();
-  const char* hex = "0123456789ABCDEF";
-  size_t i = 0;
-  while (i < raw.length() && urls.size() < 40) {
-    String clean; bool lastSpace = true; size_t j = i, cutRaw = 0, cutClean = 0, spRaw = 0, spClean = 0;
-    while (j < raw.length() && clean.length() < 170) {
-      char c = raw[j++];
-      if (c == '_' || c == '*' || c == '#') continue;
-      if ((uint8_t)c < 32 || c == '\t') c = ' ';
-      if (c == ' ' && lastSpace) continue;
-      clean += c; lastSpace = c == ' ';
-      if (c == ' ') {
-        spRaw = j; spClean = clean.length();
-        if (clean.length() >= 2 && strchr(".!?", clean[clean.length() - 2])) { cutRaw = j; cutClean = clean.length(); }
-      }
-    }
-    if (j < raw.length()) {                      // more on this page: cut at a good place
-      if (cutRaw && cutClean >= 60) { j = cutRaw; clean.remove(cutClean); }
-      else if (spRaw) { j = spRaw; clean.remove(spClean); }
-    }
-    clean.trim();
-    if (clean.length()) {
-      String enc;
-      for (size_t k = 0; k < clean.length(); k++) {
-        uint8_t c = clean[k];
-        if (isalnum(c) || c == '.' || c == ',' || c == '\'' || c == '-' || c == '!' || c == '?') enc += (char)c;
-        else { enc += '%'; enc += hex[c >> 4]; enc += hex[c & 15]; }
-      }
-      urls.push_back("https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=" + tl + "&q=" + enc);
-      raChunks.push_back({from + (uint32_t)i, from + (uint32_t)j});
-    }
-    i = j;
-  }
+  raChunks.clear(); std::vector<String> urls; std::vector<TtsSpan> spans;
+  ttsBuild(raw, from, urls, spans);
+  for (auto& sp : spans) raChunks.push_back({sp.s, sp.e});
   if (urls.empty()) return false;
   spkPlayUrls(urls, "Read aloud");
   raOn = true; raEndsSeen = spkListEnds(); raStartedAt = millis() | 1;

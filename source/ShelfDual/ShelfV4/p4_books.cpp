@@ -250,10 +250,11 @@ static bool startDl(int kind, const String& id) {
 static const char BOOKS_PAGE[] PROGMEM = R"HTML(<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>
 <title>The Shelf - books</title>
 <body style='font:16px/1.5 system-ui,sans-serif;background:#241B2F;color:#F0E9E3;max-width:760px;margin:24px auto;padding:0 16px'>
+<nav style='margin-bottom:8px'><a href='/' style='color:#7EE8D8;margin-right:14px'>The Shelf</a><a href='/radio' style='color:#7EE8D8;margin-right:14px'>Radio</a><a href='/books' style='color:#7EE8D8;margin-right:14px'>Books</a><a href='/read' style='color:#7EE8D8'>Read</a></nav>
 <h2 style='font-family:Georgia,serif'>Free library books</h2>
 <p><b>LibriVox</b> audiobooks (public domain, read by volunteers) download chapter
 MP3s to Books/LibriVox and play on the speaker with resume. <b>Project Gutenberg</b>
-texts download to Books/Gutenberg for the on-screen reader.</p>
+texts download to Books/Gutenberg: read them on the board's screen or on the <a href='/read' style='color:#7EE8D8'>Read</a> page, with read aloud.</p>
 <p><input id=q size=34 placeholder='title or author'> <button id=lv>Search LibriVox</button>
 <button id=pg>Search Gutenberg</button></p>
 <p id=stat></p><div id=res></div>
@@ -271,12 +272,56 @@ async function poll(){const j=await(await fetch('/api/books/status')).json();sta
  if(j.busy)setTimeout(poll,3000);else localBooks();}
 async function localBooks(){const j=await(await fetch('/api/books/local')).json();
  local.innerHTML=j.map(b=>'<p>'+b.name+' <small>'+b.extra+'</small> '+
-  (b.kind=='lv'?'<button onclick="play(\''+b.path.replace(/'/g,"\\'")+'\')">Play / resume</button>':'')+'</p>').join('')||'None yet.';}
+  (b.kind=='lv'?'<button onclick="play(\''+b.path.replace(/'/g,"\\'")+'\')">Play / resume</button>':'<a href="/read?book='+encodeURIComponent(b.path)+'"><button>Read</button></a>')+'</p>').join('')||'None yet.';}
 async function play(p){await fetch('/api/books/play?dir='+encodeURIComponent(p),{method:'POST'});
  stat.textContent='Playing on the speaker (resumes where you left off).';}
 lv.onclick=()=>search('lv');pg.onclick=()=>search('pg');localBooks();poll();
 </script></body>)HTML";
 
+
+// ---- read aloud pieces + saved reading positions (shared by the touch reader and /read)
+String ttsAccent() { String v = "en"; Preferences pr; if (pr.begin("shelfui", true)) { v = pr.getString("ttsacc", "en"); pr.end(); } return v; }
+size_t ttsBuild(const String& raw, uint32_t base, std::vector<String>& urls, std::vector<TtsSpan>& spans, size_t maxPieces) {
+  String tl = ttsAccent();
+  const char* hex = "0123456789ABCDEF";
+  size_t i = 0, pieces = 0;
+  while (i < raw.length() && pieces < maxPieces) {
+    String clean; bool lastSpace = true; size_t j = i, cutRaw = 0, cutClean = 0, spRaw = 0, spClean = 0;
+    while (j < raw.length() && clean.length() < 170) {
+      char c = raw[j++];
+      if (c == '_' || c == '*' || c == '#') continue;
+      if ((uint8_t)c < 32 || c == '\t') c = ' ';
+      if (c == ' ' && lastSpace) continue;
+      clean += c; lastSpace = c == ' ';
+      if (c == ' ') {
+        spRaw = j; spClean = clean.length();
+        if (clean.length() >= 2 && strchr(".!?", clean[clean.length() - 2])) { cutRaw = j; cutClean = clean.length(); }
+      }
+    }
+    if (j < raw.length()) {                      // more text: cut at a good place
+      if (cutRaw && cutClean >= 60) { j = cutRaw; clean.remove(cutClean); }
+      else if (spRaw) { j = spRaw; clean.remove(spClean); }
+    }
+    clean.trim();
+    if (clean.length()) {
+      String enc;
+      for (size_t k = 0; k < clean.length(); k++) {
+        uint8_t c = clean[k];
+        if (isalnum(c) || c == '.' || c == ',' || c == '\'' || c == '-' || c == '!' || c == '?') enc += (char)c;
+        else { enc += '%'; enc += hex[c >> 4]; enc += hex[c & 15]; }
+      }
+      urls.push_back("https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=" + tl + "&q=" + enc);
+      spans.push_back({base + (uint32_t)i, base + (uint32_t)j});
+      pieces++;
+    }
+    i = j;
+  }
+  return i;
+}
+String readerPosKey(char kind, const String& path) {
+  uint32_t h = 2166136261u; for (size_t i = 0; i < path.length(); i++) { h ^= (uint8_t)path[i]; h *= 16777619u; }
+  char k[12]; snprintf(k, sizeof k, "%c%08x", kind, (unsigned)h); return k;
+}
 
 // ---- on-screen search (same catalogs as the web page)
 bool booksBusy() { return s_busy; }

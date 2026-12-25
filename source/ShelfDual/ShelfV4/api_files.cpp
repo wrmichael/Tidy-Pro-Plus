@@ -916,6 +916,7 @@ $('go').onclick=async()=>{stopped=false;$('go').disabled=true;$('stop').disabled
 bool handleFilesApi(AsyncWebServerRequest* r, const String& url, WebRequestMethod m) {
 #if defined(SHELF_P4)
   if (handleBooksApi(r, url, m)) return true;
+  if (handleWebMediaApi(r, url, m)) return true;   // /radio, /read (p4_webmedia.cpp)
 #endif
   // the version label under "Check for updates" and in About (The Shelf's app.js asks for this)
   if (url == "/api/app/current" && m == HTTP_GET) {
@@ -1025,6 +1026,24 @@ bool handleFilesApi(AsyncWebServerRequest* r, const String& url, WebRequestMetho
     File f = store->open("/Logs/" + best, FILE_READ);
     if (!f) { r->send(404, "text/plain", "Log file unreadable."); return true; }
     size_t size = f.size();
+    // ?off=N[&len=M]: raw piece of the log (M up to 48 KB), size in X-Log-Size, so the whole
+    // file can be fetched over Wi-Fi in parts - head+tail hides hours of a long run.
+    if (url == "/api/log" && r->hasParam("off")) {
+      size_t off = (size_t)r->getParam("off")->value().toInt();
+      size_t len = r->hasParam("len") ? (size_t)r->getParam("len")->value().toInt() : 49152;
+      if (len == 0 || len > 49152) len = 49152;
+      if (off > size) off = size;
+      if (len > size - off) len = size - off;
+      String chunk; chunk.reserve(len + 1);
+      char cb[1024]; int n; f.seek(off);
+      while (len && (n = f.read((uint8_t*)cb, std::min<size_t>(sizeof cb, len))) > 0) { chunk.concat(cb, n); len -= n; }
+      f.close();
+      AsyncWebServerResponse* resp = r->beginResponse(200, "text/plain; charset=utf-8", chunk);
+      resp->addHeader("X-Log-Size", String((unsigned)size));
+      resp->addHeader("X-Log-Name", best);
+      r->send(resp);
+      return true;
+    }
     const size_t HEAD = 8192, TAIL = 57344;
     String body; body.reserve(HEAD + TAIL + 512);
     extern const char* crashLastText();

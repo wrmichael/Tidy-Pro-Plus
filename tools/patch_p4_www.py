@@ -162,6 +162,13 @@ PATCHES = {
          "    db.hidden = state.files.length === 0;\n"
          "    db.textContent = 'Delete all (' + state.files.length + ')';\n"
          "    db.title = 'Delete every file on this shelf (asks you to type DELETE)'; }"),
+        # Links to the P4 firmware's own pages (p4_webmedia.cpp / p4_books.cpp) under Tools.
+        ("    item.addEventListener('click', () => selectTool(tool.key));\n    nav.appendChild(item);\n  });\n}",
+         "    item.addEventListener('click', () => selectTool(tool.key));\n    nav.appendChild(item);\n  });\n"
+         "  [['Radio + shortwave', '/radio', '#FFE066'], ['Books (LibriVox)', '/books', '#E8A0FF'], ['Read + read aloud', '/read', '#7EE8D8']].forEach(([label, href, color]) => {\n"
+         "    const a = document.createElement('a'); a.className = 'shelf-item'; a.href = href; a.style.textDecoration = 'none'; a.style.color = 'inherit';\n"
+         "    a.style.setProperty('--cat-color', color); a.innerHTML = `<span class=\"swatch\"></span><span class=\"label\">${label}</span>`;\n"
+         "    nav.appendChild(a);\n  });\n}"),
     ],
     'board.js.gz': [
         ("// The Shelf for Heltec V4 (and V3): small touches on top of The Shelf's own page.",
@@ -264,6 +271,7 @@ def main():
         board = gzip.open(os.path.join(y, 'board.js.gz'), 'rt', encoding='utf-8').read()
         assert 'shared\\/(Pictures|eQSL)' in board and 'Could not load this picture' in board
         assert 'deleteAllBtn' in app and 'delete-all' in app
+        assert "'/radio'" in app and "'/read'" in app
         assert 'Waveshare ESP32-P4 7in' in board and 'running on a Heltec' not in board
         with open(dst, 'wb') as f:
             f.write(gzip.compress(open(out, 'rb').read(), 9, mtime=0))
