@@ -205,7 +205,7 @@ static bool writeRegion(const Region & r, uint32_t & doneAll, uint32_t totalAll)
 
 struct Job { bool withShelf, autoPins; };
 
-static void cloneTask(void * a)
+static void cloneTaskRun(void * a)
 {
   Job job = *(Job *)a; delete (Job *)a;
 #if CONFIG_SPIRAM_MODE_OCT
@@ -266,8 +266,9 @@ static void cloneTask(void * a)
   U.end();
   if (job.autoPins) { pinMode(CLONE_RST, INPUT); pinMode(CLONE_IO0, INPUT); }
   gOk = ok; gDone = true; gBusy = false; gPct = ok ? 100 : -1;
-  vTaskDelete(nullptr);
 }
+// Task entry: cloneTaskRun's locals are destroyed before the task deletes itself (deleting inside leaked them).
+static void cloneTask(void* a) { cloneTaskRun(a); vTaskDelete(nullptr); }
 
 bool start(bool withShelf, bool autoPins)
 {
