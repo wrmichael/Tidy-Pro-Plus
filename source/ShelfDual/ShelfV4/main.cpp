@@ -716,8 +716,63 @@ static String sanitizeHost(String h) {
   return o;
 }
 
+// GET /screenshot (also /api/board/screenshot): the panel as a 1024x600 BMP,
+// for checking screens remotely through the read-only relay (Wayne, 2026-12-30).
+// Snapshot copies the scanned-out buffer under drawLock into PSRAM, then streams
+// RGB565->BGR24 bottom-up; the lock is never held while sending.
+static bool handleScreenshot(AsyncWebServerRequest* r) {
+#if defined(SHELF_P4)
+  if (!p4lcd::realFb) { sendErr(r, 503, "Screen not up yet"); return true; }
+  const size_t px = (size_t)p4lcd::W * p4lcd::H;
+  auto snap = std::shared_ptr<uint16_t>(
+      (uint16_t*)heap_caps_malloc(px * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
+      [](uint16_t* q) { heap_caps_free(q); });
+  if (!snap) { sendErr(r, 503, "No PSRAM for screenshot"); return true; }
+  { std::lock_guard<std::recursive_mutex> g(p4lcd::drawLock());
+    memcpy(snap.get(), p4lcd::realFb, px * 2); }
+  struct Shot { std::shared_ptr<uint16_t> snap; size_t pos = 0; };
+  auto st = std::make_shared<Shot>(); st->snap = snap;
+  const uint32_t rowBytes = p4lcd::W * 3, imgBytes = rowBytes * p4lcd::H, total = 54 + imgBytes;
+  auto fill = [st, total](uint8_t* out, size_t maxLen, size_t) -> size_t {
+    size_t n = 0;
+    while (n < maxLen && st->pos < total) {
+      if (st->pos < 54) {                       // BMP + DIB header
+        uint8_t h[54] = {0};
+        h[0] = 'B'; h[1] = 'M';
+        auto put32 = [&](int o, uint32_t v) { memcpy(h + o, &v, 4); };
+        auto put16 = [&](int o, uint16_t v) { memcpy(h + o, &v, 2); };
+        put32(2, total); put32(10, 54); put32(14, 40);
+        put32(18, p4lcd::W); put32(22, p4lcd::H);   // positive height: bottom-up
+        put16(26, 1); put16(28, 24); put32(34, p4lcd::W * 3 * p4lcd::H);
+        size_t k = std::min(maxLen - n, 54 - st->pos);
+        memcpy(out + n, h + st->pos, k); st->pos += k; n += k;
+      } else {
+        size_t off = st->pos - 54;              // byte offset in pixel data
+        int row = p4lcd::H - 1 - (int)(off / (p4lcd::W * 3));
+        int col = (int)((off % (p4lcd::W * 3)) / 3), ch = (int)(off % 3);
+        uint16_t v = st->snap.get()[(size_t)row * p4lcd::W + col];
+        uint8_t b = (uint8_t)((v & 0x1F) << 3), g = (uint8_t)(((v >> 5) & 0x3F) << 2), rr = (uint8_t)(((v >> 11) & 0x1F) << 3);
+        out[n++] = ch == 0 ? b : ch == 1 ? g : rr;
+        st->pos++;
+      }
+    }
+    return n;
+  };
+  AsyncWebServerResponse* res = r->beginResponse("image/bmp", total, fill);
+  res->addHeader("Cache-Control", "no-store");
+  res->addHeader("Content-Disposition", "inline; filename=\"shelf.bmp\"");
+  r->send(res);
+  Serial.printf("[shelf] screenshot sent (%u bytes)\n", (unsigned)total);
+  return true;
+#else
+  sendErr(r, 501, "Screenshot is P4-only");
+  return true;
+#endif
+}
+
 // Board settings for the little setup page at /board/
 bool handleBoardApi(AsyncWebServerRequest* r, const String& url, WebRequestMethod m) {
+  if ((url == "/screenshot" || url == "/api/board/screenshot") && m == HTTP_GET) return handleScreenshot(r);
   if (!url.startsWith("/api/board/")) return false;
   if (handleLocationApi(r, url, m)) return true;   // (its own GET and POST; api_tools.cpp)
   if (url == "/api/board/info") {
@@ -841,7 +896,7 @@ class ShelfHandler : public AsyncWebHandler {
   bool canHandle(AsyncWebServerRequest* r) const override {
     const String& u = r->url();
     return u.startsWith("/api/") || u.startsWith("/shared/") || u.startsWith("/play/") || u.startsWith("/data-files/") ||
-           u == "/" || u == "/index.html" || u == "/update" || u == "/smb" || u == "/upload-folder" || u == "/log" || u == "/speaker" || u == "/websdr" || u == "/books"
+           u == "/" || u == "/index.html" || u == "/update" || u == "/smb" || u == "/upload-folder" || u == "/log" || u == "/speaker" || u == "/websdr" || u == "/books" || u == "/screenshot"
 #if defined(SHELF_P4)
            || u == "/radio" || u == "/read" || u == "/media.css"   // p4_webmedia.cpp
 #endif
@@ -930,7 +985,7 @@ class ShelfHandler : public AsyncWebHandler {
     // normal free heap, so every chunk got a 503 after its bytes were saved)
     // is what dropped folder uploads partway.
     if (ESP.getFreeHeap() < 24 * 1024 && ESP.getMaxAllocHeap() < 8 * 1024 &&
-        url != "/api/board/info" && url != "/log" && url != "/api/log" &&
+        url != "/api/board/info" && url != "/log" && url != "/api/log" && url != "/screenshot" && url != "/api/board/screenshot" &&
         url != "/api/upload-chunk" && url != "/api/upload-status" && url != "/upload-folder" &&
         url != "/update" && !url.startsWith("/api/board/update/") &&
         !url.startsWith("/shared/")) {   // playback streams are stream-capped; 503-ing them reads as "music broken"
