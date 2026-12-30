@@ -1,6 +1,6 @@
 # Tidy Pro Plus — ESP32-P4 7″ Touch Board Manual
 
-**Version covered: TidyOS Pro 3.6.91 / The Shelf 1.22.65**
+**Version covered: TidyOS Pro 3.6.92 / The Shelf 1.22.66**
 
 > **By Charles KD8WKY** — original Tidy Pro Plus / TidyOS Pro / The Shelf.
 > **Additional enhancements by AC9HP** — the P4 Shelf expansion described here
@@ -383,8 +383,12 @@ Whack-a-Pig, Centipede, Star Defender, Sokoban, Reversi, Tic-Tac-Toe,
 Dice Yahtzee, Hangman, Flappy, Bomber, Doodle Hop, Pig Hop (flying pig:
 road, a safe REST break, then the river to the sty pens; 2 flights per
 level skip ahead 3 rows, but hawks swoop at a flying pig — steer clear),
-Truck Haul (top-down semi: hold a finger to steer, Gear +/− shifts 1–5
-for speed, dodge traffic, near misses pay +25, three crashes end the haul).
+Truck Haul (armed top-down semi, Spy-Hunter style: hold a finger to
+steer, Gear +/− shifts 1–5 up to 115 mph, FIRE twin guns, MSL homing
+missiles, OIL slicks spin out tailgaters, SMOKE screens shake bandit
+cars that hunt your lane; near misses +25, kills +150/+250, ammo
+reloads as your score climbs, three crashes end the haul; its own
+original spy-haul riff plays).
 
 Every game opens on a **splash screen** (title, artwork, how to play,
 best score, Play / Scores / Close), ends on a **game-over screen**
@@ -527,7 +531,7 @@ screen edges at boot.
 
 ## 18. Known limits
 
-Honest status as of 3.6.91 / Shelf 1.22.65:
+Honest status as of 3.6.92 / Shelf 1.22.66:
 
 - **SMB shares** are host-tested against Samba; **real Windows shares are
   not yet confirmed** on hardware. Read-only only.
@@ -555,6 +559,6 @@ Honest status as of 3.6.91 / Shelf 1.22.65:
   (Open-Meteo, NOAA SWPC, Radio Browser, RainViewer, LibriVox, Project
   Gutenberg, eQSL.cc, SomaFM and the stations themselves).
 
-*Manual for TidyOS Pro 3.6.91 / The Shelf 1.22.65 on the Waveshare
+*Manual for TidyOS Pro 3.6.92 / The Shelf 1.22.66 on the Waveshare
 ESP32-P4-WIFI6-Touch-LCD-7B. If the device disagrees with this manual,
 believe the device and file an issue.*
