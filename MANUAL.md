@@ -1,6 +1,6 @@
 # Tidy Pro Plus — ESP32-P4 7″ Touch Board Manual
 
-**Version covered: TidyOS Pro 3.6.92 / The Shelf 1.22.66**
+**Version covered: TidyOS Pro 3.6.93 / The Shelf 1.22.67**
 
 > **By Charles KD8WKY** — original Tidy Pro Plus / TidyOS Pro / The Shelf.
 > **Additional enhancements by AC9HP** — the P4 Shelf expansion described here
@@ -385,10 +385,13 @@ road, a safe REST break, then the river to the sty pens; 2 flights per
 level skip ahead 3 rows, but hawks swoop at a flying pig — steer clear),
 Truck Haul (armed top-down semi, Spy-Hunter style: hold a finger to
 steer, Gear +/− shifts 1–5 up to 115 mph, FIRE twin guns, MSL homing
-missiles, OIL slicks spin out tailgaters, SMOKE screens shake bandit
-cars that hunt your lane; near misses +25, kills +150/+250, ammo
-reloads as your score climbs, three crashes end the haul; its own
-original spy-haul riff plays).
+missiles; black bandit cars chase you from behind — OIL slicks spin
+them out, SMOKE screens blind them so they drop back, and gears 4–5
+outrun them; near misses +25, kills +150/+250, ammo reloads as your
+score climbs, three crashes end the haul; its own original spy-haul
+riff downloads to SD and plays. SAVE HAUL keeps your score, lives,
+gear and ammo — CONTINUE on the splash screen resumes it, NEW HAUL
+starts over; closing the game mid-haul saves automatically).
 
 Every game opens on a **splash screen** (title, artwork, how to play,
 best score, Play / Scores / Close), ends on a **game-over screen**
@@ -531,7 +534,7 @@ screen edges at boot.
 
 ## 18. Known limits
 
-Honest status as of 3.6.92 / Shelf 1.22.66:
+Honest status as of 3.6.93 / Shelf 1.22.67:
 
 - **SMB shares** are host-tested against Samba; **real Windows shares are
   not yet confirmed** on hardware. Read-only only.
@@ -559,6 +562,6 @@ Honest status as of 3.6.92 / Shelf 1.22.66:
   (Open-Meteo, NOAA SWPC, Radio Browser, RainViewer, LibriVox, Project
   Gutenberg, eQSL.cc, SomaFM and the stations themselves).
 
-*Manual for TidyOS Pro 3.6.92 / The Shelf 1.22.66 on the Waveshare
+*Manual for TidyOS Pro 3.6.93 / The Shelf 1.22.67 on the Waveshare
 ESP32-P4-WIFI6-Touch-LCD-7B. If the device disagrees with this manual,
 believe the device and file an issue.*

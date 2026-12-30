@@ -1291,6 +1291,7 @@ uint32_t spkChanged() { return s_changed; }
 // back to built-in beeps.
 static volatile bool s_gmDlBusy = false;
 static String s_gmStatus;
+static String s_gmWant;   // specific tune requested (Truck: spyhaul.mid) - play it once downloaded
 static volatile int s_gmEnabled = -1;   // cached: draw code must never open NVS
 static bool gmEnabled() { if (s_gmEnabled < 0) { Preferences pr; s_gmEnabled = 1;
   if (pr.begin("games", true)) { s_gmEnabled = pr.getBool("music", true) ? 1 : 0; pr.end(); } }
@@ -1343,7 +1344,10 @@ static void gmDlTaskRun(void* arg) {
   s_gmStatus = got ? String("game music: ") + got + " tunes on SD" : "game music download failed - beeps only";
   Serial.printf("[games] %s\n", s_gmStatus.c_str());
   s_gmDlBusy = false;
-  if (got && gmEnabled() && !s_gameMusic) spkGameMusicStart();
+  if (got && gmEnabled() && s_gmWant.length()) {   // requested tune just landed: play THAT one
+    String want = s_gmWant; s_gmWant = "";
+    spkGameMusicPlay(want.c_str());
+  } else if (got && gmEnabled() && !s_gameMusic) spkGameMusicStart();
 }
 // Task entry: gmDlTaskRun's locals are destroyed before the task deletes itself (deleting inside leaked them).
 static void gmDlTask(void* arg) { gmDlTaskRun(arg); vTaskDelete(nullptr); }
@@ -1366,11 +1370,23 @@ void spkGameMusicPlay(const char* file) {
   String path = String("/Games/music/") + file;
   std::vector<String> tunes = gmScan();
   bool have = false; for (auto& t : tunes) if (t == path) have = true;
-  if (!have) { spkGameMusicStart(); return; }   // downloads the set, plays something
+  if (!have) {
+    // Missing tune (e.g. spyhaul.mid added after the classical set was
+    // already on SD): download the set even though other tunes exist -
+    // spkGameMusicStart() alone never fetched it and played random
+    // classical instead (Wayne 2026-12-30: canon-in-d in Truck Haul).
+    s_gmWant = file;
+    s_gmStatus = String("downloading ") + file + "...";
+    Serial.printf("[games] %s not on SD - downloading\n", file);
+    if (!s_gmDlBusy && WiFi.status() == WL_CONNECTED)
+      xTaskCreatePinnedToCore(gmDlTask, "gmdl", 12288, nullptr, 1, nullptr, 0);
+    if (!tunes.empty() && !s_gameMusic) spkGameMusicStart();   // something meanwhile; download switches to the requested tune
+    return;
+  }
   s_loopList = true; s_gameMusic = true;
   spkPlayList(std::vector<String>{path}, 0, false);
 }
-void spkGameMusicStop() { if (s_gameMusic) spkStop(); }
+void spkGameMusicStop() { s_gmWant = ""; if (s_gameMusic) spkStop(); }
 void spkSfx(int kind) {
   if (!s_ok || s_muted) return;
   if (spkActive()) { s_sfxReq = kind; return; }   // mixed over music/radio

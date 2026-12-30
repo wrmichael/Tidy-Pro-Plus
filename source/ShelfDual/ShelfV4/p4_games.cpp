@@ -67,6 +67,7 @@ static int gScreen = GS_SPLASH;
 static bool gEndRecorded = false, gNewBest = false;
 static uint32_t gOverAt = 0;
 static int gPrevBest = 0;
+static bool tkHasSave = false; static int tkSavedScore = 0;  // Truck Haul save (preloaded, draw opens no NVS)
 struct GameMeta { const char* tag; const char* how; uint16_t accent; };
 static const GameMeta GAME_META[GAME_KINDS] = {
   {"Eat, grow, don't bite yourself", "Drag or pad to steer. Walls and tail are fatal.", 0x07E8},
@@ -100,7 +101,7 @@ static const GameMeta GAME_META[GAME_KINDS] = {
   {"Bomb the baddies, dodge blasts", "Pad moves, Bomb drops. Mind your own fuse.", 0xF800},
   {"Bounce ever higher", "Hold a finger: ball steers toward it.", 0x07FF},
   {"A flying pig crosses over", "Pad hops, Fly skips rows. Hawks hunt you.", 0xFBB6},
-  {"Haul freight, blast bandits", "Steer, shift, FIRE / MSL / OIL / SMOKE.", 0xFD20},
+  {"Haul freight, blast bandits", "Bandits chase from behind: OIL/SMOKE them. SAVE keeps your haul.", 0xFD20},
 };
 static bool gsSD() { return onSD && store; }
 static String gsScorePath() {
@@ -261,7 +262,11 @@ static void gsDrawSplash() {
   gsCenter(356, GAME_META[gKind].how, F_INFO, INK);
   char b[64]; snprintf(b, sizeof b, "Best %d", gBest[gKind]);
   gsCenter(392, b, F_BTN, 0xFFE0);
-  button(gsBtnPlay, "PLAY", F_TITLE, a, BLACK, EDGE);
+  if (gKind == GAME_TRUCK && tkHasSave) {
+    char cb[48]; snprintf(cb, sizeof cb, "CONTINUE %d", tkSavedScore);
+    button({202, 428, 300, 72}, cb, F_BTN, a, BLACK, EDGE);
+    button({522, 428, 300, 72}, "NEW HAUL", F_BTN, FACE, INK, EDGE);
+  } else button(gsBtnPlay, "PLAY", F_TITLE, a, BLACK, EDGE);
   button(gsBtnScores, "Scores", F_BTN, FACE, INK, EDGE);
   button(gsBtnQuit, "Close", F_BTN, FACE, INK, EDGE);
   flush(0, 0, W, H);
@@ -1329,6 +1334,7 @@ static void phStep(){
 // points, still a crash). Near miss +25, gun kill +150, missile
 // +250, oil spin-out +100. Ammo refills as the score climbs.
 static const int TK_ROAD_X = 150, TK_ROAD_W = 480, TK_LANES = 4;
+static const int TK_Y = 296;   // truck centre: high enough that pursuers + oil/smoke behind are on screen (was 400, drops fell off the bottom)
 static const int TK_LANE_W = TK_ROAD_W / TK_LANES;          // 120
 static const float TK_GEAR_MPH[6] = {0, 35, 55, 75, 95, 115};
 struct TkCar { float x, y, mph; int kind; uint16_t col; bool on, passed; float spin; };
@@ -1355,6 +1361,57 @@ static void tkReset() {
   tkFrameAt = millis(); tkSpawnAt = millis() + 700; tkFireAt = 0;
   gMsg = "Gear up! Guns, missiles, oil, smoke ready";
 }
+static void tkRefreshSaveInfo() {
+  Preferences pr; tkHasSave = false; tkSavedScore = 0;
+  if (pr.begin("games", true)) { tkHasSave = pr.getInt("tkSave", 0) != 0;
+    tkSavedScore = pr.getInt("tkScore", 0); pr.end(); }
+}
+static void tkSaveGame() {
+  if (gOver || gScore <= 0) return;
+  Preferences pr;
+  if (pr.begin("games", false)) {
+    pr.putInt("tkSave", 1); pr.putInt("tkScore", gScore);
+    pr.putFloat("tkDist", tkDist); pr.putInt("tkNear", tkNear);
+    pr.putInt("tkBonus", tkBonus); pr.putInt("tkLives", tkLives);
+    pr.putInt("tkGear", tkGear); pr.putInt("tkMsl", tkMslAmmo);
+    pr.putInt("tkOil", tkOilAmmo); pr.putInt("tkSmk", tkSmokeAmmo);
+    pr.putInt("tkRefill", tkRefillAt); pr.putFloat("tkX", tkX);
+    pr.end();
+  }
+  tkHasSave = true; tkSavedScore = gScore;
+  Serial.printf("[games] Truck Haul saved score %d\n", gScore);
+}
+static void tkClearSave() {
+  Preferences pr;
+  if (pr.begin("games", false)) { pr.putInt("tkSave", 0); pr.end(); }
+  tkHasSave = false; tkSavedScore = 0;
+}
+static bool tkContinue() {
+  Preferences pr; bool ok = false;
+  float dist = 0, x = 0; int near = 0, bonus = 0, lives = 3, gear = 2;
+  int msl = 8, oil = 5, smk = 5, refill = 1000;
+  if (pr.begin("games", true)) {
+    ok = pr.getInt("tkSave", 0) != 0;
+    dist = pr.getFloat("tkDist", 0); x = pr.getFloat("tkX", 0);
+    near = pr.getInt("tkNear", 0); bonus = pr.getInt("tkBonus", 0);
+    lives = pr.getInt("tkLives", 3); gear = pr.getInt("tkGear", 2);
+    msl = pr.getInt("tkMsl", 8); oil = pr.getInt("tkOil", 5);
+    smk = pr.getInt("tkSmk", 5); refill = pr.getInt("tkRefill", 1000);
+    pr.end();
+  }
+  if (!ok) return false;
+  tkReset();
+  tkDist = dist; tkNear = near; tkBonus = bonus;
+  tkLives = lives < 1 ? 1 : lives > 5 ? 5 : lives;
+  tkGear = gear < 1 ? 1 : gear > 5 ? 5 : gear;
+  tkMslAmmo = msl; tkOilAmmo = oil; tkSmokeAmmo = smk; tkRefillAt = refill;
+  if (x >= TK_ROAD_X + 40 && x <= TK_ROAD_X + TK_ROAD_W - 40) tkX = x;
+  gScore = (int)(tkDist * 10) + tkNear * 25 + tkBonus;
+  tkGhostUntil = millis() + 2000; tkSpawnAt = millis() + 1200;
+  gMsg = "Haul continued - bandits behind you!";
+  Serial.printf("[games] Truck Haul continued score %d\n", gScore);
+  return true;
+}
 static void tkShift(int d) {
   int g = tkGear + d;
   if (g < 1) g = 1; if (g > 5) g = 5;
@@ -1372,18 +1429,18 @@ static void tkFire() {
   tkFireAt = millis() + 170;
   for (int side = -1; side <= 1; side += 2)
     for (auto& sh : tkShots) if (!sh.on) {
-      sh = {tkX + side * 24, 400 - 84, true, false, -1}; break; }
+      sh = {tkX + side * 24, TK_Y - 84, true, false, -1}; break; }
   spkSfx(2);
 }
 static void tkMissile() {
   if (tkMslAmmo <= 0) { gMsg = "No missiles - score to reload"; return; }
   int tgt = -1; float best = 1e9;
-  for (int i = 0; i < 12; i++) if (tkCars[i].on && tkCars[i].y < 400) {
-    float d = fabsf(tkCars[i].x - tkX) + (400 - tkCars[i].y) * 0.3f;
+  for (int i = 0; i < 12; i++) if (tkCars[i].on && tkCars[i].y < TK_Y) {
+    float d = fabsf(tkCars[i].x - tkX) + (TK_Y - tkCars[i].y) * 0.3f;
     if (tkCars[i].kind == 2) d -= 200;              // prefer bandits
     if (d < best) { best = d; tgt = i; } }
   for (auto& sh : tkShots) if (!sh.on) {
-    sh = {tkX, 400 - 90, true, true, tgt}; tkMslAmmo--;
+    sh = {tkX, TK_Y - 90, true, true, tgt}; tkMslAmmo--;
     gMsg = tgt >= 0 ? "Missile away!" : "Missile away (no lock)";
     spkSfx(6); return; }
 }
@@ -1391,7 +1448,7 @@ static void tkDropIt(bool smoke) {
   int& ammo = smoke ? tkSmokeAmmo : tkOilAmmo;
   if (ammo <= 0) { gMsg = smoke ? "No smoke left" : "No oil left"; return; }
   for (auto& d : tkDrops) if (!d.on) {
-    d = {tkX, 400 + 92, true, smoke, smoke ? 26.0f : 34.0f}; ammo--;
+    d = {tkX, TK_Y + 92, true, smoke, smoke ? 26.0f : 34.0f}; ammo--;
     gMsg = smoke ? "Smoke screen!" : "Oil slick!";
     spkSfx(smoke ? 0 : 7); return; }
 }
@@ -1399,21 +1456,32 @@ static void tkSpawn() {
   int slot = -1;
   for (int i = 0; i < 12; i++) if (!tkCars[i].on) { slot = i; break; }
   if (slot < 0) return;
-  int lane = rnd(TK_LANES);
-  int blocked = 0;
-  for (auto& c : tkCars) if (c.on && c.y < 190) blocked |= 1 << (int)((c.x - TK_ROAD_X) / TK_LANE_W);
-  if ((blocked | (1 << lane)) == 0xF) return;
   static const uint16_t CC[6] = {0xF800, 0x07FF, 0xFFE0, 0x07E0, 0xF81F, 0xC618};
   TkCar& c = tkCars[slot];
   int roll = rnd(10);
   c.kind = roll < 3 ? 2 : roll < 5 ? 1 : 0;      // 30% bandits
-  c.x = tkLaneCX(lane); c.y = -90; c.spin = 0;
-  c.mph = c.kind == 2 ? 62 + rnd(22) : c.kind ? 46 + rnd(12) : 52 + rnd(18);
+  if (c.kind == 2) {                              // pursuer: comes up BEHIND us, visible below the truck
+    int pursuers = 0;
+    for (auto& o : tkCars) if (o.on && o.kind == 2) pursuers++;
+    if (pursuers >= 3) return;
+    int myLane = (int)((tkX - TK_ROAD_X) / TK_LANE_W);
+    int lane = myLane + rnd(3) - 1;
+    if (lane < 0) lane = 0; if (lane >= TK_LANES) lane = TK_LANES - 1;
+    c.x = tkLaneCX(lane); c.y = 548; c.spin = 0;  // just below the road, drives up into view
+    c.mph = 72 + rnd(26);                         // catches gear <=3, gear 4-5 pulls away
+  } else {
+    int lane = rnd(TK_LANES);
+    int blocked = 0;
+    for (auto& o : tkCars) if (o.on && o.kind != 2 && o.y < 190) blocked |= 1 << (int)((o.x - TK_ROAD_X) / TK_LANE_W);
+    if ((blocked | (1 << lane)) == 0xF) return;
+    c.x = tkLaneCX(lane); c.y = -90; c.spin = 0;
+    c.mph = c.kind ? 46 + rnd(12) : 52 + rnd(18);
+  }
   c.col = c.kind == 2 ? 0x18C3 : CC[rnd(6)]; c.on = true; c.passed = false;
 }
 static void tkCrash() {
-  spkSfx(5); tkBoomAt(tkX, 400);
-  if (--tkLives <= 0) { gOver = true; gMsg = "Wrecked! The haul is over."; saveBest(); return; }
+  spkSfx(5); tkBoomAt(tkX, TK_Y);
+  if (--tkLives <= 0) { gOver = true; gMsg = "Wrecked! The haul is over."; tkClearSave(); saveBest(); return; }
   tkGear = 1; tkGhostUntil = millis() + 2200;
   gMsg = "Crash! " + String(tkLives) + (tkLives == 1 ? " life" : " lives") + " left - gear 1";
 }
@@ -1431,7 +1499,7 @@ static void tkStep() {
     int gap = 1250 - tkGear * 150 - (int)tkDist * 4;
     tkSpawnAt = millis() + max(420, gap) + rnd(420);
   }
-  const float truckY = 400;
+  const float truckY = TK_Y;
   // drops drift down-screen (we leave them behind), smoke grows
   for (auto& d : tkDrops) {
     if (!d.on) continue;
@@ -1471,15 +1539,22 @@ static void tkStep() {
     bool smoked = false;
     for (auto& d : tkDrops) if (d.on && d.smoke &&
         fabsf(c.x - d.x) < d.r + 30 && fabsf(c.y - d.y) < d.r + 44) smoked = true;
-    float rel = (mph - c.mph) * 0.072f + 0.7f;
-    if (smoked) rel += 2.6f;                     // falls behind
+    float rel;
+    if (c.kind == 2) {                           // pursuer behind: faster than us = closes up-screen
+      rel = (mph - c.mph) * 0.072f;
+      if (smoked) rel += 3.2f;                   // blinded: brakes, drops back off the bottom
+      if (c.y < truckY - 120) rel = fabsf(rel) + 1.5f;  // never camp ahead of us
+    } else {
+      rel = (mph - c.mph) * 0.072f + 0.7f;
+      if (smoked) rel += 2.6f;
+    }
     c.y += rel;
-    if (c.kind == 2 && !smoked && c.y > 90 && c.y < 560) {
+    if (c.kind == 2 && !smoked && c.y > truckY - 40 && c.y < 560) {
       float dx = tkX - c.x;                      // bandit hunts our lane
       if (dx > 1.6f) dx = 1.6f; if (dx < -1.6f) dx = -1.6f;
       c.x += dx;
     }
-    if (c.y > 640) { c.on = false; continue; }
+    if (c.y > 640 || c.y < -170) { c.on = false; continue; }
     // oil slick check (behind us)
     for (auto& d : tkDrops) if (d.on && !d.smoke &&
         fabsf(c.x - d.x) < 44 && fabsf(c.y - d.y) < 30) {
@@ -1488,7 +1563,7 @@ static void tkStep() {
     }
     if (c.spin > 0) continue;
     float halfLen = c.kind == 1 ? 62 : 42;
-    if (!c.passed && c.y - halfLen > truckY + 78) {
+    if (c.kind != 2 && !c.passed && c.y - halfLen > truckY + 78) {
       c.passed = true;
       if (fabsf(c.x - tkX) < 118) { tkNear++; gMsg = "Near miss! +25"; spkSfx(1); }
     }
@@ -2269,17 +2344,17 @@ static void drawNewGame() {
       // our semi: trailer behind (below), cab ahead (above)
       { bool ghost = millis() < tkGhostUntil && (millis() / 180) % 2;
         uint16_t cab = ghost ? 0x8C71 : 0xF800, box = ghost ? 0xC618 : 0xE7DF;
-        roundRect(tkX - 32, 400 - 6, 64, 84, 7, box);                    // trailer
-        for (int s = 0; s < 3; s++) fill(tkX - 32, 400 + 14 + s * 24, 64, 3, 0xC618, false);
-        text(tkX - textW("AC9HP", F_SMALL) / 2, 400 + 34, "AC9HP", F_SMALL, 0x001F, box);
-        fill(tkX - 26, 400 - 16, 52, 12, 0x2945, false);                 // fifth wheel gap
-        roundRect(tkX - 30, 400 - 78, 60, 62, 12, cab);                  // cab
-        fill(tkX - 22, 400 - 70, 44, 18, 0xBFFF, false);                 // windshield
-        fill(tkX - 22, 400 - 38, 44, 8, 0x2945, false);
-        discAA(tkX - 20, 400 - 82, 5, 0xFFE0); discAA(tkX + 20, 400 - 82, 5, 0xFFE0);  // headlights
+        roundRect(tkX - 32, TK_Y - 6, 64, 84, 7, box);                    // trailer
+        for (int s = 0; s < 3; s++) fill(tkX - 32, TK_Y + 14 + s * 24, 64, 3, 0xC618, false);
+        text(tkX - textW("AC9HP", F_SMALL) / 2, TK_Y + 34, "AC9HP", F_SMALL, 0x001F, box);
+        fill(tkX - 26, TK_Y - 16, 52, 12, 0x2945, false);                 // fifth wheel gap
+        roundRect(tkX - 30, TK_Y - 78, 60, 62, 12, cab);                  // cab
+        fill(tkX - 22, TK_Y - 70, 44, 18, 0xBFFF, false);                 // windshield
+        fill(tkX - 22, TK_Y - 38, 44, 8, 0x2945, false);
+        discAA(tkX - 20, TK_Y - 82, 5, 0xFFE0); discAA(tkX + 20, TK_Y - 82, 5, 0xFFE0);  // headlights
         for (int wy = 0; wy < 3; wy++) {                                 // wheels
-          fill(tkX - 38, 400 - 66 + wy * 62, 8, 22, BLACK, false);
-          fill(tkX + 30, 400 - 66 + wy * 62, 8, 22, BLACK, false);
+          fill(tkX - 38, TK_Y - 66 + wy * 62, 8, 22, BLACK, false);
+          fill(tkX + 30, TK_Y - 66 + wy * 62, 8, 22, BLACK, false);
         } }
       for (auto& sh : tkShots) if (sh.on) {         // bullets / missiles
         if (sh.msl) { triAA(sh.x, sh.y - 18, sh.x - 7, sh.y + 8, sh.x + 7, sh.y + 8, 0xE7DF);
@@ -2289,9 +2364,7 @@ static void drawNewGame() {
         ringAA(b2.x, b2.y, b2.r, 0xFD20, 5);
         discAA(b2.x, b2.y, b2.r * 0.45f, 0xFFE0); }
       drawPad();
-      char b[64];
-      snprintf(b, sizeof b, "Gear %d  %d mph", tkGear, (int)TK_GEAR_MPH[tkGear]);
-      text(748, 392, b, F_INFO, ACCENT, ::BG);
+      p4lcd::button({748, 384, 252, 32}, "SAVE HAUL", F_BTN, FACE, INK, EDGE);
       { char w[32];
         snprintf(w, sizeof w, "MSL x%d", tkMslAmmo);
         p4lcd::button({748, 420, 120, 40}, "FIRE", F_BTN, 0xF800, 0xFFFF, EDGE);
@@ -2504,6 +2577,7 @@ void gameOpen(int kind) {
   else if (kind == GAME_TRUCK) spkGameMusicPlay("spyhaul.mid");  // original spy-haul riff
   else spkGameMusicStart();
   loadBest();
+  if (kind == GAME_TRUCK) tkRefreshSaveInfo();
   if (kind == GAME_DELVE) {   // splash first: New Game / Continue / Scores / Quit
     gOver = gWon = gPaused = false; gScore = 0; gMsg = "";
     dvLoadDiff(); dvScreen = DV_SPLASH; dvLevel = 1; dvHP = dvMaxHP(); dvDepth = 1; dvGold = 0;
@@ -2513,6 +2587,7 @@ void gameOpen(int kind) {
   gameDraw();
 }
 void gameClose() {
+  if (gKind == GAME_TRUCK && gScreen == GS_PLAY && !gOver) tkSaveGame();  // closing mid-haul keeps a Continue
   if (gKind == GAME_CALLSIGN || gKind == GAME_SIMON) spkToneStop();   // unconditional: no Morse left playing
   spkGameMusicStop();
   gKind = -1;
@@ -2848,6 +2923,10 @@ int gameHit(int x, int y) {
   if (gKind < 0) return -1;
   if (gKind != GAME_DELVE && gScreen != GS_PLAY) {
     if (gScreen == GS_SCORES) return p4lcd::inBtn(gsBtnBack, x, y) ? 244 : -1;
+    if (gKind == GAME_TRUCK && gScreen == GS_SPLASH && tkHasSave) {
+      if (p4lcd::inBtn({202, 428, 300, 72}, x, y)) return 245;   // continue saved haul
+      if (p4lcd::inBtn({522, 428, 300, 72}, x, y)) return 240;   // new haul
+    }
     if (p4lcd::inBtn(gsBtnPlay, x, y)) return 240;        // play / play again
     if (p4lcd::inBtn(gsBtnScores, x, y)) return 241;      // scores
     if (p4lcd::inBtn(gsBtnQuit, x, y)) return gScreen == GS_END ? 242 : 1;  // menu / close
@@ -2897,6 +2976,7 @@ int gameHit(int x, int y) {
     if (p4lcd::inBtn({876, 420, 124, 40}, x, y)) return 31;
     if (p4lcd::inBtn({748, 466, 120, 40}, x, y)) return 32;
     if (p4lcd::inBtn({876, 466, 124, 40}, x, y)) return 33;
+    if (p4lcd::inBtn({748, 384, 252, 32}, x, y)) return 34;   // save haul
   }
   gTapX = x; gTapY = y;
   if (gKind == GAME_SNAKE || gKind == GAME_2048 || gKind == GAME_MAZE || gKind == GAME_ASTEROIDS ||
@@ -2939,9 +3019,13 @@ int gameHit(int x, int y) {
 
 void gameAct(int code) {
   if (gKind < 0) return;
-  if (gKind != GAME_DELVE && code >= 240 && code <= 244) {
-    if (code == 240) { spkToneStop(); gPrevBest = gBest[gKind];
+  if (gKind != GAME_DELVE && code >= 240 && code <= 245) {
+    if (code == 245 && gKind == GAME_TRUCK) { spkToneStop(); gPrevBest = gBest[gKind];
+      gEndRecorded = false; gNewBest = false; gOverAt = 0; gOver = gWon = gPaused = false;
+      if (tkContinue()) gScreen = GS_PLAY; }
+    else if (code == 240) { spkToneStop(); gPrevBest = gBest[gKind];
       gEndRecorded = false; gNewBest = false; gOverAt = 0;
+      if (gKind == GAME_TRUCK && gScreen == GS_SPLASH) tkClearSave();   // NEW HAUL replaces the save
       resetGame(); gScreen = GS_PLAY; }
     else if (code == 241) gScreen = GS_SCORES;
     else if (code == 242) gScreen = GS_SPLASH;
@@ -2978,6 +3062,10 @@ void gameAct(int code) {
     if (code == 3) { dvMenuMsg = ""; dvScreen = DV_BAG; gameDraw(); return; }      // Bag
     if (code == 20) { dvMenuMsg = ""; dvScreen = DV_MAGIC; gameDraw(); return; }   // Magic
   }
+  if (code == 34 && gKind == GAME_TRUCK) {       // SAVE HAUL -> splash with CONTINUE
+    if (!gOver && gScore > 0) { tkSaveGame(); gScreen = GS_SPLASH;
+      gMsg = "Haul saved - CONTINUE resumes it"; }
+    gameDraw(); return; }
   if (code >= 30 && code <= 33 && gKind == GAME_TRUCK) {
     if (!gOver) { if (code == 30) tkFire(); else if (code == 31) tkMissile();
                   else tkDropIt(code == 33); }
