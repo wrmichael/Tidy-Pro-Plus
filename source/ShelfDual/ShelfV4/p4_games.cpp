@@ -32,7 +32,7 @@ static const char* GAME_NAMES[GAME_KINDS] = {"Snake", "Breakout", "2048",
   "Deep Delve", "Invaders", "Pong", "Simon Says", "Falling Blocks", "Frog Hop",
   "Missile Cmd", "Blackjack", "Lunar Lander", "Lights Out", "Connect Four",
   "Whack-a-Pig", "Centipede", "Star Defender", "Sokoban", "Reversi",
-  "Tic-Tac-Toe", "Dice Yahtzee", "Hangman", "Flappy", "Bomber", "Doodle Hop", "Pig Hop"};
+  "Tic-Tac-Toe", "Dice Yahtzee", "Hangman", "Flappy", "Bomber", "Doodle Hop", "Pig Hop", "Truck Haul"};
 
 static int gKind = -1;
 static bool gOver = false, gWon = false, gPaused = false;
@@ -100,6 +100,7 @@ static const GameMeta GAME_META[GAME_KINDS] = {
   {"Bomb the baddies, dodge blasts", "Pad moves, Bomb drops. Mind your own fuse.", 0xF800},
   {"Bounce ever higher", "Hold a finger: ball steers toward it.", 0x07FF},
   {"A flying pig crosses over", "Pad hops, Fly skips rows. Hawks hunt you.", 0xFBB6},
+  {"Haul freight, dodge traffic", "Hold finger to steer. Gear + / - sets speed.", 0xFD20},
 };
 static bool gsSD() { return onSD && store; }
 static String gsScorePath() {
@@ -219,6 +220,16 @@ static void gsMotif(int cx, int cy, uint16_t a) {
     case GAME_DOODLE: discAA(cx, cy - 26, 34, a); discAA(cx - 12, cy - 36, 7, 0xFFFF);
       discAA(cx + 12, cy - 36, 7, 0xFFFF); discAA(cx - 12, cy - 36, 3, BLACK); discAA(cx + 12, cy - 36, 3, BLACK);
       roundRect(cx - 120, cy + 30, 96, 16, 8, 0x07E0); roundRect(cx + 30, cy + 58, 96, 16, 8, 0x07E0); break;
+    case GAME_TRUCK: roundRect(cx - 130, cy - 42, 170, 72, 8, 0xE7DF);
+      for (int i = 0; i < 4; i++) fill(cx - 112 + i * 42, cy - 42, 4, 72, 0xC618, false);
+      text(cx - 88, cy - 16, "AC9HP", F_BTN, 0x001F, 0xE7DF);
+      roundRect(cx + 42, cy - 28, 74, 58, 10, a);
+      fill(cx + 82, cy - 20, 26, 24, 0xBFFF, false);
+      fill(cx + 112, cy + 2, 10, 18, 0x2945, false);
+      discAA(cx - 92, cy + 36, 17, BLACK); discAA(cx - 92, cy + 36, 7, 0xC618);
+      discAA(cx - 48, cy + 36, 17, BLACK); discAA(cx - 48, cy + 36, 7, 0xC618);
+      discAA(cx + 78, cy + 36, 17, BLACK); discAA(cx + 78, cy + 36, 7, 0xC618);
+      fill(cx - 140, cy + 52, 280, 6, DIM, false); break;
     default: discAA(cx, cy, 44, a); break;
   }
 }
@@ -1309,6 +1320,84 @@ static void phStep(){
   }
   if(phHitVehicle())phDie("Squished!");
 }
+
+// ---------- Truck Haul (Wayne 2026-12-30) ----------
+// Top-down semi on a 4-lane highway. Hold a finger to steer (truck
+// follows it), pad left/right nudges, pad up/down or Gear +/- buttons
+// shift 1..5. Higher gear = faster, more score per mile, traffic
+// closes quicker. Passing close earns a near-miss bonus. Three
+// crashes end the haul; a crash drops you to gear 1, briefly ghosted.
+static const int TK_ROAD_X = 150, TK_ROAD_W = 480, TK_LANES = 4;
+static const int TK_LANE_W = TK_ROAD_W / TK_LANES;          // 120
+static const float TK_GEAR_MPH[6] = {0, 25, 40, 55, 70, 85};
+struct TkCar { float x, y, mph; int kind; uint16_t col; bool on, passed; };
+static TkCar tkCars[10];
+static float tkX, tkScroll, tkDist;      // truck centre x, dash scroll, miles x10
+static int tkGear, tkLives, tkNear;
+static uint32_t tkFrameAt = 0, tkSpawnAt = 0, tkGhostUntil = 0;
+static float tkLaneCX(int lane) { return TK_ROAD_X + lane * TK_LANE_W + TK_LANE_W / 2.0f; }
+static void tkReset() {
+  tkX = tkLaneCX(1); tkGear = 1; tkLives = 3; tkNear = 0;
+  tkScroll = 0; tkDist = 0; tkGhostUntil = 0;
+  for (auto& c : tkCars) c.on = false;
+  tkFrameAt = millis(); tkSpawnAt = millis() + 900;
+  gMsg = "Shift up with Gear + - mind the traffic!";
+}
+static void tkShift(int d) {
+  int g = tkGear + d;
+  if (g < 1) g = 1; if (g > 5) g = 5;
+  if (g != tkGear) { tkGear = g; spkSfx(d > 0 ? 1 : 6); }
+}
+static void tkSpawn() {
+  // pick a free slot + a lane that leaves at least one lane open up top
+  int slot = -1;
+  for (int i = 0; i < 10; i++) if (!tkCars[i].on) { slot = i; break; }
+  if (slot < 0) return;
+  int lane = rnd(TK_LANES);
+  int blocked = 0;
+  for (auto& c : tkCars) if (c.on && c.y < 190) blocked |= 1 << (int)((c.x - TK_ROAD_X) / TK_LANE_W);
+  if ((blocked | (1 << lane)) == 0xF) return;   // never wall off the road
+  static const uint16_t CC[6] = {0xF800, 0x07FF, 0xFFE0, 0x07E0, 0xF81F, 0xC618};
+  TkCar& c = tkCars[slot];
+  c.kind = rnd(4) == 0 ? 1 : 0;                  // 1 in 4 is a box truck
+  c.x = tkLaneCX(lane); c.y = -90;
+  c.mph = c.kind ? 42 + rnd(10) : 48 + rnd(16);
+  c.col = CC[rnd(6)]; c.on = true; c.passed = false;
+}
+static void tkCrash() {
+  spkSfx(5);
+  if (--tkLives <= 0) { gOver = true; gMsg = "Wrecked! The haul is over."; saveBest(); return; }
+  tkGear = 1; tkGhostUntil = millis() + 2200;
+  gMsg = "Crash! " + String(tkLives) + (tkLives == 1 ? " life" : " lives") + " left - gear 1";
+}
+static void tkStep() {
+  float mph = TK_GEAR_MPH[tkGear];
+  float px = mph * 0.055f;                       // road scroll px/frame
+  tkScroll += px; tkDist += mph * 0.00045f;
+  gScore = (int)(tkDist * 10) + tkNear * 25;
+  if (millis() >= tkSpawnAt) {
+    tkSpawn();
+    int gap = 1500 - tkGear * 170 - (int)tkDist * 4;
+    tkSpawnAt = millis() + max(520, gap) + rnd(500);
+  }
+  const float truckY = 400;                      // truck centre
+  for (auto& c : tkCars) {
+    if (!c.on) continue;
+    c.y += (mph - c.mph) * 0.055f + 0.6f;        // relative closing speed
+    if (c.y > 640) { c.on = false; continue; }
+    float halfLen = c.kind ? 62 : 42;
+    if (!c.passed && c.y - halfLen > truckY + 78) {
+      c.passed = true;
+      if (fabsf(c.x - tkX) < 118) { tkNear++; gMsg = "Near miss! +25"; spkSfx(1); }
+    }
+    // collision: truck is 64 wide, cab+trailer 156 long centred truckY
+    if (millis() > tkGhostUntil &&
+        fabsf(c.x - tkX) < (c.kind ? 62 : 56) &&
+        fabsf(c.y - truckY) < halfLen + 74) {
+      c.on = false; tkCrash(); return;
+    }
+  }
+}
 // ---------- Missile Command ----------
 struct Boom{float x,y,r;bool on;}; static Boom mcBoom[10];
 struct Msl{float x,y,tx,ty;bool on,foe;}; static Msl mcMsl[16];
@@ -2035,6 +2124,59 @@ static void drawNewGame() {
       text(748,434,"Rest row is safe",F_INFO,DIM,0x0841);
       text(748,464,"2 flights / level",F_INFO,DIM,0x0841);
       break; }
+    case GAME_TRUCK: {
+      // grass shoulders + road
+      fill(0, 64, TK_ROAD_X, 436, 0x2544, false);
+      fill(TK_ROAD_X + TK_ROAD_W, 64, 740 - TK_ROAD_X - TK_ROAD_W, 436, 0x2544, false);
+      for (int i = 0; i < 26; i++) {   // deterministic grass speckle, scrolling
+        int gx = (i * 97) % 130 + 8, gy = 64 + ((i * 173 + (int)tkScroll) % 436);
+        discAA(gx, gy, 4, 0x2FE8);
+        discAA(646 + (i * 61) % 82, 64 + ((i * 211 + (int)tkScroll) % 436), 4, 0x2FE8);
+      }
+      fill(TK_ROAD_X, 64, TK_ROAD_W, 436, 0x2104, false);
+      fill(TK_ROAD_X, 64, 6, 436, 0xFFE0, false);
+      fill(TK_ROAD_X + TK_ROAD_W - 6, 64, 6, 436, 0xFFE0, false);
+      int dashOff = (int)tkScroll % 72;
+      for (int l = 1; l < TK_LANES; l++)
+        for (int y = 64 - 72 + dashOff; y < 500; y += 72)
+          fill(TK_ROAD_X + l * TK_LANE_W - 3, y, 6, 40, 0xE7DF, false);
+      // traffic (top-down, facing up like us)
+      for (auto& c : tkCars) {
+        if (!c.on) continue;
+        if (c.kind) {   // box truck
+          roundRect(c.x - 30, c.y - 62, 60, 92, 6, 0xE7DF);
+          for (int s = 0; s < 3; s++) fill(c.x - 30, c.y - 40 + s * 30, 60, 3, 0xC618, false);
+          roundRect(c.x - 28, c.y + 32, 56, 30, 8, c.col);
+          fill(c.x - 20, c.y + 36, 40, 12, 0xBFFF, false);
+        } else {        // car
+          roundRect(c.x - 26, c.y - 42, 52, 84, 14, c.col);
+          roundRect(c.x - 20, c.y - 18, 40, 34, 8, 0xBFFF);
+          fill(c.x - 20, c.y + 22, 40, 10, 0x2945, false);
+        }
+        discAA(c.x - 18, c.y - (c.kind ? 66 : 46), 4, 0xF800);   // tail lights
+        discAA(c.x + 18, c.y - (c.kind ? 66 : 46), 4, 0xF800);
+      }
+      // our semi: trailer behind (below), cab ahead (above)
+      { bool ghost = millis() < tkGhostUntil && (millis() / 180) % 2;
+        uint16_t cab = ghost ? 0x8C71 : 0xF800, box = ghost ? 0xC618 : 0xE7DF;
+        roundRect(tkX - 32, 400 - 6, 64, 84, 7, box);                    // trailer
+        for (int s = 0; s < 3; s++) fill(tkX - 32, 400 + 14 + s * 24, 64, 3, 0xC618, false);
+        text(tkX - textW("AC9HP", F_SMALL) / 2, 400 + 34, "AC9HP", F_SMALL, 0x001F, box);
+        fill(tkX - 26, 400 - 16, 52, 12, 0x2945, false);                 // fifth wheel gap
+        roundRect(tkX - 30, 400 - 78, 60, 62, 12, cab);                  // cab
+        fill(tkX - 22, 400 - 70, 44, 18, 0xBFFF, false);                 // windshield
+        fill(tkX - 22, 400 - 38, 44, 8, 0x2945, false);
+        discAA(tkX - 20, 400 - 82, 5, 0xFFE0); discAA(tkX + 20, 400 - 82, 5, 0xFFE0);  // headlights
+        for (int wy = 0; wy < 3; wy++) {                                 // wheels
+          fill(tkX - 38, 400 - 66 + wy * 62, 8, 22, BLACK, false);
+          fill(tkX + 30, 400 - 66 + wy * 62, 8, 22, BLACK, false);
+        } }
+      drawPad();
+      char b[64];
+      snprintf(b, sizeof b, "Gear %d   %d mph", tkGear, (int)TK_GEAR_MPH[tkGear]);
+      text(748, 420, b, F_INFO, ACCENT, ::BG);
+      text(748, 452, "Hold to steer.", F_INFO, DIM, ::BG);
+      break; }
     case GAME_MISSILE: {
       for(int i=0;i<6;i++)if(mcCity[i]){int x=70+i*110;
         roundRect(x,462,54,26,4,0x07FF);fill(x+8,448,12,16,0x07FF,false);fill(x+30,442,12,22,0x07FF,false);}
@@ -2227,6 +2369,7 @@ static void resetGame() {
     case GAME_BOMBER: bmReset(); break;
     case GAME_DOODLE: dhReset(); break;
     case GAME_PIGHOP: phReset(); break;
+    case GAME_TRUCK: tkReset(); break;
   }
 }
 void gameOpen(int kind) {
@@ -2278,6 +2421,8 @@ static void drawHeader() {
     snprintf(b, sizeof b, "Score %d   Frogs %d   Home %d/5", gScore, fgLives, fgHome);
   else if (gKind == GAME_PIGHOP)
     snprintf(b, sizeof b, "Score %d   Pigs %d   Level %d   Flights %d   Sty %d/5", gScore, phLives, phLevel, phFlights, __builtin_popcount(phHomeMask));
+  else if (gKind == GAME_TRUCK)
+    snprintf(b, sizeof b, "Score %d   Lives %d   Gear %d   %d mph   Best %d", gScore, tkLives, tkGear, (int)TK_GEAR_MPH[tkGear], gBest[gKind]);
   else
     snprintf(b, sizeof b, "Score %d   Best %d", gScore, gBest[gKind]);
   p4lcd::text(1000 - p4lcd::textW(b, F_INFO), 16, b, F_INFO, ACCENT, BLACK);
@@ -2285,7 +2430,7 @@ static void drawHeader() {
     p4lcd::text(24, 478, gMsg.c_str(), F_INFO, gWon ? ACCENT : WARN, BLACK, 1, 700);
   p4lcd::button(bRestart, gKind==GAME_DELVE?"Save":"Restart", F_BTN, FACE, INK, EDGE);
   static char flyLbl[24]; snprintf(flyLbl, sizeof flyLbl, "Fly (%d)", phFlights);
-  const char* aux = gKind == GAME_PIGHOP ? flyLbl
+  const char* aux = gKind == GAME_TRUCK ? "Gear +" : gKind == GAME_PIGHOP ? flyLbl
                   : gKind == GAME_MINES ? (msFlagMode ? "Flag: ON" : "Flag: OFF")
                   : gKind == GAME_CALLSIGN ? "Play again"
                   : gKind == GAME_ASTEROIDS || gKind == GAME_INVADERS || gKind == GAME_CENTIPEDE || gKind == GAME_GALAGA ? "Fire"
@@ -2302,6 +2447,7 @@ static void drawHeader() {
                 gKind == GAME_MINES && msFlagMode ? BLACK : INK, EDGE);
   if (gKind == GAME_DELVE) p4lcd::button(bAux2, "Magic", F_BTN, FACE, INK, EDGE);
   if (gKind == GAME_BLACKJACK) p4lcd::button(bAux2, "Stand", F_BTN, FACE, INK, EDGE);
+  if (gKind == GAME_TRUCK) p4lcd::button(bAux2, "Gear -", F_BTN, FACE, INK, EDGE);
   if (gKind == GAME_YAHTZEE) p4lcd::button(bAux2, "Score", F_BTN, FACE, INK, EDGE);
   if ((gKind == GAME_CALLSIGN || gKind == GAME_SIMON) && spkMuted())
     p4lcd::button(bAux2, "Unmute", F_BTN, WARN, BLACK, EDGE);
@@ -2534,6 +2680,16 @@ void gameTick() {
         else if (now - fgFrameAt >= 140) { fgFrameAt = now; fgStep(); gameDraw(); }
       } break;
     case GAME_PIGHOP: if (now - phFrameAt >= 33) { phFrameAt = now; phStep(); gameDraw(); } break;
+    case GAME_TRUCK: if (now - tkFrameAt >= 16) { tkFrameAt = now;
+      int x, y; if (p4lcd::touchPanel(x, y) && x < 740 && y > 56 && y < 505) {
+        float dx = x - tkX;
+        if (fabsf(dx) > 4) { float mv = dx * 0.22f;
+          if (mv > 11) mv = 11; if (mv < -11) mv = -11;
+          if (fabsf(mv) > fabsf(dx)) mv = dx;
+          tkX += mv; } }
+      if (tkX < TK_ROAD_X + 40) tkX = TK_ROAD_X + 40;
+      if (tkX > TK_ROAD_X + TK_ROAD_W - 40) tkX = TK_ROAD_X + TK_ROAD_W - 40;
+      tkStep(); gameDraw(); } break;
     case GAME_MISSILE: if (now - mcFrameAt >= 16) { mcFrameAt = now; mcStep(); gameDraw(); } break;
     case GAME_LANDER: if (now - llFrameAt >= 16) { llFrameAt = now; llStep(); gameDraw(); } break;
     case GAME_CENTIPEDE: if (now - ctFrameAt >= 16) { ctFrameAt = now;
@@ -2610,11 +2766,11 @@ int gameHit(int x, int y) {
   if (p4lcd::inBtn(bRestart, x, y)) return 2;
   if (p4lcd::inBtn(bAux, x, y)) return 3;
   if (p4lcd::inBtn(bMusic, x, y)) return 21;
-  if ((gKind == GAME_DELVE || gKind == GAME_BLACKJACK || gKind == GAME_YAHTZEE || ((gKind == GAME_CALLSIGN || gKind == GAME_SIMON) && spkMuted())) && p4lcd::inBtn(bAux2, x, y)) return 20;
+  if ((gKind == GAME_DELVE || gKind == GAME_BLACKJACK || gKind == GAME_YAHTZEE || gKind == GAME_TRUCK || ((gKind == GAME_CALLSIGN || gKind == GAME_SIMON) && spkMuted())) && p4lcd::inBtn(bAux2, x, y)) return 20;
   gTapX = x; gTapY = y;
   if (gKind == GAME_SNAKE || gKind == GAME_2048 || gKind == GAME_MAZE || gKind == GAME_ASTEROIDS ||
       gKind == GAME_DELVE || gKind == GAME_INVADERS || gKind == GAME_PONG || gKind == GAME_TETRIS ||
-      gKind == GAME_FROGGER || gKind == GAME_LANDER || gKind == GAME_CENTIPEDE || gKind == GAME_GALAGA || gKind == GAME_PIGHOP ||
+      gKind == GAME_FROGGER || gKind == GAME_LANDER || gKind == GAME_CENTIPEDE || gKind == GAME_GALAGA || gKind == GAME_PIGHOP || gKind == GAME_TRUCK ||
       gKind == GAME_SOKOBAN || gKind == GAME_BOMBER || gKind == GAME_DOODLE)
     for (int i = 0; i < 4; i++) if (p4lcd::inBtn(padBtn[i], x, y)) return 10 + i;
   if (gKind == GAME_MINES && x >= MS_X && y >= MS_Y) {
@@ -2703,6 +2859,7 @@ void gameAct(int code) {
     else if (gKind == GAME_BLACKJACK && !bjStand) bjFinish();
     else if (gKind == GAME_BLACKJACK) bjDeal();
     else if (gKind == GAME_YAHTZEE) yzScore();
+    else if (gKind == GAME_TRUCK) tkShift(-1);
     gameDraw(); return;
   }
   if (code == 3) {
@@ -2721,6 +2878,7 @@ void gameAct(int code) {
         gMsg = fgAI ? "AI is driving - good luck, frog" : "Manual control"; break;
       case GAME_FLAPPY: flVY = -8.5f; spkSfx(6); break;
       case GAME_PIGHOP: phFly(); break;
+      case GAME_TRUCK: tkShift(1); break;
       case GAME_DELVE: dvCycleDiff(); break;
       case GAME_BOMBER: if (bmBombX < 0) { bmBombX = bmX; bmBombY = bmY; bmBombAt = millis() + 1800; } break;
       case GAME_SNAKE: case GAME_BREAKOUT: gPaused = !gPaused; break;
@@ -2754,6 +2912,12 @@ void gameAct(int code) {
         gameDraw(); break;
       case GAME_FROGGER: fgAI = false; fgMove(DX[dir], DY[dir]); gameDraw(); break;
       case GAME_PIGHOP: phMove(DX[dir], DY[dir]); gameDraw(); break;
+      case GAME_TRUCK:
+        if (dir == 0) tkShift(1); else if (dir == 3) tkShift(-1);
+        else tkX += DX[dir] * 46;
+        if (tkX < TK_ROAD_X + 40) tkX = TK_ROAD_X + 40;
+        if (tkX > TK_ROAD_X + TK_ROAD_W - 40) tkX = TK_ROAD_X + TK_ROAD_W - 40;
+        gameDraw(); break;
       case GAME_LANDER:
         if (llFuel > 0) { llFuel -= 2;
           if (dir == 0) llVY -= 0.55f; else if (dir == 1) llVX -= 0.35f;

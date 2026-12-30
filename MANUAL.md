@@ -1,6 +1,6 @@
 # Tidy Pro Plus — ESP32-P4 7″ Touch Board Manual
 
-**Version covered: TidyOS Pro 3.6.90 / The Shelf 1.22.64**
+**Version covered: TidyOS Pro 3.6.91 / The Shelf 1.22.65**
 
 > **By Charles KD8WKY** — original Tidy Pro Plus / TidyOS Pro / The Shelf.
 > **Additional enhancements by AC9HP** — the P4 Shelf expansion described here
@@ -365,9 +365,9 @@ Apps → **Ham Tools**:
 
 ![Games menu](docs/images/games.png)
 
-*Games menu — 31 games over two pages; most support hold-and-drag steering.*
+*Games menu — 32 games over two pages; most support hold-and-drag steering.*
 
-Apps → **Games**: 31 games over two pages, each with drawn icons, score and
+Apps → **Games**: 32 games over two pages, each with drawn icons, score and
 best-score saved. Snake, Breakout, 2048, Minesweeper, Memory Pairs,
 Callsign Copy (Morse), Maze Muncher, Asteroids, Deep Delve (dungeon crawler
 by AC9HP: gold splash screen with Greensleeves, New Game/Continue/Scores/
@@ -382,7 +382,9 @@ mode), Missile Cmd, Blackjack, Lunar Lander, Lights Out, Connect Four,
 Whack-a-Pig, Centipede, Star Defender, Sokoban, Reversi, Tic-Tac-Toe,
 Dice Yahtzee, Hangman, Flappy, Bomber, Doodle Hop, Pig Hop (flying pig:
 road, a safe REST break, then the river to the sty pens; 2 flights per
-level skip ahead 3 rows, but hawks swoop at a flying pig — steer clear).
+level skip ahead 3 rows, but hawks swoop at a flying pig — steer clear),
+Truck Haul (top-down semi: hold a finger to steer, Gear +/− shifts 1–5
+for speed, dodge traffic, near misses pay +25, three crashes end the haul).
 
 Every game opens on a **splash screen** (title, artwork, how to play,
 best score, Play / Scores / Close), ends on a **game-over screen**
@@ -525,7 +527,7 @@ screen edges at boot.
 
 ## 18. Known limits
 
-Honest status as of 3.6.90 / Shelf 1.22.64:
+Honest status as of 3.6.91 / Shelf 1.22.65:
 
 - **SMB shares** are host-tested against Samba; **real Windows shares are
   not yet confirmed** on hardware. Read-only only.
@@ -547,12 +549,12 @@ Honest status as of 3.6.90 / Shelf 1.22.64:
   This fork exists with his permission; please credit him first.
 - **AC9HP (Wayne)** — P4 Shelf enhancements in this fork: radio/SWL/KiwiSDR,
   SMB, media shelves and upload pipeline, eQSL, books/TTS, weather and daily
-  cards, Ham Tools, Morse Trainer, digi decoder, 31 games, visualizers and
+  cards, Ham Tools, Morse Trainer, digi decoder, 32 games, visualizers and
   controls, Color of the Day, Ham Clock card, safe mode and recovery work.
 - Upstream libraries and data sources are credited in the source tree
   (Open-Meteo, NOAA SWPC, Radio Browser, RainViewer, LibriVox, Project
   Gutenberg, eQSL.cc, SomaFM and the stations themselves).
 
-*Manual for TidyOS Pro 3.6.90 / The Shelf 1.22.64 on the Waveshare
+*Manual for TidyOS Pro 3.6.91 / The Shelf 1.22.65 on the Waveshare
 ESP32-P4-WIFI6-Touch-LCD-7B. If the device disagrees with this manual,
 believe the device and file an issue.*

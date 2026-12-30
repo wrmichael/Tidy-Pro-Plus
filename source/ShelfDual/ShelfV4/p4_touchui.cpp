@@ -2621,7 +2621,7 @@ struct AppTile { const char* label; const char* sub; uint16_t color; int icon; i
 static const AppTile MENU_TOP[] = {
   {"Media", "Music/books/photos", 0xF81F, 0, 201}, {"Radio", "SWL + stations", 0xFFE0, 6, 205},
   {"Ham Tools", "Ham apps", 0x07E8, 5, 202},
-  {"Daily", "Weather/news/comic", 0xFD20, 14, 203}, {"Games", "31 games, 2 pages", 0xFD20, 60, 204},
+  {"Daily", "Weather/news/comic", 0xFD20, 14, 203}, {"Games", "32 games, 2 pages", 0xFD20, 60, 204},
   {"Settings", "Wi-Fi/theme", 0x8C71, 10, 10}, {"Voice", "Mic / clap", 0x07FF, 11, 11},
 };
 static const AppTile MENU_RADIO[] = {
@@ -2644,7 +2644,7 @@ static const AppTile MENU_GAMES[] = {
   {"Tic-Tac-Toe", "Unbeatable AI", 0x07FF, 54, 324}, {"Dice Yahtzee", "13 rounds", 0xFFFF, 55, 325},
   {"Hangman", "Ham words", 0xC618, 56, 326}, {"Flappy", "Mind the pipes", 0xFFE0, 57, 327},
   {"Bomber", "Blast the arena", 0xFD20, 58, 328}, {"Doodle Hop", "Climb forever", 0xF81F, 59, 329},
-  {"Pig Hop", "Fly the river", 0xFDB8, 61, 330},
+  {"Pig Hop", "Fly the river", 0xFDB8, 61, 330}, {"Truck Haul", "Dodge traffic", 0xFD20, 62, 331},
 };
 static int gamesPage = 0;   // Games submenu paging: 20 tiles/page, Close returns to same page
 static const int GAMES_PER_PAGE = 20;
@@ -2736,6 +2736,7 @@ static void drawAppIcon(int i, int cx, int cy, uint16_t c) {
     case 58: discAA(cx-4,cy+6,20,0x2945); discAA(cx-11,cy-2,6,0x9CD3); fill(cx+8,cy-18,12,9,0x8410,false); lineAA(cx+14,cy-18,cx+24,cy-26,0xFD20,4); discAA(cx+27,cy-27,5,0xFFE0); lineAA(cx+27,cy-34,cx+27,cy-20,0xFD20,3); lineAA(cx+20,cy-27,cx+34,cy-27,0xFD20,3); break; // bomber
     case 59: fill(cx-30,cy+20,34,7,0x07E0,false); fill(cx+2,cy-2,34,7,0x07E0,false); fill(cx-26,cy-24,30,7,0x07E0,false); discAA(cx-12,cy+4,11,0xF81F); discAA(cx-16,cy,3,0xFFFF); discAA(cx-15,cy,1.6f,BLACK); lineAA(cx-2,cy+4,cx+7,cy+1,0xFD20,6); break; // doodle hop
     case 61: triAA(cx-6,cy-8,cx-34,cy-28,cx-16,cy+4,0xFFFF); triAA(cx+4,cy-10,cx+30,cy-30,cx+16,cy+2,0xE7DF); ringAA(cx-25,cy-2,5,0xF81F,2.5f); roundRect(cx-23,cy-12,42,25,12,0xFDB8); fill(cx-15,cy+11,7,8,0xF81F,false); fill(cx+7,cy+11,7,8,0xF81F,false); discAA(cx+17,cy-5,13,0xFDB8); triAA(cx+9,cy-15,cx+14,cy-25,cx+19,cy-13,0xF81F); roundRect(cx+24,cy-7,13,10,5,0xF81F); discAA(cx+28,cy-2,1.8f,BLACK); discAA(cx+33,cy-2,1.8f,BLACK); discAA(cx+18,cy-9,2.6f,BLACK); break; // pig hop: flying pig
+    case 62: roundRect(cx-34,cy-16,44,30,4,0xE7DF); fill(cx-24,cy-16,3,30,0xC618,false); fill(cx-8,cy-16,3,30,0xC618,false); roundRect(cx+12,cy-8,24,22,6,c); fill(cx+24,cy-4,9,10,0xBFFF,false); discAA(cx-22,cy+18,8,BLACK); discAA(cx-22,cy+18,3,0xC618); discAA(cx+22,cy+18,8,BLACK); discAA(cx+22,cy+18,3,0xC618); fill(cx-38,cy+26,76,4,0x8C71,false); break; // truck haul: semi
     case 60: roundRect(cx-32,cy-18,64,38,16,c); fill(cx-24,cy-4,20,7,BLACK,false); fill(cx-17,cy-11,7,20,BLACK,false); discAA(cx+14,cy-8,5,0xF800); discAA(cx+24,cy+2,5,0xFFE0); discAA(cx+8,cy+6,5,0x07E0); break; // gamepad
     default: roundRect(cx - 8, cy - 24, 20, 38, 10, c); ringAA(cx, cy - 2, 17, c, 4); lineAA(cx, cy + 15, cx, cy + 26, c, 5); lineAA(cx - 12, cy + 26, cx + 12, cy + 26, c, 5); break; // mic
   }
